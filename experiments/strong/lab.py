@@ -29,6 +29,31 @@ PARAMS: dict[str, float] = {
     "ob_group": 0.0, "ob_cats": 0,
     # evolving pool: share of projections kept at a refresh (ranked by decayed gain)
     "ob_keep": 0.0, "ob_decay": 0.5,
+    # one tree shape per round: 0 off, 1 uniform draw, 2 weighted by the share of out-of-bag signal,
+    # 3 weighted by the out-of-bag loss decrease. Shapes: symmetric depth 6 | the arm itself | 8 leaves without pairs
+    # symmetric trees: sorted-gradient category splits; price (in units of search noise) a node must
+    # beat to leave the shared split of its level (< 0 = never), and rows per side of such an own split
+    "sym_cat": 0, "dev_price": -1.0, "dev_min": 10,
+    # numeric cuts on the values themselves: where in the empty gap the threshold sits (0 off = bin edge,
+    # 1 middle, 2 random, 3 left end), and whether the best cut is searched again inside the two bins around it
+    "thr_place": 0, "thr_exact": 0,
+    # subtract this many times the gain a useless column of the same kind would reach by luck
+    "gain_charge": 0.0,
+    # split a node only if its best gain beats this many times what a free search finds in pure noise
+    "min_evidence": 0.0,
+    # weight of the training rows outside the sample when leaf values are computed (0 = sample only)
+    "leaf_oob": 0.0,
+    "mix": 0, "mix_floor": 0.1, "mix_halflife": 20,
+    # linear rounds: read each column as the rank score of its bin; one such round every ``lin_every`` rounds at
+    # rate ``lin_rate`` (besides ``warm_linear``); choose the step in {0, 1/8, 1/4, 1/2, 1} on rows outside the sample
+    "lin_binned": 0, "lin_every": 0, "lin_rate": 0.25, "lin_step": 0,
+    # accept a split (or a symmetric level) only if it lowers the loss on training rows outside the sample;
+    # with ``honest_topk`` > 1 those rows also choose among the best splits of that many columns.
+    # ``honest`` is the step at which leaf values are judged; ``honest_prune`` grows the whole tree first and then
+    # cuts the branches that do not pay as a whole
+    "honest": 0.0, "honest_topk": 1, "honest_prune": 0,
+    # a pair column is missing where one of its parents is
+    "ob_nan": 0,
 }
 
 
@@ -60,6 +85,10 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     if unknown:
         raise ValueError(f"unknown lab parameters: {sorted(unknown)}")
     cfg = {**PARAMS, **params}
+    if cfg["mix"] > 1 and cfg["leaf_oob"] > 0:
+        raise ValueError("mix credit needs rows the leaf values did not use")
+    if (cfg["honest"] or cfg["lin_step"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
+        raise ValueError("honest and lin_step need training rows outside the sample")
     p = np.array([float(cfg[k]) for k in PARAMS])
     X = np.ascontiguousarray(X, dtype=np.float64)
     y = np.ascontiguousarray(y, dtype=np.float64)
@@ -68,7 +97,7 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     k = n_classes if task == "multiclass" else 1
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
-    info = np.zeros(8)
+    info = np.zeros(12)
     imp = np.zeros(d)
     t = time.time()
     dbl = ctypes.c_double
@@ -76,4 +105,4 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     dll.lab_fit(_ptr(X, dbl), _ptr(y, dbl), _ptr(cat, ctypes.c_uint8), n_train, n_valid, n - n_train - n_valid,
                 d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl), _ptr(info, dbl), _ptr(imp, dbl))
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "importance": imp, "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "importance": imp, "curve": curve, "time": time.time() - t}

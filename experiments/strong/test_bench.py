@@ -5,13 +5,14 @@ import arms_b1
 import arms_wave1
 import arms_wave2
 import arms_wave3
+import arms_c1
 import bench
 import lab
 import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1], ids=["w1", "w2", "w3", "b1"])
+@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1], ids=["w1", "w2", "w3", "b1", "c1"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     rng = np.random.default_rng(1)
@@ -49,3 +50,31 @@ def test_library_bundle_is_importable_and_small(tmp_path):
     assert "repleafgbm/core/pair_growth.py" in names and not any("__pycache__" in n for n in names)
     assert data == push.library_zip(None), "the bundle must be reproducible"
     assert len(base64.b64encode(data)) < 400_000
+
+
+def test_team_arms_reuse_fits_and_choose_on_validation_only(monkeypatch):
+    """Test labels must not move the race or the weights, and members already fitted are not refitted."""
+    r = np.random.default_rng(0)
+    ntr, nva, n = 50, 200, 450
+    y = r.normal(size=n)
+    good, bad = y + 0.3 * r.normal(size=n), y + 1.5 * r.normal(size=n)
+    calls = []
+
+    def fake(X, yy, cat, a, b, task, k, seed, p):
+        calls.append(p["id"])
+        return {"g": good, "b": bad}[p["id"]][a:, None], 7
+
+    monkeypatch.setattr(bench, "fit_lab", fake)
+    bench._FITS.clear()
+    members = [("lab", {"id": "b"}), ("lab", {"id": "g"})]
+    args = (None, None, ntr, nva, "regression", 1, 0)
+    out = {}
+    for how in ("race", "mean", "weights"):
+        raw, _, extra = bench.fit_team(args[0], y, *args[1:], dict(members=members, how=how))
+        out[how] = raw, extra["weights"]
+    assert calls == ["b", "g"]
+    assert out["race"][1] == [0, 1] and out["mean"][1] == [0.5, 0.5] and out["weights"][1][1] > 0.8
+    y2 = y.copy()
+    y2[ntr + nva:] = 1e6
+    raw, _, extra = bench.fit_team(None, y2, *args[1:], dict(members=members, how="weights"))
+    assert extra["weights"] == out["weights"][1]

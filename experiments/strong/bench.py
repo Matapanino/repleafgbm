@@ -122,6 +122,8 @@ def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
 
     df = _frame(X, cat)
     cls = RepLeafRegressor if task == "regression" else RepLeafClassifier
+    if cat.all():  # linear leaves need a numeric column, so a user would pick constant leaves here
+        p = {**p, "leaf_model": "constant"}
     m = cls(**{"n_estimators": ROUNDS, "learning_rate": 0.05, "early_stopping_rounds": PATIENCE, "random_state": seed, **p})
     yy = y if task == "regression" else y.astype(np.int64)
     m.fit(df.iloc[:ntr], yy[:ntr], eval_set=[(df.iloc[ntr:ntr + nva], yy[ntr:ntr + nva])])
@@ -166,7 +168,49 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
         r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, seed=seed + 100 * b, rounds=ROUNDS, patience=PATIENCE, **q)
         raws.append(r["raw"])
         its.append(r["best_round"])
-    return np.mean(raws, 0), int(np.mean(its))
+    curve = r["curve"][: r["rounds"]]
+    extra = dict(curve=[round(float(c), 6) for c in curve[24::25]], leaves=round(r["leaves"], 1), pair_share=round(r["oblique_share"], 3))
+    if q.get("dev_price", -1) >= 0:
+        extra["own_share"] = round(r["own_share"], 3)
+        extra["linear_rounds"], extra["refused"] = int(r["linear_rounds"]), round(r["refused"], 3)
+    if q.get("mix"):
+        extra["shapes"] = [round(s, 3) for s in r["shapes"]]
+    return np.mean(raws, 0), int(np.mean(its)), extra
+
+
+_FITS = {}  # fits of the current cell, so arms that combine others cost nothing extra
+
+
+def blend_weights(task, y, raws, steps=100):
+    """Non-negative weights summing to one, chosen greedily with replacement on the given rows."""
+    w, total = np.zeros(len(raws)), 0.0
+    for i in range(1, steps + 1):
+        losses = [score(task, y, (total + r) / i)[0] for r in raws]
+        b = int(np.argmin(losses))
+        w[b] += 1
+        total = total + raws[b]
+    return w / steps
+
+
+def fit_team(X, y, cat, ntr, nva, task, k, seed, p):
+    """Combine separately trained models: ``race`` keeps the best on validation, ``mean`` and ``weights`` blend."""
+    raws, its = [], []
+    for member in p["members"]:
+        key = json.dumps([member, seed], sort_keys=True)
+        if key not in _FITS:
+            family, params = member
+            raw, it, *_ = RIVALS.get(family, fit_lab)(X, y, cat, ntr, nva, task, k, seed, resolve(params, task))
+            _FITS[key] = raw, it
+        raws.append(_FITS[key][0])
+        its.append(_FITS[key][1])
+    yv = y[ntr:ntr + nva]
+    if p["how"] == "race":
+        w = np.eye(len(raws))[int(np.argmin([score(task, yv, r[:nva])[0] for r in raws]))]
+    elif p["how"] == "mean":
+        w = np.full(len(raws), 1 / len(raws))
+    else:
+        w = blend_weights(task, yv, [r[:nva] for r in raws])
+    return sum(a * r for a, r in zip(w, raws)), int(np.dot(w, its)), dict(weights=[round(float(a), 3) for a in w])
 
 
 def resolve(params, task):
@@ -184,6 +228,7 @@ def cell(job):
         tr, va, te = split(len(y), y, task, seed)
         ix = np.concatenate([tr, va, te])
         X, y = X[ix], y[ix]
+        _FITS.clear()
         k = int(y.max()) + 1 if task == "multiclass" else 1
         ntr, nva = len(tr), len(va)
     except Exception:
@@ -192,12 +237,15 @@ def cell(job):
         t = time.time()
         rec = dict(dataset=name, task=task, seed=seed, arm=arm, n=ntr, d=X.shape[1])
         try:
-            fn = RIVALS.get(family, fit_lab)
-            raw, it = fn(X, y, cat, ntr, nva, task, k, seed, resolve(params, task))
+            fn = fit_team if family == "team" else RIVALS.get(family, fit_lab)
+            raw, it, *extra = fn(X, y, cat, ntr, nva, task, k, seed, resolve(params, task))
+            _FITS[json.dumps([[family, params], seed], sort_keys=True)] = raw, it
             v, _ = score(task, y[ntr:ntr + nva], raw[:nva])
             s, s2 = score(task, y[ntr + nva:], raw[nva:])
-            rec.update(valid=v, test=s, test2=s2, rounds=int(it), sec=round(time.time() - t, 2))
-        except Exception:
+            rec.update(valid=v, test=s, test2=s2, rounds=int(it), sec=round(time.time() - t, 2), **(extra[0] if extra else {}))
+        except KeyboardInterrupt:
+            raise
+        except BaseException:  # a panic in native code is no Exception and cannot travel to the parent
             rec["error"] = traceback.format_exc()[-400:]
         out.append(rec)
     return out

@@ -126,3 +126,56 @@ which stays held: a2 varies the research trainer, b1 tests what a user would ins
   invalid at any node of the level; the research trainer's symmetric arm, the best
   constant-leaf arm of the first screen, never had that restriction.
 - Comparisons with CatBoost are reported for all arms and decide nothing here.
+
+## b1, first part (34 of 37 tables), read 2026-12-23 08:38
+
+The kernel stopped early: `KDDCup09_appetency` has columns without a single value, the
+linear leaves turned them into NaN, and the Rust backend aborted (fixed in aab0a7a).
+`connect_4` has no numeric column, so the linear-leaf arms cannot run on it as declared.
+The verdict waits for the rest of seed 2. So far there are 36 cells: 34 tables on seed 1 and
+two of them also on seed 2. The last row uses seed 1 only. In % test loss:
+
+| comparison | mean | 90% interval | tables better |
+|---|---|---|---|
+| pairs, `const` | -3.40 | -5.31 to -1.64 | 62% |
+| pairs, `linear` | -2.49 | -4.08 to -1.07 | 74% |
+| pairs, `obl` | -2.28 | -3.55 to -1.10 | 76% |
+| `rl_obl` against `rl_sym` | -5.15 | -10.70 to -0.85 | 76% |
+| `rl_obl_pairs` against `cat_default` | -2.19 | -3.35 to -1.15 | 62% |
+| `rl_obl_pairs` against the CatBoost chosen on validation | -1.38 | -2.39 to -0.43 | 56% |
+
+`rl_obl_pairs` was read out of twelve arms, on one seed, and the CatBoosts are two fixed
+settings, not a 20-trial search.
+
+## c1: new mechanisms, written 2026-12-23 before launch
+
+54 arms on the 37 dev tables with seeds 1 and 2 (`arms_c1.py`). The ideas come from five
+independent notes written the same morning. Two base shapes, `S` (symmetric trees with pair
+columns, constant leaves) and `L` (leaf-wise trees with pairs and path-linear leaves);
+every other arm changes one thing.
+
+- **A mechanism passes** if, with both seeds averaged per table, its mean log-loss ratio
+  against its own base has a 90% interval below 0, more than half of the tables improve,
+  and the mean is below 0 on each seed. About 35 such comparisons are made, so about two
+  passes by luck are expected: a pass earns a place in the next combined run on new
+  seeds, not in the library.
+- **Exact cuts** (`_mid`, `_rand`) also need `visualizing_soil` at least 10% better on both
+  seeds, because that table is where the idea came from. `_left` is the control: if it does
+  as well, the placement inside the gap is not the reason.
+- **`_evid`** must beat `L_deep`, not only `L`; otherwise it is only a tree-size effect.
+- **Linear rounds** (`_back`: one before the first tree; `_every`: one every five rounds) read
+  each column as the rank score of its bin and take the step that is best on rows outside
+  the sample. The unbounded version won 26% on `vehicle` and 10% on `Moneyball` and lost 105%
+  on `SGEMM_GPU` and 39% on `cpu_act`. Because the first two tables suggested the idea, a pass
+  must also hold without them, and no table may be more than 5% worse on average.
+- **Pruning** (`_prune`: grow in full, then cut each branch whose splits together do not lower
+  the loss on rows outside the sample) must beat the same tree without pruning, and the deep
+  versions must also beat the plain base. Accepting or refusing each split as it is found was
+  dropped before launch: on toy data it stopped at a few leaves even with a clear signal.
+- **`_nan`** (a pair is missing where a parent is) can only matter on tables with missing
+  values, so it is read on those tables alone.
+- **Teams** (three shapes fitted separately) must beat both `S` and `S_bag3`, the bag of
+  three equal shapes, and are compared with `cats_mean` and `cats_race`.
+- **Mixing shapes in one run** ends if neither `mix_` arm beats the better of `S` and `L`.
+- The distance to the target is read as the best single arm against `cats_race` on all 37
+  tables, `visualizing_soil` included.

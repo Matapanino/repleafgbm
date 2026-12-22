@@ -23,6 +23,9 @@ def run(dll, task="regression", X=X, **kw):
     return lab.fit(dll, X, Y[task], CAT, NTR, NVA, task, n_classes=3, **kw)
 
 
+MIX = dict(leaf=2, ob_num=10, ob_ops=1, ob_keep=0.7, subsample=0.8)
+SYM = dict(symmetric=1, max_depth=4, colsample_node=0.8)
+PATH = dict(leaf=2, lin_scale=1, lin_select=1, l2_lin=0.1)
 ARMS = {
     "base": {}, "path": dict(leaf=2), "full": dict(leaf=1), "gcv": dict(leaf=1, lin_scale=1, lin_select=1, l2_lin=0.1),
     "oblique": dict(ob_num=-2), "oblique_ls": dict(ob_num=8, ob_weights=2, ob_imp=1), "sym": dict(symmetric=1, max_depth=4),
@@ -31,6 +34,15 @@ ARMS = {
     "loo_lin": dict(loo=1.0, leaf=2), "gain": dict(gain_linear=1, leaf=2), "trend": dict(trend=1.0, leaf=1), "extra": dict(extra_trees=1),
     "ops_mix": dict(ob_num=10, ob_ops=1), "ops_dp": dict(ob_num=10, ob_ops=2, leaf=2), "ops_pr": dict(ob_num=10, ob_ops=3),
     "group": dict(ob_num=10, ob_ops=1, ob_group=0.5, leaf=2),
+    "mix1": dict(MIX, mix=1), "mix2": dict(MIX, mix=2), "mix3": dict(MIX, mix=3),
+    "sym_cat": dict(SYM, sym_cat=1, cat_min_group=5), "sym_own": dict(SYM, sym_cat=1, cat_min_group=5, dev_price=1.0),
+    "sym_all": dict(MIX, **SYM, sym_cat=1, dev_price=1.0, leaf_oob=1.0), "oob_const": dict(subsample=0.7, leaf_oob=1.0),
+    "oob_path": dict(PATH, subsample=0.7, leaf_oob=2.0),
+    "exact_mid": dict(thr_place=1, thr_exact=1), "gap_rand": dict(thr_place=2), "exact_pairs": dict(MIX, thr_place=2, thr_exact=1),
+    "exact_sym": dict(SYM, thr_place=1, thr_exact=1, sym_cat=1, cat_min_group=5, dev_price=1.0),
+    "charge": dict(MIX, gain_charge=1.0, num_leaves=64, min_data=3), "evidence": dict(PATH, min_evidence=0.5, num_leaves=64, min_data=3), "charge_sym": dict(SYM, gain_charge=1.0, sym_cat=1, cat_min_group=1),
+    "back": dict(warm_linear=1, lin_binned=1, lin_step=1, subsample=0.8), "lin_mix": dict(lin_every=5, lin_binned=1, lin_step=1, subsample=0.8),
+    "honest": dict(honest=1, subsample=0.7, num_leaves=32, min_data=3), "honest_k": dict(MIX, honest=0.3, honest_topk=3), "prune": dict(MIX, honest=0.3, honest_prune=1), "prune_sym": dict(SYM, honest=0.3, honest_prune=1, subsample=0.7, dev_price=0.0), "honest_sym": dict(SYM, honest=1, subsample=0.7, dev_price=0.0),
     "warm": dict(warm_linear=2), "rank": dict(leaf=2, z_rank=1), "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
 }
 
@@ -136,3 +148,170 @@ def test_matches_library_reference(dll, task, leaf):
         pytest.skip("best round differs from the fixed-length reference")
     # float32 representation columns in the lab
     assert np.abs(got - want).max() < (1e-5 if leaf == 0 else 2e-3), np.abs(got - want).max()
+
+
+def test_mix_draws_every_shape_and_keeps_the_floor(dll):
+    for mode in (1, 2, 3):
+        shares = run(dll, **dict(MIX, mix=mode, rounds=200, patience=300))["shapes"]
+        assert sum(shares) == pytest.approx(1) and min(shares) > 0.08
+    assert run(dll, **MIX)["shapes"] == [0, 0, 0]
+
+
+def test_mix_off_is_the_plain_arm(dll):
+    a = run(dll, **MIX)["raw"]
+    assert np.array_equal(a, run(dll, **dict(MIX, mix_floor=0.3, mix_halflife=5))["raw"])
+
+
+def test_symmetric_category_split_isolates_scattered_codes(dll):
+    y = np.isin(X[:, 4], [1, 4]).astype(float)  # not reachable with one threshold on the codes
+    kw = dict(rounds=1, patience=9, lr=1.0, l2=0.0, symmetric=1, max_depth=1, cat_min_group=5)
+    ordered = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", **kw)["valid"]
+    subset = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", sym_cat=1, **kw)["valid"]
+    assert ordered > 0.3 and subset < 1e-6
+
+
+def test_leaf_values_from_all_training_rows(dll):
+    """Predict copies of the training rows: every leaf value must be the mean over all its rows."""
+    Xt, yt = X[:NTR], Y["regression"][:NTR]
+    X2, y2 = np.vstack([Xt, Xt, Xt]), np.tile(yt, 3)
+    kw = dict(rounds=1, patience=9, lr=1.0, l2=0.0, num_leaves=5, min_data=10, subsample=0.5)
+
+    def gap(w):
+        p = lab.fit(dll, X2, y2, CAT, NTR, NTR, "regression", leaf_oob=w, **kw)["raw"][:NTR, 0]
+        values = np.unique(p.round(9))
+        assert len(values) == 5
+        return max(abs(yt[np.isclose(p, v, atol=1e-8)].mean() - v) for v in values)
+
+    assert gap(1.0) < 1e-6 < 1e-3 < gap(0.0)
+
+
+def test_linear_leaf_uses_left_out_rows_with_their_weight(dll):
+    kw = dict(rounds=1, patience=9, lr=1.0, num_leaves=1, **{**PATH, "leaf": 1})
+    full = run(dll, subsample=1.0, **kw)["raw"]
+    assert np.allclose(run(dll, subsample=0.5, leaf_oob=1.0, **kw)["raw"], full, atol=1e-8)
+    assert not np.allclose(run(dll, subsample=0.5, **kw)["raw"], full, atol=1e-3)
+
+
+def test_own_splits_follow_the_price(dll):
+    r = np.random.default_rng(4)
+    A, cat = r.normal(size=(N, 8)), np.zeros(8, np.uint8)
+    y = 3 * (A[:, 0] > 0) + np.where(A[:, 0] > 0, np.sign(A[:, 1]), np.sign(A[:, 2]))
+    kw = dict(rounds=1, patience=9, lr=1.0, symmetric=1, max_depth=2, l2=0.01)
+    fit = lambda t, **q: lab.fit(dll, A, t, cat, NTR, NVA, "regression", **{**kw, **q})  # noqa: E731
+    shared, own = fit(y), fit(y, dev_price=2.0)
+    assert shared["own_share"] == 0 and own["own_share"] > 0
+    assert own["valid"] < 0.35 < 0.5 < shared["valid"]
+    assert np.array_equal(shared["raw"], fit(y, dev_price=1e9)["raw"])
+    noise = r.normal(size=N)
+    free, priced = (fit(noise, dev_price=p, rounds=50, max_depth=5, lr=0.05, patience=99)["own_share"] for p in (0.0, 2.0))
+    assert free > 0.6 and priced < 0.1, (free, priced)
+
+
+def test_mix_credit_refuses_leaf_values_that_saw_the_rows(dll):
+    with pytest.raises(ValueError, match="credit"):
+        run(dll, **dict(MIX, mix=2, leaf_oob=1.0))
+
+
+@pytest.mark.parametrize("shape", [{}, dict(SYM, colsample_node=1.0), dict(ob_num=6, ob_ops=1)], ids=["leafwise", "symmetric", "pairs"])
+def test_gap_placement_keeps_the_training_partition(dll, shape):
+    """Moving a cut inside its empty gap may only change rows the tree never saw."""
+    Xt, yt = X[:NTR], Y["regression"][:NTR]
+    X2, y2 = np.vstack([Xt, Xt, X[NTR:]]), np.concatenate([yt, yt, Y["regression"][NTR:]])
+    fit = lambda **q: lab.fit(dll, X2, y2, CAT, NTR, NTR, "regression", rounds=15, patience=99, min_data=10, num_leaves=8, **shape, **q)["raw"]  # noqa: E731
+    off = fit()
+    for place in (1, 3):
+        moved = fit(thr_place=place)
+        assert np.allclose(moved[:NTR], off[:NTR], atol=1e-9)
+        assert not np.allclose(moved[NTR:], off[NTR:], atol=1e-6)
+
+
+def test_middle_of_the_gap_generalises_on_a_staircase(dll):
+    r = np.random.default_rng(6)
+    x = np.floor(r.uniform(0, 12, N)) + 0.3 + 0.4 * r.random(N)  # 12 tracks with empty space between them
+    x[NTR:] += r.uniform(-0.25, 0.25, N - NTR)
+    A, cat = np.column_stack([x, r.normal(size=N)]), np.zeros(2, np.uint8)
+    y = r.permutation(12)[np.floor(x).astype(int)].astype(float)
+    kw = dict(rounds=300, patience=300, lr=0.1, min_data=3, num_leaves=16, thr_exact=1)
+    left, mid = (lab.fit(dll, A, y, cat, NTR, NVA, "regression", thr_place=p, **kw)["valid"] for p in (3, 1))
+    assert mid < 0.1 * left, (mid, left)
+
+
+def test_exact_search_leaves_the_bin_grid(dll):
+    x = np.linspace(0, 1, N)[np.random.default_rng(7).permutation(N)]
+    A, y, cat = x[:, None], (x > 0.62).astype(float), np.zeros(1, np.uint8)
+    kw = dict(rounds=1, patience=9, lr=1.0, l2=0.0, max_bins=4, min_data=5)
+    for shape in (dict(num_leaves=2), dict(symmetric=1, max_depth=1)):
+        grid, exact = (lab.fit(dll, A, y, cat, NTR, NVA, "regression", thr_place=1, thr_exact=e, **shape, **kw)["valid"] for e in (0, 1))
+        assert exact < 0.08 < 0.2 < grid
+
+
+def test_evidence_rule_stops_on_noise_and_keeps_growing_on_signal(dll):
+    r = np.random.default_rng(9)
+    A, cat = r.normal(size=(N, 10)), np.zeros(10, np.uint8)
+    clean, noise = np.sin(3 * A[:, 0]) + np.sin(3 * A[:, 1]), r.normal(size=N)
+    kw = dict(rounds=30, patience=99, num_leaves=64, min_data=3)
+    leaves = lambda t, c: lab.fit(dll, A, t, cat, NTR, NVA, "regression", min_evidence=c, **kw)["leaves"]  # noqa: E731
+    assert leaves(noise, 0.0) > 60 and leaves(noise, 1.0) < 8
+    assert leaves(clean, 1.0) > 2 * leaves(noise, 1.0)
+
+
+def test_charge_gives_a_binary_column_a_fair_chance(dll):
+    r = np.random.default_rng(10)
+    A, cat = r.normal(size=(N, 12)), np.zeros(12, np.uint8)
+    A[:, 0] = A[:, 0] > 0
+    y = 0.35 * A[:, 0] + r.normal(size=N)
+    kw = dict(rounds=40, patience=99, num_leaves=8, subsample=0.6)
+    share = [(lambda v: v[0] / v.sum())(lab.fit(dll, A, y, cat, NTR, NVA, "regression", gain_charge=c, **kw)["importance"]) for c in (0.0, 1.0)]
+    assert share[1] > 1.3 * share[0], share
+
+
+def test_bounded_linear_round_solves_a_linear_target(dll):
+    w = np.array([1.0, -2.0, 0.5, 1.5, 0.0])
+    y = X @ w
+    kw = dict(rounds=30, patience=30, lr=0.05, num_leaves=8, min_data=10, subsample=0.8)
+    plain = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", **kw)
+    back = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", warm_linear=1, lin_binned=1, lin_step=1, **kw)
+    assert back["linear_rounds"] == 1 and back["valid"] < 0.4 * plain["valid"]
+
+
+def test_linear_round_is_refused_when_unseen_rows_get_worse(dll):
+    r = np.random.default_rng(5)
+    Xn = r.normal(size=(300, 40))
+    y = r.normal(size=300)
+    kw = dict(rounds=1, patience=5, warm_linear=1, lin_binned=1, l2_lin=1e-6, subsample=0.5)
+    fits = [lab.fit(dll, Xn, y, np.zeros(40, np.uint8), 100, 100, "regression", seed=s, lin_step=k, **kw) for s in range(6) for k in (0, 1)]
+    free, checked = np.mean([f["valid"] for f in fits[::2]]), np.mean([f["valid"] for f in fits[1::2]])
+    assert checked <= free and sum(f["linear_rounds"] for f in fits[1::2]) < 6
+
+
+def test_linear_round_ignores_outliers(dll):
+    Xo = X.copy()
+    Xo[NTR + NVA:, 0] = 1e9
+    f = lab.fit(dll, Xo, X[:, 0], CAT, NTR, NVA, "regression", rounds=1, warm_linear=1, lin_binned=1)
+    assert np.abs(f["raw"][NVA:]).max() < 10
+
+
+def test_honest_rule_stops_on_noise_and_grows_on_signal(dll):
+    r = np.random.default_rng(3)
+    noise = r.normal(size=N)
+    kw = dict(rounds=40, patience=40, lr=0.05, num_leaves=32, min_data=3, subsample=0.7)
+    fit = lambda y, **k: lab.fit(dll, X, y, CAT, NTR, NVA, "regression", **kw, **k)
+    assert fit(noise)["leaves"] > 25 and fit(noise, honest=1)["leaves"] < 8
+    # Judging node by node loses good splits below a refused one; judging whole branches must not.
+    signal, free = fit(Y["regression"], honest=0.3, honest_prune=1), fit(Y["regression"])
+    assert signal["leaves"] > 6 and signal["valid"] < 1.05 * free["valid"] and 0 < signal["refused"] < 1
+    assert fit(noise, honest=0.3, honest_prune=1)["leaves"] < fit(noise)["leaves"] / 2
+
+
+def test_honest_and_step_need_rows_outside_the_sample(dll):
+    for k in ("honest", "lin_step"):
+        with pytest.raises(ValueError, match="outside the sample"):
+            run(dll, **{k: 1})
+
+
+def test_pairs_can_carry_a_missing_bin(dll):
+    Xm = X.copy()
+    Xm[::3, 0] = np.nan
+    kw = dict(ob_num=8, ob_ops=1, subsample=0.8)
+    a, b = (run(dll, X=Xm, ob_nan=v, **kw) for v in (0, 1))
+    assert not np.array_equal(a["raw"], b["raw"]) and b["valid"] < 1.15 * a["valid"]
