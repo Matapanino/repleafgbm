@@ -58,7 +58,8 @@ def prepare_resume(req):
     n = len(list(first.parent.glob(first.name + "-r*"))) + 1
     slug = f"{first.name}-r{n}"
     parent = req["attempt"]["slug"]
-    folder = push.write_kernel(first.parent / slug, slug, json.loads((first / "config.json").read_text()), parents=[parent])
+    lib = (first / "lib.zip").read_bytes() if (first / "lib.zip").exists() else b""
+    folder = push.write_kernel(first.parent / slug, slug, json.loads((first / "config.json").read_text()), parents=[parent], lib=lib)
     return dict(same, status="ready", slug=f"{push.ACCOUNT}/{slug}", kernel_dir=str(folder),
                 source_sha256=sha((folder / "run.py").read_bytes()),
                 completed_units=v["completed_units"], unit_hashes=v["unit_hashes"], missing_units=req["missing_units"],

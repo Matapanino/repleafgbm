@@ -94,3 +94,35 @@ Kaggle answered the a2 push (01:26) with a rate limit, so whether the kernel exi
 unknown. The ledger never repeats such a push on its own: if the kernel exists it
 resumes by itself, otherwise declaring it unsent needs the owner's explicit request.
 a2 is unchanged and waits for that. h1 (rivals only, holdout) is next in the queue.
+
+## h1 result, 2026-12-23 04:56 (rivals only, 50 holdout tables, 1 seed, 3000 fits, 0 errors)
+
+Each rival gets 20 configurations and keeps the one with the lowest validation loss.
+Test loss against the tuned CatBoost, one vote per table, 90% intervals:
+
+| Arm | Mean % | Median % | Interval | Tables better | Mean rank (of 9) |
+|---|---|---|---|---|---|
+| CatBoost, 20 trials | 0 | 0 | - | - | 2.51 |
+| LightGBM, 20 trials | +7.7 | +0.3 | +0.8 to +20.7 | 34% | 3.47 |
+| CatBoost, default | +9.0 | +0.3 | +0.3 to +27.7 | 28% | 3.84 |
+| XGBoost, 20 trials | +9.5 | +0.9 | +1.7 to +24.6 | 20% | 4.60 |
+| LightGBM, default | +10.3 | +2.3 | +3.0 to +23.5 | 10% | 5.99 |
+
+The means are driven by a few multiclass tables, so the medians and ranks matter more.
+**The bar for the final comparison is CatBoost with 20 trials.** No arm of ours has been
+run on these tables.
+
+## b1: the library's own code, written 2026-12-23 before launch
+
+b1 runs 12 arms on the 37 dev tables with seeds 1 and 2. It does not replace a2,
+which stays held: a2 varies the research trainer, b1 tests what a user would install.
+
+- **Pairs** (`split_pairs=1`) count as confirmed if, in at least two of the three shapes
+  (`const`, `linear`, `obl`), the arm with pairs has a mean log-loss ratio whose 90%
+  interval lies below 0 against the same arm without pairs, and more than half of the
+  tables improve. Otherwise the option stays undocumented as a recommendation.
+- **Level skipping** (`oblivious`) counts as better than `symmetric` if `rl_obl` passes
+  the same test against `rl_sym`. The library's `symmetric` rule drops a split that is
+  invalid at any node of the level; the research trainer's symmetric arm, the best
+  constant-leaf arm of the first screen, never had that restriction.
+- Comparisons with CatBoost are reported for all arms and decide nothing here.

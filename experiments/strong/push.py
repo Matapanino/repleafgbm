@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import importlib
+import io
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -18,6 +21,11 @@ FILES = {files!r}
 for n, t in FILES.items():
     (SRC / n).write_text(t)
 sys.path.insert(0, str(SRC))
+LIB = {lib!r}
+if LIB:
+    import base64, io, zipfile
+    zipfile.ZipFile(io.BytesIO(base64.b64decode(LIB))).extractall(SRC)
+    import repleafgbm, repleafgbm_native  # fail before any fit when the bundle does not load
 CFG = json.loads({cfg!r})
 (W / "identity.json").write_text(json.dumps(dict(config_sha256={cfg_sha!r})))
 import lab
@@ -36,10 +44,29 @@ def config_sha(cfg) -> str:
     return sha(json.dumps(cfg, sort_keys=True))
 
 
-def write_kernel(folder: Path, slug: str, cfg: dict, parents=()) -> Path:
+def library_zip(wheel) -> bytes:
+    """The working-tree library plus the native module of ``wheel``, as a reproducible zip."""
+    src = HERE.parents[1] / "src"
+    files = {str(p.relative_to(src)): p.read_bytes() for p in sorted((src / "repleafgbm").rglob("*.py"))}
+    if wheel:
+        z = zipfile.ZipFile(wheel)
+        files |= {n: z.read(n) for n in z.namelist() if n.startswith("repleafgbm_native/") or n.endswith(".so")}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(files):
+            z.writestr(zipfile.ZipInfo(name), files[name], zipfile.ZIP_DEFLATED, 9)
+    return out.getvalue()
+
+
+def write_kernel(folder: Path, slug: str, cfg: dict, parents=(), lib: bytes = b"") -> Path:
+    """``lib`` (see library_zip) is unpacked next to the runner; its hash belongs to the config."""
+    if cfg.get("lib_sha256", "") != (sha(lib) if lib else ""):
+        raise ValueError("the library bundle does not match the configuration")
     folder.mkdir(parents=True, exist_ok=True)
+    if lib:
+        (folder / "lib.zip").write_bytes(lib)
     files = {n: (HERE / n).read_text() for n in ("lab.cpp", "lab.py", "bench.py")}
-    (folder / "run.py").write_text(TEMPLATE.format(files=files, cfg=json.dumps(cfg), cfg_sha=config_sha(cfg)))
+    (folder / "run.py").write_text(TEMPLATE.format(files=files, lib=base64.b64encode(lib).decode(), cfg=json.dumps(cfg), cfg_sha=config_sha(cfg)))
     (folder / "config.json").write_text(json.dumps(cfg))
     meta = dict(id=f"{ACCOUNT}/{slug}", title=slug, code_file="run.py", language="python", kernel_type="script", is_private=True,
                 enable_gpu=False, enable_tpu=False, enable_internet=False, dataset_sources=[], competition_sources=[],
@@ -57,8 +84,10 @@ def main():
     ap.add_argument("--shards", type=int, default=3)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     ap.add_argument("--budget", type=float, default=7200)
+    ap.add_argument("--wheel", help="also bundle the library, with the native module of this wheel")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    lib = library_zip(a.wheel) if a.wheel else b""
     arms = importlib.import_module(a.arms).ARMS
     sets = [r for r in json.loads(Path(a.manifest).read_text()) if r["role"] == a.role]
     sets.sort(key=lambda r: r["cost"])  # smallest tables first: running out of budget then costs the fewest tables
@@ -67,8 +96,10 @@ def main():
     for s in range(a.shards):
         part = sets[s::a.shards]
         cfg = dict(datasets=[(r["name"], r["task"]) for r in part], seeds=a.seeds, arms=arms, budget=a.budget)
+        if lib:
+            cfg["lib_sha256"] = sha(lib)
         slug = f"repleaf-strong-{a.wave}-s{s}"
-        folder = write_kernel(Path(a.out) / slug, slug, cfg)
+        folder = write_kernel(Path(a.out) / slug, slug, cfg, lib=lib)
         tasks.append(dict(task_id=slug, slug=f"{ACCOUNT}/{slug}", kernel_dir=str(folder.resolve()), run_now=True, accelerator="cpu",
                           expected_units=[f"{r['name']}|{k}" for k in a.seeds for r in part], protocol_sha256=protocol,
                           config_sha256=config_sha(json.loads(json.dumps(cfg))), source_sha256=sha((folder / "run.py").read_bytes()),

@@ -1,6 +1,7 @@
 """Dry run of the kernel-side runner on tiny synthetic tables (checks plumbing, not accuracy)."""
 import json
 
+import arms_b1
 import arms_wave1
 import arms_wave2
 import arms_wave3
@@ -10,7 +11,7 @@ import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3], ids=["w1", "w2", "w3"])
+@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1], ids=["w1", "w2", "w3", "b1"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     rng = np.random.default_rng(1)
@@ -34,3 +35,17 @@ def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     assert max(r["valid"] for r in recs) < 1.05 * base, max(recs, key=lambda r: r["valid"])
     assert np.median([r["valid"] for r in recs]) < 0.95 * base
     json.dumps(recs)
+
+
+def test_library_bundle_is_importable_and_small(tmp_path):
+    import base64
+    import zipfile
+
+    import push
+
+    data = push.library_zip(None)
+    (tmp_path / "lib.zip").write_bytes(data)
+    names = zipfile.ZipFile(tmp_path / "lib.zip").namelist()
+    assert "repleafgbm/core/pair_growth.py" in names and not any("__pycache__" in n for n in names)
+    assert data == push.library_zip(None), "the bundle must be reproducible"
+    assert len(base64.b64encode(data)) < 400_000

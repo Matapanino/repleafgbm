@@ -116,7 +116,19 @@ def fit_catboost(X, y, cat, ntr, nva, task, k, seed, p):
     return raw.reshape(len(X) - ntr, -1), m.get_best_iteration() + 1
 
 
-RIVALS = {"lightgbm": fit_lightgbm, "xgboost": fit_xgboost, "catboost": fit_catboost}
+def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
+    """The library itself (not the research trainer), with its own early stopping."""
+    from repleafgbm import RepLeafClassifier, RepLeafRegressor
+
+    df = _frame(X, cat)
+    cls = RepLeafRegressor if task == "regression" else RepLeafClassifier
+    m = cls(**{"n_estimators": ROUNDS, "learning_rate": 0.05, "early_stopping_rounds": PATIENCE, "random_state": seed, **p})
+    yy = y if task == "regression" else y.astype(np.int64)
+    m.fit(df.iloc[:ntr], yy[:ntr], eval_set=[(df.iloc[ntr:ntr + nva], yy[ntr:ntr + nva])])
+    return np.asarray(m._predict_raw(df.iloc[ntr:])).reshape(len(X) - ntr, -1), m.best_iteration_
+
+
+RIVALS = {"lightgbm": fit_lightgbm, "xgboost": fit_xgboost, "catboost": fit_catboost, "repleaf": fit_repleaf}
 _DLL = None
 
 
