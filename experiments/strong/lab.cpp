@@ -34,6 +34,14 @@ struct Cell { double g, h, n; };
 struct Split { double gain = -1; int f = -1, bin = -1; bool nan_left = true, cat = false; uint64_t mask[4] = {0, 0, 0, 0}; };
 struct Node { int l = -1, r = -1, start = 0, len = 0, depth = 0, parent = -1, hist = -1, leaf = -1; double G = 0, H = 0, v = 0; Split s; };
 
+// Inverse normal CDF (Acklam's rational approximation).
+static double probit(double p) {
+  static const double a[] = {-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00}, b[] = {-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01},
+    c[] = {-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00}, e[] = {7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00};
+  if (p < 0.02425) { double q = std::sqrt(-2 * std::log(p)); return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((e[0] * q + e[1]) * q + e[2]) * q + e[3]) * q + 1); }
+  if (p > 1 - 0.02425) return -probit(1 - p);
+  double q = p - 0.5, r = q * q; return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+}
 static inline bool go_left(const Split& s, u8 b) {
   if (s.cat) { if (b == MISS) return s.nan_left; return (s.mask[b >> 6] >> (b & 63)) & 1; }
   if (b == MISS) return s.nan_left;
@@ -79,7 +87,10 @@ struct Lab {
   vector<int> cols; vector<int> colpos;   // active columns of this tree
   vector<Node> T; double s2 = 1;          // null-gain scale
   vector<int> prev_leaf;
+  bool warm = false;                      // current round is a root-linear warm-up
   double P(int i) const { return p[i]; }
+  double LSC() const { return warm ? 1 : p[LIN_SCALE]; }
+  double LSE() const { return warm ? 1 : p[LIN_SELECT]; }
 
   int alloc() { if (freeh.empty()) { pool.emplace_back(); freeh.push_back((int)pool.size() - 1); } int i = freeh.back(); freeh.pop_back(); pool[i].resize(cols.size() * NB); return i; }
   void build(Node& nd) {
@@ -177,8 +188,8 @@ struct Lab {
   void grow(int m) {
     T.clear(); T.reserve(2 * (int)P(NUM_LEAVES) + 600); Node R; R.len = m; for (int j = 0; j < m; j++) { R.G += g[idx[j]]; R.H += h[idx[j]]; }
     T.push_back(R); build(T[0]);
-    if (P(SYMMETRIC) > 0) { grow_sym(); return; }
-    find(T[0]); int leaves = 1; int cap = (int)P(NUM_LEAVES); vector<int> live(1, 0);
+    if (P(SYMMETRIC) > 0 && !warm) { grow_sym(); return; }
+    find(T[0]); int leaves = 1; int cap = warm ? 1 : (int)P(NUM_LEAVES); vector<int> live(1, 0);
     while (leaves < cap) {
       int bi = -1; double bg = 0; for (size_t j = 0; j < live.size(); j++) if (T[live[j]].s.gain > bg) { bg = T[live[j]].s.gain; bi = (int)j; }
       if (bi < 0) break;
@@ -294,13 +305,13 @@ struct Lab {
     double tm = -G / H; tt -= G * G / H;
     for (int a = 0; a < z; a++) { r[a] -= tm * mu[a]; mu[a] /= H; for (int b = 0; b <= a; b++) A[a * z + b] -= H * mu[a] * mu[b]; }
     // Within-leaf scaling makes the penalty comparable across columns.
-    if (P(LIN_SCALE) > 0) { for (int a = 0; a < z; a++) { double v = A[a * z + a] / H; sd[a] = v > 1e-10 ? std::sqrt(v) : 0; }
+    if (LSC() > 0) { for (int a = 0; a < z; a++) { double v = A[a * z + a] / H; sd[a] = v > 1e-10 ? std::sqrt(v) : 0; }
       for (int a = 0; a < z; a++) { double ia = sd[a] > 0 ? 1 / sd[a] : 0; r[a] *= ia; for (int b = 0; b <= a; b++) A[a * z + b] *= ia * (sd[b] > 0 ? 1 / sd[b] : 0); if (sd[a] == 0) A[a * z + a] = 0; } }
     vector<double> w(z, 0.0), bestw(z, 0.0), L; double lam = P(L2_LIN), bestlam = -1; bool ok = false;
-    if (P(LIN_SELECT) > 0) {  // choose the penalty (or the constant) by generalised cross-validation
+    if (LSE() > 0) {  // choose the penalty (or the constant) by generalised cross-validation
       double en = n; double bestc = tt / en / std::pow(1 - 1 / en, 2) ; bestc *= (1 - P(LIN_MARGIN));
-      static const double mult[5] = {0.01, 0.1, 1, 10, 100}; double unit = P(LIN_SCALE) > 0 ? H / n : 1.0;
-      for (double m : mult) { double l = lam * m * unit * (P(LIN_SCALE) > 0 ? z : 1); L = A; for (int a = 0; a < z; a++) L[a * z + a] += l + 1e-9; if (!chol(L, z)) continue; chol_solve(L, z, r.data(), w.data());
+      static const double mult[5] = {0.01, 0.1, 1, 10, 100}; double unit = LSC() > 0 ? H / n : 1.0;
+      for (double m : mult) { double l = lam * m * unit * (LSC() > 0 ? z : 1); L = A; for (int a = 0; a < z; a++) L[a * z + a] += l + 1e-9; if (!chol(L, z)) continue; chol_solve(L, z, r.data(), w.data());
         double wr = 0, wAw = 0; for (int a = 0; a < z; a++) { wr += w[a] * r[a]; double t = 0; for (int b = 0; b < z; b++) t += (b <= a ? A[a * z + b] : A[b * z + a]) * w[b]; wAw += w[a] * t; }
         // trace((A+l)^-1) = ||L^-1||_F^2
         double tr = 0; vector<double> e(z); for (int c = 0; c < z; c++) { for (int i = c; i < z; i++) { double t = i == c ? 1.0 : 0.0; for (int k = c; k < i; k++) t -= L[i * z + k] * e[k]; e[i] = t / L[i * z + i]; tr += e[i] * e[i]; } }
@@ -309,7 +320,7 @@ struct Lab {
       w = bestw;
     } else { L = A; for (int a = 0; a < z; a++) L[a * z + a] += lam + 1e-9; ok = chol(L, z); if (ok) chol_solve(L, z, r.data(), w.data()); bestlam = lam; }
     if (!ok) std::fill(w.begin(), w.end(), 0.0);
-    double lr = P(LIN_SHRINK); vector<double> wr(z); double b0 = shrink_mean; for (int a = 0; a < z; a++) { wr[a] = lr * w[a] * (P(LIN_SCALE) > 0 ? (sd[a] > 0 ? 1 / sd[a] : 0) : 1); b0 -= wr[a] * mu[a]; }
+    double lr = P(LIN_SHRINK); vector<double> wr(z); double b0 = shrink_mean; for (int a = 0; a < z; a++) { wr[a] = lr * w[a] * (LSC() > 0 ? (sd[a] > 0 ? 1 / sd[a] : 0) : 1); b0 -= wr[a] * mu[a]; }
     int id = nd.leaf; 
     for (int i = 0; i < n; i++) { int q = ix[i]; double v = b0; for (int a = 0; a < z; a++) v += wr[a] * C[a][q]; out[q] = v; }
     if (P(LOO) > 0) loo_linear(nd, C, mu, sd, A, bestlam, ok, out);
@@ -317,7 +328,7 @@ struct Lab {
   }
   void loo_linear(const Node& nd, const vector<const float*>& C, const vector<double>& mu, const vector<double>& sd, const vector<double>& A, double lam, bool ok, vector<double>& out) {
     int z = (int)C.size(), n = nd.len; const int* ix = &idx[nd.start]; vector<double> L = A; bool good = ok; if (good) { for (int a = 0; a < z; a++) L[a * z + a] += lam + 1e-9; good = chol(L, z); }
-    vector<double> e(z); for (int i = 0; i < n; i++) { int q = ix[i]; double lev = 1 / (nd.H + P(L2)); if (good) for (int a = 0; a < z; a++) { double t = (C[a][q] - mu[a]) * (P(LIN_SCALE) > 0 ? (sd[a] > 0 ? 1 / sd[a] : 0) : 1); for (int k = 0; k < a; k++) t -= L[a * z + k] * e[k]; e[a] = t / L[a * z + a]; lev += e[a] * e[a]; }
+    vector<double> e(z); for (int i = 0; i < n; i++) { int q = ix[i]; double lev = 1 / (nd.H + P(L2)); if (good) for (int a = 0; a < z; a++) { double t = (C[a][q] - mu[a]) * (LSC() > 0 ? (sd[a] > 0 ? 1 / sd[a] : 0) : 1); for (int k = 0; k < a; k++) t -= L[a * z + k] * e[k]; e[a] = t / L[a * z + a]; lev += e[a] * e[a]; }
       lev = std::min(lev * h[q], 0.95); double t = -g[q] / std::max(h[q], 1e-12); double loo = t - (t - out[q]) / (1 - lev); out[q] += P(LOO) * (loo - out[q]); }
   }
 
@@ -341,6 +352,9 @@ struct Lab {
       for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) q += (x - m) * (x - m); } q = std::sqrt(q / std::max(c, 1)); if (!(q > 1e-12)) q = 1;
       if (M) for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; Rw[(size_t)j * N + i] = (float)(x == x ? x : m); }
       double cl = P(Z_CLIP) > 0 ? P(Z_CLIP) : INF; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; double t = x == x ? (x - m) / q : 0; s[i] = (float)std::min(std::max(t, -cl), cl); }
+      if (P(Z_RANK) > 0) { vector<float> so; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) so.push_back((float)x); } std::sort(so.begin(), so.end()); double nn = so.size();
+        for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; if (x != x || nn < 2) { s[i] = 0; continue; } double lo_ = std::lower_bound(so.begin(), so.end(), (float)x) - so.begin(), hi_ = std::upper_bound(so.begin(), so.end(), (float)x) - so.begin();
+          double u = std::min(std::max((lo_ + hi_) / 2 / nn, 0.5 / nn), 1 - 0.5 / nn); s[i] = (float)probit(u); } }
       vector<double> cs(nb[f], 0.0), cn(nb[f], 0.0); for (int i = 0; i < ntr; i++) { u8 b = bins[(size_t)f * N + i]; if (b != MISS) { cs[b] += s[i]; cn[b]++; } } ctr[f].resize(nb[f]); for (int b = 0; b < nb[f]; b++) ctr[f][b] = cn[b] ? cs[b] / cn[b] : 0;
     }
     int KK = std::max(1, K); vector<vector<double>> F(KK, vector<double>(N)); double ysd = 1, ymu = 0;
@@ -357,6 +371,7 @@ struct Lab {
       // row sampling: without replacement, or Bayesian bootstrap weights
       if (P(SUBSAMPLE) < 1) { m = std::max(2, (int)(P(SUBSAMPLE) * ntr)); for (int i = 0; i < m; i++) std::swap(perm[i], perm[i + rng.below(ntr - i)]); std::fill(wt.begin(), wt.end(), 0.0); for (int i = 0; i < m; i++) wt[perm[i]] = 1; }
       if (P(BAG_TEMP) > 0) { m = ntr; for (int i = 0; i < ntr; i++) wt[i] = std::pow(-std::log(std::max(rng.u(), 1e-12)), P(BAG_TEMP)); }
+      warm = it < (int)P(WARM_LINEAR) && dn > 0;
       for (int k = 0; k < KK; k++) {
         double sg = 0, sh = 0;
         for (int i = 0; i < ntr; i++) { double gi, hi;
@@ -371,21 +386,21 @@ struct Lab {
         grow(cnt);
         if (!gs.empty()) { g = gs; for (auto& nd : T) { nd.G = 0; for (int i = 0; i < nd.len; i++) nd.G += g[idx[nd.start + i]]; } }
         // node values with optional smoothing towards the parent
-        double ps = P(PATH_SMOOTH); int nl = 0; for (size_t i = 0; i < T.size(); i++) { Node& nd = T[i]; double raw = nd.H > 0 ? -nd.G / (nd.H + P(L2)) : 0; if (ps > 0 && nd.parent >= 0) { double a = nd.len / (nd.len + ps); raw = a * raw + (1 - a) * T[nd.parent].v; } nd.v = raw; if (nd.l < 0) nd.leaf = nl++; else { nsp++; if (nd.s.f >= d) nob++; } }
+        double ps = warm ? 0 : P(PATH_SMOOTH); int nl = 0; for (size_t i = 0; i < T.size(); i++) { Node& nd = T[i]; double raw = nd.H > 0 ? -nd.G / (nd.H + P(L2)) : 0; if (ps > 0 && nd.parent >= 0) { double a = nd.len / (nd.len + ps); raw = a * raw + (1 - a) * T[nd.parent].v; } nd.v = raw; if (nd.l < 0) nd.leaf = nl++; else { nsp++; if (nd.s.f >= d) nob++; } }
         nleaves += nl;
         for (Node& nd : T) if (nd.l < 0) for (int i = 0; i < nd.len; i++) leaf_of[idx[nd.start + i]] = nd.leaf;
         vector<double> lv(nl); for (Node& nd : T) if (nd.l < 0) lv[nd.leaf] = nd.v;
         for (int q : other) { int i = 0; while (T[i].l >= 0) i = go_left(T[i].s, bins[(size_t)T[i].s.f * N + q]) ? T[i].l : T[i].r; leaf_of[q] = T[i].leaf; }
         for (int i = 0; i < N; i++) out[i] = lv[leaf_of[i]];
-        int lm = (int)P(LEAF);
+        int lm = warm ? 1 : (int)P(LEAF);
         for (Node& nd : T) if (nd.l < 0 && nd.len > 0) {
           if (lm == 0) { if (P(LOO) > 0) for (int i = 0; i < nd.len; i++) { int q = idx[nd.start + i]; double hh = nd.H - h[q] + P(L2); if (hh > 1e-9) out[q] += P(LOO) * (-(nd.G - g[q]) / hh - out[q]); } continue; }
-          vector<int> fs; if (lm == 1) { if (dn <= 64) { fs.resize(dn); std::iota(fs.begin(), fs.end(), 0); } }
-          if (lm >= 2 || (lm == 1 && dn > 64)) for (int i = nd.parent; i >= 0; i = T[i].parent) { int f = T[i].s.f, j = -1; if (f >= d) { if (f < d + M) j = dn + (f - d); } else if (!cat[f]) j = (int)(std::lower_bound(num.begin(), num.end(), f) - num.begin()); if (j >= 0 && std::find(fs.begin(), fs.end(), j) == fs.end() && (int)fs.size() < (int)P(LIN_MAX_FEATS)) fs.push_back(j); }
+          vector<int> fs; if (lm == 1) { if (dn <= 64 || warm) { fs.resize(dn); std::iota(fs.begin(), fs.end(), 0); } }
+          if (lm >= 2 || (lm == 1 && dn > 64 && !warm)) for (int i = nd.parent; i >= 0; i = T[i].parent) { int f = T[i].s.f, j = -1; if (f >= d) { if (f < d + M) j = dn + (f - d); } else if (!cat[f]) j = (int)(std::lower_bound(num.begin(), num.end(), f) - num.begin()); if (j >= 0 && std::find(fs.begin(), fs.end(), j) == fs.end() && (int)fs.size() < (int)P(LIN_MAX_FEATS)) fs.push_back(j); }
           if (fs.empty() || nd.len < std::max((double)P(MIN_LINEAR), P(LIN_ROWS_PER_COEF) * fs.size() + 2)) { if (P(LOO) > 0) for (int i = 0; i < nd.len; i++) { int q = idx[nd.start + i]; double hh = nd.H - h[q] + P(L2); if (hh > 1e-9) out[q] += P(LOO) * (-(nd.G - g[q]) / hh - out[q]); } continue; }
           fit_leaf_linear(nd, fs, nd.v, out, leaf_of, other);
         }
-        double lr = P(LR); vector<double>& Fk = F[k]; for (int i = 0; i < N; i++) Fk[i] += lr * out[i];
+        double lr = warm ? 1.0 : P(LR); vector<double>& Fk = F[k]; for (int i = 0; i < N; i++) Fk[i] += lr * out[i];
         prev_leaf.assign(leaf_of.begin(), leaf_of.begin() + ntr);
       }
       double s = 0; for (int i = ntr; i < ntr + nva; i++) {

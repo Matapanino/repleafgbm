@@ -31,7 +31,7 @@ ARMS = {
     "loo_lin": dict(loo=1.0, leaf=2), "gain": dict(gain_linear=1, leaf=2), "trend": dict(trend=1.0, leaf=1), "extra": dict(extra_trees=1),
     "ops_mix": dict(ob_num=10, ob_ops=1), "ops_dp": dict(ob_num=10, ob_ops=2, leaf=2), "ops_pr": dict(ob_num=10, ob_ops=3),
     "group": dict(ob_num=10, ob_ops=1, ob_group=0.5, leaf=2),
-    "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
+    "warm": dict(warm_linear=2), "rank": dict(leaf=2, z_rank=1), "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
 }
 
 
@@ -89,6 +89,14 @@ def test_evolving_pool_keeps_useful_pairs(dll):
     fresh = lab.fit(dll, A, y, cat, NTR, NVA, "regression", **kw)["valid"]
     kept = lab.fit(dll, A, y, cat, NTR, NVA, "regression", ob_keep=0.5, **kw)["valid"]
     assert kept < 0.8 * fresh
+
+
+def test_warm_linear_solves_a_linear_target(dll):
+    Xc = np.clip(X, -1.5, 5)  # train covers the whole range: leaf inputs are clipped to it
+    Xc[:, [0, 3]] = np.minimum(Xc[:, [0, 3]], 1.5)
+    y = 2 * Xc[:, 0] - Xc[:, 3]
+    kw = dict(rounds=5, patience=99, lr=0.05)
+    assert lab.fit(dll, Xc, y, CAT, NTR, NVA, "regression", warm_linear=1, **kw)["valid"] < 0.001 * y.std()
 
 
 def test_category_pairs_find_a_pure_cross(dll):

@@ -18,7 +18,9 @@ PARAMS: dict[str, float] = {
     # leaf: 0 constant, 1 ridge on all numeric columns, 2 ridge on the columns of the leaf's path
     "leaf": 0, "l2_lin": 1.0, "lin_scale": 0, "lin_select": 0, "lin_margin": 0.0, "lin_shrink": 1.0,
     "lin_max_feats": 64, "min_linear": 10, "lin_rows_per_coef": 1.0, "loo": 0.0, "gain_linear": 0.0, "gain_l2": 20.0,
-    "trend": 0.0, "z_clip": 0.0,
+    "trend": 0.0, "z_clip": 0.0, "z_rank": 0,
+    # rounds that fit one root ridge over all numeric columns at rate 1 before trees start
+    "warm_linear": 0,
     # sparse projections of raw numeric columns; ob_num < 0 means a multiple of the column count
     "ob_num": 0, "ob_refresh": 1, "ob_nnz": 2, "ob_weights": 1, "ob_imp": 0, "ob_penalty": 0.0,
     # 0 linear, 1 linear/difference/product/ratio, 2 difference/product, 3 product/ratio
