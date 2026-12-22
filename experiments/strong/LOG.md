@@ -27,8 +27,9 @@ Results are appended below as they land.
 
 ## Schedule change, 2026-12-22 23:53, before any result
 
-The Kaggle account is shared with two other projects whose ledger lives
-elsewhere, so this lane plans for two CPU kernels at a time instead of four.
-Wave 1 is rebuilt as `w1b`: the same 24 arms with two seeds instead of three, and
-without `helena` (100 classes, cost only). The plans w1, w2, w3 and rh in the
-default ledger were never launched and are superseded.
+The Kaggle account is shared, so this lane runs at most two CPU kernels at a time
+and about one push per hour. The draft waves w1-w3 were never launched. They are
+merged by priority into larger screens:
+
+- **a1** (30 arms, 37 dev tables, 1 seed): all of wave 1 plus the most promising
+  arms drafted for waves 3 and 4. `helena` (100 classes) is skipped for cost.
