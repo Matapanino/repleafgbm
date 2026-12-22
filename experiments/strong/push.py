@@ -74,12 +74,14 @@ def main():
                           config_sha256=config_sha(json.loads(json.dumps(cfg))), source_sha256=sha((folder / "run.py").read_bytes()),
                           input_hashes={r["name"]: r["sha"] for r in part}))
         print(slug, "datasets", len(part), "arms", len(arms), f"{(folder / 'run.py').stat().st_size / 1e3:.0f} kB")
-    plan = dict(schema=1, plan_id=f"repleaf-strong-{a.wave}", account=ACCOUNT, project="repleafgbm",
-                policy=dict(allowed_accelerators=["cpu"], max_cpu=4, max_attempts=4, max_no_progress=2),
-                adapter_command=[sys.executable, str(HERE / "adapter.py")], tasks=tasks)
-    path = Path(a.out) / f"plan-{a.wave}.json"
-    path.write_text(json.dumps(plan, indent=1))
-    print(path)
+    # One plan per kernel, so that kernels can be registered one at a time under a shared CPU cap.
+    for t in tasks:
+        plan = dict(schema=1, plan_id=t["task_id"], account=ACCOUNT, project="repleafgbm",
+                    policy=dict(allowed_accelerators=["cpu"], max_cpu=4, max_attempts=4, max_no_progress=2),
+                    adapter_command=[sys.executable, str(HERE / "adapter.py")], tasks=[t])
+        path = Path(a.out) / f"plan-{t['task_id']}.json"
+        path.write_text(json.dumps(plan, indent=1))
+        print(path)
 
 
 if __name__ == "__main__":

@@ -24,3 +24,11 @@ mean ranks 3.00 / 3.81 / 3.00 / 3.71 on the four Grinsztajn suites, first on non
 - **w3** (16 arms, 2 seeds): evolving pair pools and fixed pair columns.
 
 Results are appended below as they land.
+
+## Schedule change, 2026-12-22 23:53, before any result
+
+The Kaggle account is shared with two other projects whose ledger lives
+elsewhere, so this lane plans for two CPU kernels at a time instead of four.
+Wave 1 is rebuilt as `w1b`: the same 24 arms with two seeds instead of three, and
+without `helena` (100 classes, cost only). The plans w1, w2, w3 and rh in the
+default ledger were never launched and are superseded.

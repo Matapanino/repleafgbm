@@ -16,6 +16,9 @@ GROUP = {
 # Second copies of a table already present: they would double-count one source.
 DROP = {"diamonds_raw", "wine_quality_full", "house_sales_raw"}
 
+# 100 classes: one cell costs about as much as the rest of a shard (decided before any result).
+TOO_COSTLY = {"helena"}
+
 
 def main(manifest, out):
     rows = [r for r in json.load(open(manifest)) if "error" not in r and r["name"] not in DROP]
@@ -27,6 +30,9 @@ def main(manifest, out):
             role = "dev" if int(key(r), 16) % 2 == 0 else "holdout"
             n = min(int(r["n"] * 0.6), 10000)
             kept.append(dict(r, role=role, cost=n * r["d"] * (max(r["classes"], 2) if task == "multiclass" else 1)))
+    for r in kept:
+        if r["name"] in TOO_COSTLY:
+            r["role"] = "skipped"
     json.dump(kept, open(out, "w"), indent=1)
     for role in ("dev", "holdout"):
         print(role, {t: sum(r["role"] == role and r["task"] == t for r in kept) for t in ("regression", "binary", "multiclass")})
