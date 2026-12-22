@@ -28,7 +28,8 @@ ARMS = {
     "oblique": dict(ob_num=-2), "oblique_ls": dict(ob_num=8, ob_weights=2, ob_imp=1), "sym": dict(symmetric=1, max_depth=4),
     "sample": dict(subsample=0.7, colsample_tree=0.8, colsample_node=0.7), "boot": dict(bag_temp=1.0),
     "noise": dict(random_strength=1.0, rs_decay=1), "smooth": dict(path_smooth=5), "loo": dict(loo=1.0),
-    "loo_lin": dict(loo=1.0, leaf=2), "gain": dict(gain_linear=1, leaf=2), "trend": dict(trend=1.0, leaf=1),
+    "loo_lin": dict(loo=1.0, leaf=2), "gain": dict(gain_linear=1, leaf=2), "trend": dict(trend=1.0, leaf=1), "extra": dict(extra_trees=1),
+    "ops_mix": dict(ob_num=10, ob_ops=1), "ops_dp": dict(ob_num=10, ob_ops=2, leaf=2), "ops_pr": dict(ob_num=10, ob_ops=3),
 }
 
 
@@ -65,6 +66,20 @@ def test_learned_nan_direction_beats_left_only(dll):
     left = lab.fit(dll, Xn, y, CAT, NTR, NVA, "regression", **kw)["valid"]
     learned = lab.fit(dll, Xn, y, CAT, NTR, NVA, "regression", nan_learn=1, **kw)["valid"]
     assert learned < 0.1 * left
+
+
+def test_random_products_find_a_pure_interaction(dll):
+    y = X[:, 0] * X[:, 1]
+    kw = dict(rounds=60, patience=99, lr=0.1, num_leaves=6, min_data=10)
+    plain = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", **kw)["valid"]
+    crossed = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", ob_num=12, ob_ops=2, **kw)
+    assert crossed["valid"] < 0.6 * plain
+    assert crossed["oblique_share"] > 0.2
+
+
+def test_importance_finds_the_signal(dll):
+    r = lab.fit(dll, X, 3 * X[:, 3], CAT, NTR, NVA, "regression", rounds=10, patience=99)
+    assert r["importance"].argmax() == 3
 
 
 @pytest.mark.parametrize("leaf", [0, 1])

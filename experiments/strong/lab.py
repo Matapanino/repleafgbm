@@ -21,6 +21,8 @@ PARAMS: dict[str, float] = {
     "trend": 0.0, "z_clip": 0.0,
     # sparse projections of raw numeric columns; ob_num < 0 means a multiple of the column count
     "ob_num": 0, "ob_refresh": 1, "ob_nnz": 2, "ob_weights": 1, "ob_imp": 0, "ob_penalty": 0.0,
+    # 0 linear, 1 linear/difference/product/ratio, 2 difference/product, 3 product/ratio
+    "ob_ops": 0, "extra_trees": 0,
 }
 
 
@@ -61,10 +63,11 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
     info = np.zeros(8)
+    imp = np.zeros(d)
     t = time.time()
     dbl = ctypes.c_double
     code = {"regression": 0, "binary": 1, "multiclass": 2}[task]
     dll.lab_fit(_ptr(X, dbl), _ptr(y, dbl), _ptr(cat, ctypes.c_uint8), n_train, n_valid, n - n_train - n_valid,
-                d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl), _ptr(info, dbl))
+                d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl), _ptr(info, dbl), _ptr(imp, dbl))
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "importance": imp, "curve": curve, "time": time.time() - t}

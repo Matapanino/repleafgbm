@@ -174,7 +174,16 @@ def cell(job):
 def run(datasets, seeds, arms, budget_sec, workers=4, tag="results"):
     """Process (dataset, seed) cells until done or out of budget; resumable by key."""
     path = WORK / f"{tag}.jsonl"
-    jobs = [(n, t, s, arms) for s in seeds for n, t in datasets]
+    # A resumed kernel copies the parent's records verbatim and only runs what is missing.
+    kept, names = {}, {a[0] for a in arms}
+    for old in sorted(DATA.rglob(f"{tag}.jsonl")):
+        for line in old.read_text().splitlines():
+            r = json.loads(line)
+            if "error" not in r:
+                kept.setdefault((r["dataset"], r["seed"]), {})[r["arm"]] = line
+    kept = {u: v for u, v in kept.items() if set(v) == names}
+    path.write_text("".join(line + "\n" for v in kept.values() for line in v.values()))
+    jobs = [(n, t, s, arms) for s in seeds for n, t in datasets if (n, s) not in kept]
     start = time.time()
     done = errors = 0
     with ProcessPoolExecutor(workers) as ex, path.open("a") as fh:
@@ -196,4 +205,4 @@ def run(datasets, seeds, arms, budget_sec, workers=4, tag="results"):
                     live[ex.submit(cell, j)] = j
     summary = dict(cells=len(jobs), done=done, errors=errors, complete=done == len(jobs), sec=round(time.time() - start))
     (WORK / f"{tag}.summary.json").write_text(json.dumps(summary))
-    print(summary)
+    print(summary, "kept", len(kept))

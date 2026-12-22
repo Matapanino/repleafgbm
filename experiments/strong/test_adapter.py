@@ -1,0 +1,46 @@
+"""The adapter must accept only finished units and must stop on arm errors."""
+import json
+
+import adapter
+import push
+
+
+def case(tmp_path, lines, units):
+    cfg = dict(datasets=[["a", "regression"]], seeds=[0, 1], arms=[["x", "lab", {}], ["y", "lab", {}]], budget=1)
+    folder = push.write_kernel(tmp_path / "k0", "k0", cfg)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines))
+    (out / "identity.json").write_text(json.dumps(dict(config_sha256=push.config_sha(cfg))))
+    task = dict(kernel_dir=str(folder), expected_units=units, protocol_sha256="p", config_sha256=push.config_sha(cfg),
+                input_hashes={"a": "h"})
+    attempt = dict(source_sha256="s", slug="u/k0")
+    return dict(task=task, attempt=attempt, output_dir=str(out))
+
+
+def rec(seed, arm, **kw):
+    return dict(dataset="a", seed=seed, arm=arm, valid=1.0, test=1.0, **kw)
+
+
+def test_complete_incomplete_and_resume(tmp_path):
+    req = case(tmp_path, [rec(0, "x"), rec(0, "y"), rec(1, "x")], ["a|0", "a|1"])
+    v = adapter.validate(req)
+    assert v["status"] == "incomplete" and v["completed_units"] == ["a|0"]
+    r = adapter.prepare_resume(dict(req, validation=v, missing_units=["a|1"]))
+    assert r["status"] == "ready" and r["slug"].endswith("k0-r1")
+    meta = json.loads((tmp_path / "k0-r1" / "kernel-metadata.json").read_text())
+    assert meta["is_private"] and not meta["enable_internet"] and "u/k0" in meta["kernel_sources"]
+
+
+def test_errors_need_attention(tmp_path):
+    bad = dict(dataset="a", seed=1, arm="y", error="boom")
+    req = case(tmp_path, [rec(0, "x"), rec(0, "y"), rec(1, "x"), bad], ["a|0", "a|1"])
+    v = adapter.validate(req)
+    assert v["n_errors"] == 1
+    r = adapter.prepare_resume(dict(req, validation=v, missing_units=["a|1"]))
+    assert r["status"] == "needs_attention" and r["config_sha256"] == req["task"]["config_sha256"]
+
+
+def test_all_units_complete(tmp_path):
+    req = case(tmp_path, [rec(s, a) for s in (0, 1) for a in "xy"], ["a|0", "a|1"])
+    assert adapter.validate(req)["status"] == "complete"
