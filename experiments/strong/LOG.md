@@ -88,3 +88,9 @@ Percent change of test loss, negative is better. "w/o soil" drops `visualizing_s
   symmetric trees with pairs and path-linear leaves, and repeats the leading arms on
   seeds 1 and 2, which a1 never used.
 
+## a2 is held, 2026-12-23 01:50
+
+Kaggle answered the a2 push (01:26) with a rate limit, so whether the kernel exists is
+unknown. The ledger never repeats such a push on its own: if the kernel exists it
+resumes by itself, otherwise declaring it unsent needs the owner's explicit request.
+a2 is unchanged and waits for that. h1 (rivals only, holdout) is next in the queue.
