@@ -17,6 +17,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   `"symmetric"`, but a node that cannot take the split skips the level instead of
   vetoing it ([ADR 0015](docs/adr/0015-oblivious-growth.md)).
 
+### Fixed
+
+- A numerical feature with no value at all in the training data made every
+  linear-leaf prediction NaN (encoders `identity`, `cross`, `torch_mlp`), and with
+  the Rust backend and a categorical feature training could abort. Such a column
+  is now ignored by the leaf models.
+
 ## [1.14.0] - 2026-10-24
 
 Removal release: the experimental `leaf_model="select"` and the six

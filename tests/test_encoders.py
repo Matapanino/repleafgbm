@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from repleafgbm import RepLeafRegressor
 from repleafgbm.encoders import (
     IdentityEncoder,
     RandomProjectionEncoder,
@@ -245,3 +246,29 @@ def test_cross_end_to_end(tmp_path):
     model.save_model(tmp_path / "m")
     loaded = RepLeafRegressor.load_model(tmp_path / "m")
     np.testing.assert_allclose(loaded.predict(X), pred)
+
+
+@pytest.mark.parametrize("name", ["identity", "cross"])
+def test_all_missing_column_maps_to_zero(name):
+    """A column without a single training value has no mean; it must not spread NaN."""
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(50, 3))
+    X[:, 1] = np.nan
+    encoder = make_encoder(name).fit(X)
+    Z = encoder.transform(X)
+    assert np.isfinite(Z).all()
+    assert np.isfinite(encoder.transform(np.nan_to_num(X, nan=3.0))).all()
+
+
+@pytest.mark.parametrize("backend", ["numpy", "auto"])
+@pytest.mark.parametrize("encoder", ["identity", "cross"])
+def test_all_missing_column_keeps_predictions_finite(encoder, backend):
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(400, 3))
+    y = X[:, 0] + 0.1 * rng.normal(size=400)
+    params = dict(n_estimators=10, encoder=encoder, split_backend=backend)
+    with_missing = np.column_stack([X, np.full(400, np.nan)])
+    pred = RepLeafRegressor(**params).fit(with_missing, y).predict(with_missing)
+    assert np.isfinite(pred).all()
+    if encoder == "identity":  # the empty column carries nothing, so it must change nothing
+        np.testing.assert_allclose(pred, RepLeafRegressor(**params).fit(X, y).predict(X), rtol=1e-9)

@@ -30,7 +30,9 @@ class IdentityEncoder(BaseEncoder):
         sample_weight: np.ndarray | None = None,
     ) -> IdentityEncoder:
         X_num = np.asarray(X_num, dtype=np.float64)
-        self.mean_ = np.nanmean(X_num, axis=0) if X_num.size else np.zeros(X_num.shape[1])
+        # A column without a single value has no mean; 0 keeps it out of every leaf model.
+        mean = np.nanmean(X_num, axis=0) if X_num.size else np.zeros(X_num.shape[1])
+        self.mean_ = np.nan_to_num(mean, nan=0.0)
         std = np.nanstd(X_num, axis=0) if X_num.size else np.ones(X_num.shape[1])
         self.scale_ = np.where(std > 0, std, 1.0)
         return self
