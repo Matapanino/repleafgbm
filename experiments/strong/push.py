@@ -61,7 +61,7 @@ def main():
     a = ap.parse_args()
     arms = importlib.import_module(a.arms).ARMS
     sets = [r for r in json.loads(Path(a.manifest).read_text()) if r["role"] == a.role]
-    sets.sort(key=lambda r: -r["cost"])  # largest tables first keeps the workers evenly loaded
+    sets.sort(key=lambda r: r["cost"])  # smallest tables first: running out of budget then costs the fewest tables
     protocol = sha("".join((HERE / n).read_text() for n in ("bench.py", "lab.py", "lab.cpp")))
     tasks = []
     for s in range(a.shards):

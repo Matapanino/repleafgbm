@@ -208,7 +208,7 @@ def run(datasets, seeds, arms, budget_sec, workers=4, tag="results"):
     done = errors = 0
     with ProcessPoolExecutor(workers) as ex, path.open("a") as fh:
         it = iter(jobs)
-        live = {ex.submit(cell, j): j for _, j in zip(range(workers * 2), it)}
+        live = {ex.submit(cell, j): j for _, j in zip(range(workers), it)}
         while live:
             f = next(as_completed(live))
             live.pop(f)

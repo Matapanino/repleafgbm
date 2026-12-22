@@ -33,3 +33,8 @@ merged by priority into larger screens:
 
 - **a1** (30 arms, 37 dev tables, 1 seed): all of wave 1 plus the most promising
   arms drafted for waves 3 and 4. `helena` (100 classes) is skipped for cost.
+
+Budget change, 2026-12-22 23:58, still before any launch: a kernel shows no output
+until it ends, so a1 stops starting new tables after 3 hours (h1, the rivals'
+holdout search, after 5) and runs the smallest tables first. A resumed kernel
+finishes the rest.
