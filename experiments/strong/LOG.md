@@ -70,9 +70,9 @@ Percent change of test loss, negative is better. "w/o soil" drops `visualizing_s
 | lgb_td | +1.19 | +0.05 | 0.46 | +0.57 | +0.90 | +1.31 | 0.27 |
 | xgb_default | +5.17 | +0.82 | 0.30 | +3.39 | +4.88 | +1.48 | 0.16 |
 
-- **No arm is clearly ahead of CatBoost yet.** No own arm's 95% interval
-  for the mean lies below 0 against `cat_td` (all arms checked) or `cat_default`
-  (the seven leading arms checked).
+- **No arm is clearly ahead of CatBoost yet.** No own arm's 90% interval
+  (table bootstrap, `analyze.py`) for the mean lies below 0 against `cat_td` or
+  `cat_default` (all arms checked).
 - By the rule written before launch, these advance: `const_sym`, `ob_mix_imp`,
   `keep8`, `keep8_n2`, `const_small` (against `cur_const`) and `ob_mix_path`,
   `path_l8` (against `cur_linear`).
