@@ -23,6 +23,8 @@ PARAMS: dict[str, float] = {
     "ob_num": 0, "ob_refresh": 1, "ob_nnz": 2, "ob_weights": 1, "ob_imp": 0, "ob_penalty": 0.0,
     # 0 linear, 1 linear/difference/product/ratio, 2 difference/product, 3 product/ratio
     "ob_ops": 0, "extra_trees": 0,
+    # share of projections that subtract a category mean; number of category-pair columns per tree
+    "ob_group": 0.0, "ob_cats": 0,
 }
 
 

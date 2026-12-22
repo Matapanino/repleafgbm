@@ -30,6 +30,7 @@ ARMS = {
     "noise": dict(random_strength=1.0, rs_decay=1), "smooth": dict(path_smooth=5), "loo": dict(loo=1.0),
     "loo_lin": dict(loo=1.0, leaf=2), "gain": dict(gain_linear=1, leaf=2), "trend": dict(trend=1.0, leaf=1), "extra": dict(extra_trees=1),
     "ops_mix": dict(ob_num=10, ob_ops=1), "ops_dp": dict(ob_num=10, ob_ops=2, leaf=2), "ops_pr": dict(ob_num=10, ob_ops=3),
+    "group": dict(ob_num=10, ob_ops=1, ob_group=0.5, leaf=2),
 }
 
 
@@ -75,6 +76,17 @@ def test_random_products_find_a_pure_interaction(dll):
     crossed = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", ob_num=12, ob_ops=2, **kw)
     assert crossed["valid"] < 0.6 * plain
     assert crossed["oblique_share"] > 0.2
+
+
+def test_category_pairs_find_a_pure_cross(dll):
+    r = np.random.default_rng(3)
+    A = np.column_stack([r.integers(0, 6, N), r.integers(0, 6, N), r.normal(size=N)]).astype(float)
+    y = r.normal(size=36)[(A[:, 0] * 6 + A[:, 1]).astype(int)]
+    cat = np.array([1, 1, 0], np.uint8)
+    kw = dict(rounds=40, patience=99, lr=0.2, num_leaves=4, min_data=5, cat_min_group=5, cat_smooth=1)
+    plain = lab.fit(dll, A, y, cat, NTR, NVA, "regression", **kw)["valid"]
+    crossed = lab.fit(dll, A, y, cat, NTR, NVA, "regression", ob_cats=1, **kw)["valid"]
+    assert crossed < 0.7 * plain
 
 
 def test_importance_finds_the_signal(dll):

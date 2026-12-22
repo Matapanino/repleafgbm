@@ -2,14 +2,16 @@
 import json
 
 import arms_wave1
+import arms_wave2
 import bench
 import lab
 import numpy as np
 import pytest
 
 
+@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2], ids=["w1", "w2"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
-def test_every_arm_runs(tmp_path, monkeypatch, task):
+def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     rng = np.random.default_rng(1)
     X = rng.normal(size=(400, 5))
     X[:, 4] = rng.integers(0, 4, 400)
@@ -22,10 +24,10 @@ def test_every_arm_runs(tmp_path, monkeypatch, task):
     monkeypatch.setattr(bench, "WORK", tmp_path)
     monkeypatch.setattr(bench, "ROUNDS", 25)
     monkeypatch.setattr(bench, "_DLL", lab.build(tmp_path / "build"))
-    recs = bench.cell(("toy", task, 0, arms_wave1.ARMS))
+    recs = bench.cell(("toy", task, 0, wave.ARMS))
     bad = [(r["arm"], r["error"]) for r in recs if "error" in r]
     assert not bad, bad[:2]
-    assert len(recs) == len(arms_wave1.ARMS)
+    assert len(recs) == len(wave.ARMS)
     base = bench.score(task, y, np.zeros((400, 3)) if task == "multiclass" else np.full((400, 1), y.mean() if task == "regression" else 0.0))[0]
     # 240 noisy rows and 25 rounds: only require that no arm diverges and most arms learn.
     assert max(r["valid"] for r in recs) < 1.05 * base, max(recs, key=lambda r: r["valid"])

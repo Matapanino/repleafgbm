@@ -63,7 +63,7 @@ static void chol_solve(const vector<double>& L, int d, const double* r, double* 
 struct Lab {
   const double* p; int N, ntr, nva, nte, d, K, task;
   Rng rng; Lab(uint64_t s) : rng(s) {}
-  int M = 0, D = 0;                       // projections, total columns
+  int M = 0, MC = 0, D = 0;                       // projections, total columns
   vector<u8> bins;                        // (D, N) column-major
   vector<int> nb; vector<char> iscat;     // bins per column
   vector<vector<double>> ctr;             // bin centres (standardised) for linear-aware gain
@@ -71,6 +71,7 @@ struct Lab {
   int dn = 0;
   vector<float> Pj;                       // projection values (M, N), standardised on train
   vector<float> Rw;                       // raw numeric columns, NaN -> train mean (dn, N)
+  vector<int> cats;                       // raw categorical columns
   vector<double> imp;                     // accumulated gain per raw feature
   vector<vector<int>> pjf; 
   vector<int> idx, tmp; vector<double> g, h, wt;
@@ -229,6 +230,18 @@ struct Lab {
     double mu = 0, sd = 0; for (int i = 0; i < ntr; i++) mu += std::min(std::max(v[i], lo), hi); mu /= ntr; for (int i = 0; i < ntr; i++) { double t = std::min(std::max(v[i], lo), hi) - mu; sd += t * t; } sd = std::sqrt(sd / ntr); if (!(sd > 0)) sd = 1;
     for (int i = 0; i < N; i++) v[i] = (float)((std::min(std::max(v[i], lo), hi) - mu) / sd);
   }
+  // Random category pairs, coded by train frequency; rare pairs share the missing bin.
+  void make_cat_crosses() {
+    for (int m = 0; m < MC; m++) {
+      int a = cats[rng.below((int)cats.size())], c = a, guard = 0; while (c == a && guard++ < 50) c = cats[rng.below((int)cats.size())];
+      const u8 *x = &bins[(size_t)a * N], *t = &bins[(size_t)c * N]; vector<int> cnt(NB * NB, 0); for (int i = 0; i < ntr; i++) cnt[x[i] * NB + t[i]]++;
+      vector<int> key; for (int q = 0; q < NB * NB; q++) if (cnt[q] >= std::max(1.0, P(CAT_MIN_GROUP) / 4)) key.push_back(q);
+      std::stable_sort(key.begin(), key.end(), [&](int p1, int p2) { return cnt[p1] > cnt[p2]; }); if (key.size() > 250) key.resize(250);
+      vector<u8> code(NB * NB, (u8)MISS); for (size_t q = 0; q < key.size(); q++) code[key[q]] = (u8)q;
+      int f = d + M + m; u8* b = &bins[(size_t)f * N]; for (int i = 0; i < N; i++) b[i] = code[x[i] * NB + t[i]];
+      iscat[f] = 1; nb[f] = (int)key.size(); pjf[M + m] = {a, c};
+    }
+  }
   void make_projections() {
     int nn = dn; if (!M || nn < 2) return; const int ref = ntr;
     double tot = 0; vector<double> cw(nn); for (int j = 0; j < nn; j++) { cw[j] = P(OB_IMP) > 0 ? imp[num[j]] : 1.0; tot += cw[j]; }
@@ -251,13 +264,17 @@ struct Lab {
           if (chol(A, z)) { vector<double> x(z); chol_solve(A, z, r.data(), x.data()); double mx = 0; for (double v : x) mx = std::max(mx, std::fabs(v)); if (mx > 0) for (int a = 0; a < z; a++) w[a] = x[a] / mx; } }
       }
       float* v = &Pj[(size_t)m * N]; std::fill(v, v + N, 0.f);
-      int op = 0, ops = (int)P(OB_OPS); if (z >= 2) { if (ops == 1) op = rng.below(4); else if (ops == 2) op = 1 + rng.below(2); else if (ops == 3) op = 2 + rng.below(2); }
+      int op = 0, ops = (int)P(OB_OPS); if (z >= 2) { if (ops == 1) op = rng.below(4); else if (ops == 2) op = 1 + rng.below(2); else if (ops == 3) op = 2 + rng.below(2); if (P(OB_GROUP) > 0 && !cats.empty() && rng.u() < P(OB_GROUP)) op = 4; }
+      int gc = -1;
       if (op == 0) for (int a = 0; a < z; a++) { const float* s = &S[(size_t)fs[a] * N]; float wa = (float)w[a]; for (int i = 0; i < N; i++) v[i] += wa * s[i]; }
       else { const float *x = &Rw[(size_t)fs[0] * N], *t = &Rw[(size_t)fs[1] * N];
         if (op == 1) for (int i = 0; i < N; i++) v[i] = x[i] - t[i]; else if (op == 2) for (int i = 0; i < N; i++) v[i] = x[i] * t[i];
-        else for (int i = 0; i < N; i++) v[i] = std::fabs(t[i]) > 1e-12f ? x[i] / t[i] : 0.f; fs.resize(2); }
+        else if (op == 3) for (int i = 0; i < N; i++) v[i] = std::fabs(t[i]) > 1e-12f ? x[i] / t[i] : 0.f;
+        else { gc = cats[rng.below((int)cats.size())]; const u8* cb = &bins[(size_t)gc * N]; double sum[NB] = {0}, cn[NB] = {0}, all = 0; for (int i = 0; i < ntr; i++) { sum[cb[i]] += x[i]; cn[cb[i]] += 1; all += x[i]; } all /= ntr;
+          for (int c = 0; c < NB; c++) sum[c] = (sum[c] + 5 * all) / (cn[c] + 5); for (int i = 0; i < N; i++) v[i] = x[i] - (float)sum[cb[i]]; }
+        fs.resize(op == 4 ? 1 : 2); }
       bin_projection(m, v);
-      pjf[m].clear(); for (int a : fs) pjf[m].push_back(num[a]);
+      pjf[m].clear(); for (int a : fs) pjf[m].push_back(num[a]); if (gc >= 0) pjf[m].push_back(gc);
     }
   }
 
@@ -304,8 +321,9 @@ struct Lab {
   int fit(const double* X, const double* y, const u8* cat, double* best_out, double* curve, double* info, double* imp_out) {
     int B = std::min(254, (int)P(MAX_BINS)); M = (int)P(OB_NUM); if (P(OB_NUM) < 0) M = -1;
     for (int f = 0; f < d; f++) if (!cat[f]) num.push_back(f);
-    dn = (int)num.size(); if (M < 0) M = (int)std::ceil(-P(OB_NUM) * dn); M = dn >= 2 ? std::min(M, 400) : 0; D = d + M;
-    bins.assign((size_t)D * N, 0); nb.assign(D, 0); iscat.assign(D, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(M, {}); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
+    dn = (int)num.size(); if (M < 0) M = (int)std::ceil(-P(OB_NUM) * dn); M = dn >= 2 ? std::min(M, 400) : 0;
+    for (int f = 0; f < d; f++) if (cat[f]) cats.push_back(f); MC = cats.size() >= 2 ? (int)P(OB_CATS) : 0; D = d + M + MC;
+    bins.assign((size_t)D * N, 0); nb.assign(D, 0); iscat.assign(D, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(M + MC, {}); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
     vector<double> v; 
     for (int f = 0; f < d; f++) {
       if (cat[f]) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); } if (mx + 1 <= 250) { iscat[f] = 1; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }
@@ -342,7 +360,7 @@ struct Lab {
           if (task == 0) { gi = F[0][i] - (y[i] - ymu) / ysd; hi = 1; } else if (task == 1) { double q = 1 / (1 + std::exp(-F[0][i])); gi = q - y[i]; hi = std::max(q * (1 - q), 1e-6); } else { double q = pr[k][i]; double c = (double)KK / (KK - 1); gi = (q - ((int)y[i] == k)) * c; hi = std::max(q * (1 - q) * c, 1e-6); }
           if (P(BAG_TEMP) > 0) { gi *= wt[i]; hi *= wt[i]; } g[i] = gi; h[i] = hi; sg += gi * gi / std::max(hi, 1e-12); sh += 1; }
         s2 = sg / sh; if (P(RS_DECAY) > 0) s2 *= 1.0 / (1 + it * P(LR) * P(RS_DECAY));
-        if (M && it % ref == 0) make_projections();
+        if (it % ref == 0) { if (M) make_projections(); if (MC) make_cat_crosses(); }
         cols.clear(); double ct = P(COLSAMPLE_TREE); for (int f = 0; f < d; f++) if (nb[f] >= 1 && (ct >= 1 || rng.u() < ct)) cols.push_back(f); if (cols.empty()) cols.push_back(rng.below(d)); for (int f = d; f < D; f++) if (nb[f] > 0) cols.push_back(f);
         int cnt = 0; if (P(SUBSAMPLE) < 1 && !(P(BAG_TEMP) > 0)) { for (int i = 0; i < ntr; i++) if (wt[i] > 0) idx[cnt++] = i; } else for (int i = 0; i < ntr; i++) idx[cnt++] = i;
         std::fill(inbag.begin(), inbag.end(), 0); for (int i = 0; i < cnt; i++) inbag[idx[i]] = 1; other.clear(); for (int i = 0; i < N; i++) if (!inbag[i]) other.push_back(i);
@@ -360,7 +378,7 @@ struct Lab {
         for (Node& nd : T) if (nd.l < 0 && nd.len > 0) {
           if (lm == 0) { if (P(LOO) > 0) for (int i = 0; i < nd.len; i++) { int q = idx[nd.start + i]; double hh = nd.H - h[q] + P(L2); if (hh > 1e-9) out[q] += P(LOO) * (-(nd.G - g[q]) / hh - out[q]); } continue; }
           vector<int> fs; if (lm == 1) { if (dn <= 64) { fs.resize(dn); std::iota(fs.begin(), fs.end(), 0); } }
-          if (lm >= 2 || (lm == 1 && dn > 64)) for (int i = nd.parent; i >= 0; i = T[i].parent) { int f = T[i].s.f, j = -1; if (f >= d) { j = dn + (f - d); } else if (!cat[f]) j = (int)(std::lower_bound(num.begin(), num.end(), f) - num.begin()); if (j >= 0 && std::find(fs.begin(), fs.end(), j) == fs.end() && (int)fs.size() < (int)P(LIN_MAX_FEATS)) fs.push_back(j); }
+          if (lm >= 2 || (lm == 1 && dn > 64)) for (int i = nd.parent; i >= 0; i = T[i].parent) { int f = T[i].s.f, j = -1; if (f >= d) { if (f < d + M) j = dn + (f - d); } else if (!cat[f]) j = (int)(std::lower_bound(num.begin(), num.end(), f) - num.begin()); if (j >= 0 && std::find(fs.begin(), fs.end(), j) == fs.end() && (int)fs.size() < (int)P(LIN_MAX_FEATS)) fs.push_back(j); }
           if (fs.empty() || nd.len < std::max((double)P(MIN_LINEAR), P(LIN_ROWS_PER_COEF) * fs.size() + 2)) { if (P(LOO) > 0) for (int i = 0; i < nd.len; i++) { int q = idx[nd.start + i]; double hh = nd.H - h[q] + P(L2); if (hh > 1e-9) out[q] += P(LOO) * (-(nd.G - g[q]) / hh - out[q]); } continue; }
           fit_leaf_linear(nd, fs, nd.v, out, leaf_of, other);
         }
