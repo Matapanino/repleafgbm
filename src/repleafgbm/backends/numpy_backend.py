@@ -339,7 +339,8 @@ def split_at(
     the cumulative-sum convention in :func:`_numeric_split_table` and the v0
     missing-left rule. Validity (``min_samples_leaf``) was already decided for the
     whole level by :func:`find_best_level_split`; the gain here is descriptive
-    only (it is not a gate and may be <= 0 for an individual node).
+    only (it may be <= 0 for an individual node), except that -inf marks a side
+    without Hessian, which ``"oblivious"`` growth skips.
     """
     g, h, n = hist[:, :, 0], hist[:, :, 1], hist[:, :, 2]
     nb = int(n_bins_per_feature[feature])
@@ -350,15 +351,15 @@ def split_at(
     left_h = float(h[feature, : bin_ + 1].sum()) + float(h[feature, nb])
     left_n = float(n[feature, : bin_ + 1].sum()) + float(n[feature, nb])
 
-    def score(g_side: float, h_side: float) -> float:
-        # An empty side (possible at a node that skips the level) scores zero.
-        return _leaf_score(g_side, h_side, l2) if h_side + l2 > 0 else 0.0
-
-    gain = (
-        score(left_g, left_h)
-        + score(g_total - left_g, h_total - left_h)
-        - score(g_total, h_total)
-    )
+    right_h = h_total - left_h
+    if min(left_h, right_h) + l2 > 0:
+        gain = (
+            _leaf_score(left_g, left_h, l2)
+            + _leaf_score(g_total - left_g, right_h, l2)
+            - _leaf_score(g_total, h_total, l2)
+        )
+    else:  # the scan calls this invalid too: no finite leaf value exists
+        gain = -np.inf
     return SplitCandidate(
         feature=int(feature),
         bin=int(bin_),

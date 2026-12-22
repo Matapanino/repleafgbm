@@ -10,8 +10,11 @@ import pandas as pd
 import pytest
 
 from repleafgbm import RepLeafClassifier, RepLeafRegressor
+from repleafgbm.core.pair_growth import PairTreeGrower
 from repleafgbm.core.serialization import FORMAT_VERSION
 from repleafgbm.core.split_pairs import PairPool
+from repleafgbm.core.splitter import Splitter
+from repleafgbm.core.tree import TreeGrower
 
 KW = dict(n_estimators=40, num_leaves=8, leaf_model="constant", min_samples_leaf=5)
 
@@ -42,18 +45,33 @@ def test_pairs_learn_a_product_that_axis_splits_miss():
     assert _rmse(pairs, Xt, yt) < 0.6 * _rmse(plain, Xt, yt)
 
 
-@pytest.mark.parametrize("policy", ["leafwise", "depthwise", "symmetric"])
+POLICIES = ["leafwise", "depthwise", "symmetric", "oblivious"]
+
+
+@pytest.mark.parametrize("policy", POLICIES)
 def test_training_partition_equals_prediction_routing(policy):
+    """The rows a leaf was grown on (binned path) are the rows ``apply`` sends there."""
     X, y = _product_data()
     X[::17, 2] = np.nan
-    model = RepLeafRegressor(
-        **KW, max_depth=4, grow_policy=policy, split_pairs=2.0, subsample=0.7, subsample_freq=1,
-        colsample_bytree=0.5,
-    ).fit(X, y, eval_set=[(X, y)])
-    assert any(t.split_pairs is not None for t in model.booster_.trees_)
-    # The eval cache is built tree by tree; predict replays the whole ensemble.
-    last = model.evals_result_["valid_0"]["rmse"][-1]
-    assert last == pytest.approx(_rmse(model, X, y), abs=1e-12)
+    X[5, 0], X[6, 1], X[7, 3] = 1e200, -1e200, 1e-300
+    splitter = Splitter(X, max_bins=64, min_samples_leaf=5)
+    grower = PairTreeGrower(
+        TreeGrower(splitter, num_leaves=12, max_depth=4, grow_policy=policy),
+        PairPool(X, np.arange(4), n_pairs=8, keep=0.5, rng=np.random.default_rng(0)),
+        X,
+    )
+    rng = np.random.default_rng(1)
+    n_pair_trees = 0
+    for _ in range(15):
+        rows = np.sort(rng.choice(len(y), 400, replace=False))
+        grad = -(y + rng.normal(size=len(y)))
+        tree, leaf_rows = grower.grow(grad, np.ones(len(y)), rows)
+        n_pair_trees += tree.split_pairs is not None
+        leaf = tree.apply(X)
+        for k, members in enumerate(leaf_rows):
+            np.testing.assert_array_equal(leaf[members], k)
+        assert sum(len(m) for m in leaf_rows) == len(rows)
+    assert n_pair_trees >= 10
 
 
 def test_trees_keep_only_the_pairs_they_use():
@@ -65,14 +83,21 @@ def test_trees_keep_only_the_pairs_they_use():
         np.testing.assert_array_equal(used, np.arange(n_pairs))
 
 
-def test_numpy_and_rust_backends_agree():
+@pytest.mark.parametrize("policy", ["leafwise", "depthwise"])
+def test_numpy_and_rust_pick_the_same_column_among_ties(policy):
+    """Several columns can give one partition; unseen rows show which one was used."""
     pytest.importorskip("repleafgbm_native")
-    X, y = _product_data()
-    a, b = (
-        RepLeafRegressor(**KW, split_pairs=1.0, split_backend=name).fit(X, y).predict(X)
-        for name in ("numpy", "rust")
-    )
-    np.testing.assert_allclose(a, b, rtol=1e-9)
+    for seed in range(8):
+        X, y = _product_data(500, seed)
+        X, y = X[:, :3], y + (X[:, 0] > X[:, 2])
+        kw = dict(KW, n_estimators=30, max_depth=4, grow_policy=policy, split_pairs=1.0)
+        kw["random_state"] = seed
+        a, b = (RepLeafRegressor(**kw, split_backend=name).fit(X, y) for name in ("numpy", "rust"))
+        for s, t in zip(a.booster_.trees_, b.booster_.trees_):
+            np.testing.assert_array_equal(s.feature, t.feature)
+            np.testing.assert_array_equal(s.threshold, t.threshold)
+        unseen = np.random.default_rng(100 + seed).normal(size=(500, 3))
+        np.testing.assert_allclose(a.predict(unseen), b.predict(unseen), rtol=1e-9)
 
 
 @pytest.mark.parametrize("kind", ["regression", "binary", "multiclass", "multioutput"])

@@ -288,6 +288,21 @@ def test_oblivious_levels_share_one_rule_and_respect_min_samples_leaf():
     assert max(t.n_leaves for t in model.booster_.trees_) > 8
 
 
+@pytest.mark.parametrize("min_samples_leaf", [0, 5])
+def test_oblivious_skips_a_side_without_hessian(min_samples_leaf):
+    """Zero-weight rows with l2_leaf=0: the scan rejects such a side, so must the grower."""
+    for seed in range(8):
+        rng = np.random.default_rng(seed)
+        X = rng.normal(size=(400, 3))
+        y = X[:, 0] + X[:, 1] * X[:, 2]
+        weight = (X[:, 0] > -0.5).astype(float)
+        model = RepLeafRegressor(
+            grow_policy="oblivious", max_depth=4, l2_leaf=0.0, n_estimators=10,
+            leaf_model="constant", min_samples_leaf=min_samples_leaf,
+        ).fit(X, y, sample_weight=weight)
+        assert np.isfinite(model.predict(X)).all()
+
+
 def test_oblivious_equals_symmetric_when_every_split_is_valid_everywhere():
     """On a full 2x2x2 design both rules see the same candidates."""
     X = np.array([[i & 1, i >> 1 & 1, i >> 2 & 1] for i in range(8)] * 20, dtype=float)

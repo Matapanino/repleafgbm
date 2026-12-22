@@ -526,7 +526,9 @@ class TreeGrower:
             next_level: list[tuple[int, np.ndarray, np.ndarray]] = []
             for node_index, rows, hist in level:
                 split = self.splitter.split_at(hist, feature, bin_)
-                if not strict and min(split.n_left, split.n_right) < min_rows:
+                if not strict and (
+                    min(split.n_left, split.n_right) < min_rows or split.gain == -np.inf
+                ):
                     next_level.append((node_index, rows, hist))
                     continue
                 rows_l, rows_r = self.splitter.partition(rows, split)

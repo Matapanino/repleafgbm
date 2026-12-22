@@ -90,7 +90,7 @@ inside prediction, with the offending file named in the error:
 
 - `format_version` increments on any breaking layout change.
 - Loaders reject unknown versions rather than guessing.
-- Supported read versions: **1 through 9**. v1 directories lack
+- Supported read versions: **1 through 10**. v1 directories lack
   `missing_left` (loaded with the all-True default those trees were trained
   under, covered by `test_format_v1_compat`); v1/v2 lack `left_categories`
   (categorical subset splits, v3; covered by `test_format_v2_compat`);

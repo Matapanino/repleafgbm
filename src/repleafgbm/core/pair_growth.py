@@ -38,6 +38,9 @@ class PairTreeGrower:
         n_raw = self.X_raw.shape[1]
         pairs = self.pool.refresh()
         self.grower.splitter.set_extra_columns(pairs.compute(self.X_raw))
+        # Pair columns often tie: x0 - x1 and x1 - x0 give the same partition.
+        # With exact sums the tie is exact, so every backend picks the first.
+        grad, hess = _on_exact_grid(grad), _on_exact_grid(hess)
         raw = np.arange(n_raw, dtype=np.int64) if features is None else features
         # Column sampling applies to raw features; the pool is random already.
         active = np.concatenate([raw, np.arange(n_raw, n_raw + len(pairs), dtype=np.int64)])
@@ -52,6 +55,19 @@ class PairTreeGrower:
         tree.add_importance(feature_gain, "gain")
         self.pool.credit(gain[n_raw:], feature_gain)
         return tree, leaf_rows
+
+
+def _on_exact_grid(values: np.ndarray) -> np.ndarray:
+    """Round to a power-of-two grid on which sums are exact in any order.
+
+    The rounding is below 1e-15 of the summed magnitude, so it only matters
+    where two sums would otherwise differ by rounding error alone.
+    """
+    bound = float(np.abs(values).sum())
+    if not (0.0 < bound < np.inf):
+        return values
+    step = math.ldexp(1.0, math.frexp(bound)[1] - 51)
+    return np.round(values / step) * step if step > 0 else values
 
 
 def _keep_used_pairs(tree: Tree, pairs: SplitPairs, n_raw: int) -> Tree:
@@ -84,8 +100,8 @@ def with_split_pairs(
         raise NotImplementedError("split_pairs is not supported by the CUDA split backend")
     seed = params.random_state
     if isinstance(seed, (int, np.integer)):
-        # A stream of its own: row and column sampling draw the same values
-        # with and without pairs.
+        # A stream of its own: for an integer seed, row and column sampling draw
+        # the same values with and without pairs.
         rng = np.random.default_rng([int(seed), 1])
     else:
         rng = check_random_state(seed)

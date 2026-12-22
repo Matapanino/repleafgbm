@@ -170,4 +170,6 @@ class PairPool:
 
 def _spread(col: np.ndarray) -> float:
     valid = col[np.isfinite(col)]
-    return float(valid.std()) if valid.size else 0.0
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread = float(valid.std()) if valid.size else 0.0
+    return spread if np.isfinite(spread) else 0.0

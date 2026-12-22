@@ -14,7 +14,8 @@ passes through unchanged.
 ## Decision
 
 `grow_policy="oblivious"` keeps one shared split per level but lets a node sit a
-level out when either side would have fewer than `min_samples_leaf` rows. Such a
+level out when either side would have fewer than `min_samples_leaf` rows or no
+Hessian mass to divide by. Such a
 node adds zero to the level's summed gain and may split at a later level. When a
 candidate is valid everywhere, both policies score it the same way.
 

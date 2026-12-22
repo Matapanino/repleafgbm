@@ -34,19 +34,30 @@ to beat CatBoost. The screen used the research trainer, not this implementation.
 - **Routing stays a function of raw features.** A pair column is computed from
   one row of raw values. No split ever reads an encoder output, and the encoder
   stays frozen. This keeps the separation of ADR 0001.
-- Each tree stores the definitions it splits on (`Tree.split_pairs`), and
-  `Tree.apply` computes them. Training, evaluation and prediction therefore share
-  one code path, and the split kernels are unchanged.
+- Each tree stores the definitions it splits on (`Tree.split_pairs`). Training
+  bins the columns that `SplitPairs.compute` returns, and `Tree.apply` compares the
+  same columns with the thresholds. The split kernels are unchanged.
+- Different columns often give the same partition (`a - b` and `b - a`). While pairs
+  are on, gradients and Hessians are rounded for split search to a power-of-two grid
+  on which sums are exact, so such ties are exact and every backend picks the same
+  column. Leaf values use the unrounded gradients.
 - An undefined value (missing input, near-zero denominator, overflow) is missing
   and routes left like any other missing value.
 - Models that use a pair write format v10. All others keep their earlier format.
-- Random draws use their own stream, so row and column sampling are the same with
-  and without pairs, and `split_pairs=0` is bit-for-bit the previous behaviour.
+- With an integer `random_state`, pair draws use their own stream, so row and column
+  sampling are the same with and without pairs. `split_pairs=0` is bit-for-bit the
+  previous behaviour.
+- `colsample_bytree` samples raw columns only. A pair may use a raw feature that the
+  tree did not sample, so `sampled_features_` does not list every feature it reads.
 
 ## Consequences
 
-Training bins the new columns once per tree and copies the binned matrix, which
-costs `O(n_rows * n_features)` per tree. The CUDA backend keeps one resident
+Training is slower. Every tree computes quantiles for each pair column over all rows,
+bins it, and copies the binned matrix. In one small case (2,000 rows, 40 features, 50
+trees) a fit took about ten times as long. The pair columns of one tree also sit in
+memory at once: 8 bytes per row and pair, about 3.2 GB for 1M rows at the 400-pair cap.
+
+The CUDA backend keeps one resident
 matrix per fit, so it rejects `split_pairs`. Importances credit half of a pair
 split to each of its two features.
 
