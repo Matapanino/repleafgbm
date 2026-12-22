@@ -73,7 +73,7 @@ struct Lab {
   vector<float> Rw;                       // raw numeric columns, NaN -> train mean (dn, N)
   vector<int> cats;                       // raw categorical columns
   vector<double> imp;                     // accumulated gain per raw feature
-  vector<vector<int>> pjf; 
+  vector<vector<int>> pjf; vector<double> pgain;  // sources and accumulated gain of each projection
   vector<int> idx, tmp; vector<double> g, h, wt;
   vector<vector<Cell>> pool; vector<int> freeh;
   vector<int> cols; vector<int> colpos;   // active columns of this tree
@@ -168,7 +168,7 @@ struct Lab {
     std::memcpy(&idx[st + a], tmp.data(), sizeof(int) * c);
     L.start = st; L.len = a; R.start = st + a; R.len = c;
     T[i].l = (int)T.size(); T[i].r = T[i].l + 1; T.push_back(L); T.push_back(R);
-    if (s.f < d) imp[s.f] += s.gain; else for (int q : pjf[s.f - d]) imp[q] += s.gain / pjf[s.f - d].size();
+    if (s.f < d) imp[s.f] += s.gain; else { pgain[s.f - d] += s.gain; for (int q : pjf[s.f - d]) imp[q] += s.gain / pjf[s.f - d].size(); }
   }
   void child_hists(int i) {
     int l = T[i].l, r = T[i].r; int sm = T[l].len <= T[r].len ? l : r, bg = sm == l ? r : l;
@@ -247,8 +247,11 @@ struct Lab {
     double tot = 0; vector<double> cw(nn); for (int j = 0; j < nn; j++) { cw[j] = P(OB_IMP) > 0 ? imp[num[j]] : 1.0; tot += cw[j]; }
     for (int j = 0; j < nn; j++) cw[j] = tot > 0 ? 0.5 / nn + 0.5 * cw[j] / tot : 1.0 / nn;
     for (int j = 1; j < nn; j++) cw[j] += cw[j - 1];
+    double bar = INF; int keep = (int)(P(OB_KEEP) * M);
+    if (keep > 0) { vector<double> o(pgain.begin(), pgain.begin() + M); std::nth_element(o.begin(), o.begin() + (keep - 1), o.end(), [](double a, double b) { return a > b; }); bar = std::max(o[keep - 1], 1e-300); }
     for (int m = 0; m < M; m++) {
-      int z = 2; while (z < (int)P(OB_NNZ) && rng.u() < 0.5) z++; z = std::min(z, nn);
+      if (pgain[m] >= bar) { pgain[m] *= P(OB_DECAY); continue; }
+      pgain[m] = 0; int z = 2; while (z < (int)P(OB_NNZ) && rng.u() < 0.5) z++; z = std::min(z, nn);
       vector<int> fs; int guard = 0; while ((int)fs.size() < z && guard++ < 200) { double u = rng.u() * cw[nn - 1]; int j = (int)(std::lower_bound(cw.begin(), cw.end(), u) - cw.begin()); if (j >= nn) j = nn - 1; if (std::find(fs.begin(), fs.end(), j) == fs.end()) fs.push_back(j); }
       z = (int)fs.size(); vector<double> w(z);
       if (P(OB_WEIGHTS) == 0) for (auto& v : w) v = rng.u() < 0.5 ? -1 : 1;
@@ -323,7 +326,7 @@ struct Lab {
     for (int f = 0; f < d; f++) if (!cat[f]) num.push_back(f);
     dn = (int)num.size(); if (M < 0) M = (int)std::ceil(-P(OB_NUM) * dn); M = dn >= 2 ? std::min(M, 400) : 0;
     for (int f = 0; f < d; f++) if (cat[f]) cats.push_back(f); MC = cats.size() >= 2 ? (int)P(OB_CATS) : 0; D = d + M + MC;
-    bins.assign((size_t)D * N, 0); nb.assign(D, 0); iscat.assign(D, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(M + MC, {}); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
+    bins.assign((size_t)D * N, 0); nb.assign(D, 0); iscat.assign(D, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(M + MC, {}); pgain.assign(M + MC, -1.0); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
     vector<double> v; 
     for (int f = 0; f < d; f++) {
       if (cat[f]) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); } if (mx + 1 <= 250) { iscat[f] = 1; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }

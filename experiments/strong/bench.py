@@ -120,6 +120,24 @@ RIVALS = {"lightgbm": fit_lightgbm, "xgboost": fit_xgboost, "catboost": fit_catb
 _DLL = None
 
 
+def static_pairs(X, y, cat, ntr, nva, task, k, seed, q, top, ops):
+    """Append fixed pair columns of the ``top`` numeric columns ranked by a 25-round probe."""
+    import lab
+
+    r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, **{**q, "seed": seed, "rounds": 25, "patience": 99, "ob_num": 0, "ob_cats": 0})
+    num = [f for f in np.argsort(-r["importance"]) if not cat[f] and r["importance"][f] > 0][:top]
+    new = []
+    for i, a in enumerate(num):
+        for b in num[i + 1:]:
+            new += [X[:, a] - X[:, b]] if "d" in ops else []
+            new += [X[:, a] * X[:, b]] if "p" in ops else []
+            if "r" in ops:
+                new += [np.divide(X[:, a], X[:, b], out=np.full(len(X), np.nan), where=np.abs(X[:, b]) > 1e-12)]
+    if not new:
+        return X, cat
+    return np.column_stack([X, *new]), np.concatenate([cat, np.zeros(len(new), bool)])
+
+
 def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
     global _DLL
     import ctypes
@@ -129,7 +147,9 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
     if _DLL is None:
         _DLL = ctypes.CDLL(str(WORK / "build" / "liblab.so"))
     bags, raws, its = int(p.get("n_bags", 1)), [], []
-    q = {a: b for a, b in p.items() if a != "n_bags"}
+    q = {a: b for a, b in p.items() if a not in ("n_bags", "static_top", "static_ops")}
+    if p.get("static_top"):
+        X, cat = static_pairs(X, y, cat, ntr, nva, task, k, seed, q, int(p["static_top"]), p.get("static_ops", "dp"))
     for b in range(bags):
         r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, seed=seed + 100 * b, rounds=ROUNDS, patience=PATIENCE, **q)
         raws.append(r["raw"])

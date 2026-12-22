@@ -31,6 +31,7 @@ ARMS = {
     "loo_lin": dict(loo=1.0, leaf=2), "gain": dict(gain_linear=1, leaf=2), "trend": dict(trend=1.0, leaf=1), "extra": dict(extra_trees=1),
     "ops_mix": dict(ob_num=10, ob_ops=1), "ops_dp": dict(ob_num=10, ob_ops=2, leaf=2), "ops_pr": dict(ob_num=10, ob_ops=3),
     "group": dict(ob_num=10, ob_ops=1, ob_group=0.5, leaf=2),
+    "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
 }
 
 
@@ -76,6 +77,18 @@ def test_random_products_find_a_pure_interaction(dll):
     crossed = lab.fit(dll, X, y, CAT, NTR, NVA, "regression", ob_num=12, ob_ops=2, **kw)
     assert crossed["valid"] < 0.6 * plain
     assert crossed["oblique_share"] > 0.2
+
+
+def test_evolving_pool_keeps_useful_pairs(dll):
+    """With many distractors a surviving pool uses the true product more than fresh draws."""
+    r = np.random.default_rng(5)
+    A = r.normal(size=(N, 12))
+    y = A[:, 0] * A[:, 1]
+    cat = np.zeros(12, np.uint8)
+    kw = dict(rounds=150, patience=200, lr=0.1, num_leaves=6, min_data=10, ob_num=6, ob_ops=2)
+    fresh = lab.fit(dll, A, y, cat, NTR, NVA, "regression", **kw)["valid"]
+    kept = lab.fit(dll, A, y, cat, NTR, NVA, "regression", ob_keep=0.5, **kw)["valid"]
+    assert kept < 0.8 * fresh
 
 
 def test_category_pairs_find_a_pure_cross(dll):

@@ -25,6 +25,8 @@ PARAMS: dict[str, float] = {
     "ob_ops": 0, "extra_trees": 0,
     # share of projections that subtract a category mean; number of category-pair columns per tree
     "ob_group": 0.0, "ob_cats": 0,
+    # evolving pool: share of projections kept at a refresh (ranked by decayed gain)
+    "ob_keep": 0.0, "ob_decay": 0.5,
 }
 
 
