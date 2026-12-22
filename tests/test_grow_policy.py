@@ -17,8 +17,8 @@ import pytest
 
 from repleafgbm import RepLeafClassifier, RepLeafRegressor
 
-POLICIES = ("leafwise", "depthwise", "symmetric")
-DEPTH_POLICIES = ("depthwise", "symmetric")
+POLICIES = ("leafwise", "depthwise", "symmetric", "oblivious")
+DEPTH_POLICIES = ("depthwise", "symmetric", "oblivious")
 
 
 # --------------------------------------------------------------------------- #
@@ -100,13 +100,14 @@ def test_multioutput_supported(policy):
     assert model.predict(X).shape == (400, 2)
 
 
-def test_symmetric_multioutput_raises():
+@pytest.mark.parametrize("policy", ["symmetric", "oblivious"])
+def test_symmetric_multioutput_raises(policy):
     rng = np.random.default_rng(2)
     X = rng.normal(size=(300, 4))
     Y = np.column_stack([X[:, 0], X[:, 1]])
     with pytest.raises(NotImplementedError, match="multi-output"):
         RepLeafRegressor(
-            grow_policy="symmetric", max_depth=3, n_estimators=5,
+            grow_policy=policy, max_depth=3, n_estimators=5,
             leaf_model="constant",
         ).fit(X, Y)
 
@@ -248,6 +249,52 @@ def test_symmetric_depth_at_least_two():
     ).fit(X, y)
     depths = [max(_node_depths(t).values()) for t in model.booster_.trees_]
     assert max(depths) >= 2
+
+
+def _gated_data(n=400):
+    """``b`` varies only where ``a > 0``, so no rule can split both halves."""
+    rng = np.random.default_rng(3)
+    a = rng.permutation(np.repeat([-1.0, 1.0], n // 2))
+    b = np.where(a > 0, rng.permutation(np.tile([-1.0, 1.0], n // 2)), 0.0)
+    return np.column_stack([a, b]), 10.0 * (a > 0) + b
+
+
+def test_oblivious_keeps_growing_where_symmetric_must_stop():
+    X, y = _gated_data()
+    kw = dict(max_depth=2, n_estimators=1, learning_rate=1.0, l2_leaf=0.0,
+              leaf_model="constant", min_samples_leaf=5)
+    sym = RepLeafRegressor(grow_policy="symmetric", **kw).fit(X, y)
+    obl = RepLeafRegressor(grow_policy="oblivious", **kw).fit(X, y)
+    assert sym.booster_.trees_[0].n_leaves == 2
+    assert obl.booster_.trees_[0].n_leaves == 3
+    np.testing.assert_allclose(obl.predict(X), y, atol=1e-9)
+
+
+def test_oblivious_levels_share_one_rule_and_respect_min_samples_leaf():
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(300, 4))
+    X[:, 3] = (X[:, 0] > 1.0) * rng.integers(0, 3, 300)
+    y = X[:, 0] + X[:, 1] * X[:, 2] + X[:, 3]
+    model = RepLeafRegressor(
+        grow_policy="oblivious", max_depth=5, min_samples_leaf=7, n_estimators=10,
+        leaf_model="constant",
+    ).fit(X, y)
+    for tree in model.booster_.trees_:
+        internal = tree.feature >= 0
+        rules = set(zip(tree.feature[internal].tolist(), tree.threshold[internal].tolist()))
+        assert len(rules) <= 5  # at most one rule per level
+        assert max(_node_depths(tree).values()) <= 5
+        assert np.bincount(tree.apply(X)).min() >= 7
+    assert max(t.n_leaves for t in model.booster_.trees_) > 8
+
+
+def test_oblivious_equals_symmetric_when_every_split_is_valid_everywhere():
+    """On a full 2x2x2 design both rules see the same candidates."""
+    X = np.array([[i & 1, i >> 1 & 1, i >> 2 & 1] for i in range(8)] * 20, dtype=float)
+    y = X @ [4.0, 2.0, 1.0] + X[:, 0] * X[:, 1]
+    kw = dict(max_depth=3, n_estimators=5, leaf_model="constant", min_samples_leaf=1)
+    a, b = (RepLeafRegressor(grow_policy=p, **kw).fit(X, y) for p in ("symmetric", "oblivious"))
+    np.testing.assert_allclose(a.predict(X), b.predict(X), rtol=1e-12)
 
 
 def test_depthwise_respects_max_depth(regression_data):

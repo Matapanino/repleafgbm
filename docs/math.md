@@ -83,8 +83,12 @@ routing); this holds for every growth policy below.
   implicit regularizer (it cannot carve deep, sample-specific branches), which
   helps on small/noisy data, and `2**depth` leaves with one comparison per level
   make inference fast. Ties break on the lowest `(feature, bin)` index, matching
-  the leaf-wise scan, so growth stays deterministic. `depthwise` and `symmetric`
-  require `max_depth >= 1`.
+  the leaf-wise scan, so growth stays deterministic.
+- **`oblivious`** (experimental): the same level-wise rule without the veto. A
+  node where `(f, b)` is invalid contributes `gain_j = 0`, keeps its rows, and may
+  split at a later level, so the tree has at most `2**depth` leaves.
+
+  All policies except `leafwise` require `max_depth >= 1`.
 
 The shared per-level split scan runs on the host for every compute backend, so
 it reuses the bitwise-identical histograms and is automatically parity-stable

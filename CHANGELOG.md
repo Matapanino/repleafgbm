@@ -13,6 +13,9 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   difference, product, ratio, or a weighted sum of two raw numerical features
   ([ADR 0014](docs/adr/0014-split-pairs.md)). Off by default. Models that use a
   pair column are saved in format v10; all other models keep their format.
+- Experimental `grow_policy="oblivious"`: one shared split per level, like
+  `"symmetric"`, but a node that cannot take the split skips the level instead of
+  vetoing it ([ADR 0015](docs/adr/0015-oblivious-growth.md)).
 
 ## [1.14.0] - 2026-10-24
 

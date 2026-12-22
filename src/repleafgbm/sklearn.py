@@ -73,8 +73,11 @@ class BaseRepLeafModel(BaseEstimator):
             "depthwise" grows level-order to max_depth (like XGBoost);
             "symmetric" grows CatBoost-style oblivious trees where every node at
             a level shares one split, giving up to 2**max_depth leaves and strong
-            implicit regularization. "depthwise" and "symmetric" require
-            max_depth >= 1. "symmetric" is numeric/scalar-only in v0 (categorical
+            implicit regularization. "oblivious" (experimental) also shares one
+            split per level, but a node that cannot take it with
+            min_samples_leaf rows on each side skips the level, where
+            "symmetric" drops the split for the whole level. All but "leafwise"
+            require max_depth >= 1. Both are numeric/scalar-only in v0 (categorical
             features route as ordered thresholds, not subset splits, and
             multi-output targets are unsupported).
         min_samples_leaf: Minimum rows per leaf for a split to be valid.

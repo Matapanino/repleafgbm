@@ -277,12 +277,15 @@ class TreeGrower:
       per-node gain, giving a complete tree with up to ``2**max_depth`` leaves
       and strong implicit regularization. Numeric/ordered splits and scalar
       targets only in v0 (see :meth:`_grow_symmetric`).
+    * ``"oblivious"`` (experimental): like ``symmetric``, but a node that the
+      shared split would leave with fewer than ``min_samples_leaf`` rows on a
+      side skips that level instead of vetoing the split for every node.
 
-    ``depthwise`` and ``symmetric`` require ``max_depth >= 1``. Routing always
+    All but ``leafwise`` require ``max_depth >= 1``. Routing always
     uses raw features only; leaf modeling is orthogonal (see leaf_models).
     """
 
-    _POLICIES = ("leafwise", "depthwise", "symmetric")
+    _POLICIES = ("leafwise", "depthwise", "symmetric", "oblivious")
 
     def __init__(
         self,
@@ -297,7 +300,7 @@ class TreeGrower:
             raise ValueError(
                 f"grow_policy must be one of {self._POLICIES}, got {grow_policy!r}"
             )
-        if grow_policy in ("depthwise", "symmetric") and max_depth < 1:
+        if grow_policy != "leafwise" and max_depth < 1:
             raise ValueError(
                 f"grow_policy={grow_policy!r} requires max_depth >= 1 (a finite "
                 f"depth bounds the tree); got max_depth={max_depth}. Set a positive "
@@ -327,7 +330,7 @@ class TreeGrower:
             ):
                 return self._grow_depthwise_batched(grad, hess, rows)
             return self._grow_depthwise(grad, hess, rows)
-        if self.grow_policy == "symmetric":
+        if self.grow_policy in ("symmetric", "oblivious"):
             return self._grow_symmetric(grad, hess, rows)
         return self._grow_leafwise(grad, hess, rows)
 
@@ -488,15 +491,19 @@ class TreeGrower:
         per-node gain (host-side :meth:`Splitter.find_best_level_split`) and
         applies it to *every* node, doubling the level. A candidate must be valid
         at all nodes, so growth is all-or-none per level and the tree stays
-        complete (up to ``2**max_depth`` leaves). v0 limitations: scalar targets
+        complete (up to ``2**max_depth`` leaves). Under ``"oblivious"`` a node
+        where the shared split is invalid is carried to the next level unsplit,
+        and a node too small to split at all stays a leaf. v0 limitations: scalar targets
         only (multi-output raises), and numeric/ordered-threshold splits only
         (categorical features route as ordered thresholds, no subset splits).
         """
         if grad.ndim > 1:
             raise NotImplementedError(
-                "grow_policy='symmetric' does not support multi-output / vector "
+                f"grow_policy={self.grow_policy!r} does not support multi-output / vector "
                 "targets in v0; use grow_policy='leafwise' or 'depthwise'."
             )
+        strict = self.grow_policy == "symmetric"
+        min_rows = self.splitter.min_samples_leaf
         store = self._new_store(rows)
         root_rows = store.node_rows[0]
         if not self._can_split(root_rows, depth=0):
@@ -509,7 +516,9 @@ class TreeGrower:
                 self._can_split(rows, depth) for _, rows, _ in level
             ):
                 break
-            choice = self.splitter.find_best_level_split([h for _, _, h in level])
+            choice = self.splitter.find_best_level_split(
+                [h for _, _, h in level], require_all=strict
+            )
             if choice is None:
                 break  # no globally-valid split improves the level
             feature, bin_ = choice
@@ -517,14 +526,21 @@ class TreeGrower:
             next_level: list[tuple[int, np.ndarray, np.ndarray]] = []
             for node_index, rows, hist in level:
                 split = self.splitter.split_at(hist, feature, bin_)
+                if not strict and min(split.n_left, split.n_right) < min_rows:
+                    next_level.append((node_index, rows, hist))
+                    continue
                 rows_l, rows_r = self.splitter.partition(rows, split)
                 li, ri = self._commit_split(store, node_index, split, rows_l, rows_r)
                 if build_children:
+                    can_l = strict or self._can_split(rows_l, depth + 1)
+                    can_r = strict or self._can_split(rows_r, depth + 1)
                     hist_l, hist_r = self._child_hists(
-                        grad, hess, hist, rows_l, rows_r, can_l=True, can_r=True
+                        grad, hess, hist, rows_l, rows_r, can_l=can_l, can_r=can_r
                     )
-                    next_level.append((li, rows_l, hist_l))
-                    next_level.append((ri, rows_r, hist_r))
+                    if can_l:
+                        next_level.append((li, rows_l, hist_l))
+                    if can_r:
+                        next_level.append((ri, rows_r, hist_r))
             level = next_level
         return self._finalize(store)
 

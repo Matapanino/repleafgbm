@@ -61,8 +61,9 @@ class BoosterParams:
     num_leaves: int = 31
     max_depth: int = -1
     #: Tree growth strategy: "leafwise" (best-gain-first, the default),
-    #: "depthwise" (level-order to max_depth), or "symmetric" (CatBoost-style
-    #: oblivious trees). "depthwise"/"symmetric" require max_depth >= 1.
+    #: "depthwise" (level-order to max_depth), "symmetric" (CatBoost-style
+    #: oblivious trees), or "oblivious" (the same, but nodes may skip a level).
+    #: All but "leafwise" require max_depth >= 1.
     grow_policy: str = "leafwise"
     min_samples_leaf: int = 20
     l2_leaf: float = 1.0

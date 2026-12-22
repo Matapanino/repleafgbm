@@ -286,6 +286,7 @@ def find_best_level_split(
     n_bins_per_feature: np.ndarray,
     min_samples_leaf: int,
     l2: float,
+    require_all: bool = True,
 ) -> tuple[int, int] | None:
     """Single ``(feature, bin)`` for one level of a symmetric (oblivious) tree.
 
@@ -300,6 +301,9 @@ def find_best_level_split(
     positive summed gain. Tie-break: lowest feature then lowest bin (row-major
     argmax), matching :meth:`NumPySplitBackend.find_best_split`.
 
+    With ``require_all=False`` a node where the candidate is invalid adds zero
+    instead: it will sit this level out (``grow_policy="oblivious"``).
+
     Numeric/ordered-threshold scan only: categorical features are scanned as
     ordered thresholds here (no gradient-sorted subset splits) in v0.
     """
@@ -308,6 +312,8 @@ def find_best_level_split(
         gain, _, _, _ = _numeric_split_table(
             hist, n_bins_per_feature, min_samples_leaf, l2
         )
+        if not require_all:
+            gain = np.where(np.isneginf(gain), 0.0, gain)
         summed = gain.copy() if summed is None else summed + gain
     if summed is None:
         return None
@@ -343,10 +349,15 @@ def split_at(
     left_g = float(g[feature, : bin_ + 1].sum()) + float(g[feature, nb])
     left_h = float(h[feature, : bin_ + 1].sum()) + float(h[feature, nb])
     left_n = float(n[feature, : bin_ + 1].sum()) + float(n[feature, nb])
+
+    def score(g_side: float, h_side: float) -> float:
+        # An empty side (possible at a node that skips the level) scores zero.
+        return _leaf_score(g_side, h_side, l2) if h_side + l2 > 0 else 0.0
+
     gain = (
-        _leaf_score(left_g, left_h, l2)
-        + _leaf_score(g_total - left_g, h_total - left_h, l2)
-        - _leaf_score(g_total, h_total, l2)
+        score(left_g, left_h)
+        + score(g_total - left_g, h_total - left_h)
+        - score(g_total, h_total)
     )
     return SplitCandidate(
         feature=int(feature),

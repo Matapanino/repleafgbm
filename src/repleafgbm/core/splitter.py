@@ -197,7 +197,7 @@ class Splitter:
             return [self._remap_split(split) for split in splits]
 
     def find_best_level_split(
-        self, hists: list[np.ndarray]
+        self, hists: list[np.ndarray], require_all: bool = True
     ) -> tuple[int, int] | None:
         """Shared ``(feature, bin)`` for one symmetric-tree level (host-side).
 
@@ -219,6 +219,7 @@ class Splitter:
                 self.n_bins_per_feature[features],
                 self.min_samples_leaf,
                 self.l2,
+                require_all,
             )
             if choice is None or self._all_features_active():
                 return choice
