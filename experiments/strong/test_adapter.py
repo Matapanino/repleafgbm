@@ -44,3 +44,13 @@ def test_errors_need_attention(tmp_path):
 def test_all_units_complete(tmp_path):
     req = case(tmp_path, [rec(s, a) for s in (0, 1) for a in "xy"], ["a|0", "a|1"])
     assert adapter.validate(req)["status"] == "complete"
+
+
+def test_ledger_downloads_only_the_files_the_adapter_reads():
+    import re
+
+    import push
+
+    taken = [n for n in ("results.jsonl", "results.summary.json", "identity.json", "src/lab.cpp", "build/liblab.so", "zz9/unlisted-file.zz9")
+             if re.search(push.OUTPUTS, n)]
+    assert taken == ["results.jsonl", "results.summary.json", "identity.json"]

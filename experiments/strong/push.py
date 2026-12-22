@@ -14,6 +14,8 @@ from pathlib import Path
 HERE = Path(__file__).parent
 ACCOUNT = "masayakawamata"
 DATA_KERNEL = f"{ACCOUNT}/repleaf-strong-data-1222"
+#: All that adapter.py reads; the ledger downloads nothing else from a kernel.
+OUTPUTS = r"^(results\.jsonl|results\.summary\.json|identity\.json)$"
 
 TEMPLATE = '''import json, pathlib, sys
 W = pathlib.Path("/kaggle/working"); SRC = W / "src"; SRC.mkdir(exist_ok=True)
@@ -101,6 +103,7 @@ def main():
         slug = f"repleaf-strong-{a.wave}-s{s}"
         folder = write_kernel(Path(a.out) / slug, slug, cfg, lib=lib)
         tasks.append(dict(task_id=slug, slug=f"{ACCOUNT}/{slug}", kernel_dir=str(folder.resolve()), run_now=True, accelerator="cpu",
+                          output_file_pattern=OUTPUTS,
                           expected_units=[f"{r['name']}|{k}" for k in a.seeds for r in part], protocol_sha256=protocol,
                           config_sha256=config_sha(json.loads(json.dumps(cfg))), source_sha256=sha((folder / "run.py").read_bytes()),
                           input_hashes={r["name"]: r["sha"] for r in part}))
