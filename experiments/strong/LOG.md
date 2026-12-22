@@ -51,3 +51,40 @@ finishes the rest.
 - Pair columns would also help the rivals. The final report therefore shows both
   "built-in lever vs stock rivals" and "every library given the same columns".
 - An arm with any failed table is compared on the tables that all arms finished.
+
+## a1 result, 2026-12-23 01:14 (37 tables, 1 seed, 1110 fits, 0 errors)
+
+Percent change of test loss, negative is better. "w/o soil" drops `visualizing_soil`.
+
+| arm | vs cat_td: mean | median | win | mean w/o soil | vs cat_default: mean | median | win |
+|---|---|---|---|---|---|---|---|
+| const_sym | -0.39 | -1.04 | 0.73 | -1.19 | -0.68 | -0.12 | 0.59 |
+| ob_mix_path | +0.24 | -1.20 | 0.76 | -3.03 | -0.05 | -0.25 | 0.54 |
+| keep8_path | +1.65 | -1.93 | 0.68 | -3.41 | +1.36 | -0.64 | 0.62 |
+| keep8 | +2.18 | -1.19 | 0.70 | -2.94 | +1.89 | -0.09 | 0.51 |
+| ob_mix_imp | +1.28 | -1.01 | 0.65 | -2.50 | +0.99 | -0.19 | 0.51 |
+| path_l8 | +1.24 | -0.49 | 0.68 | -1.25 | +0.95 | +0.08 | 0.43 |
+| cat_default | +0.29 | -1.24 | 0.73 | -1.08 | +0.00 | +0.00 | 0.00 |
+| cur_linear | +1.57 | +0.23 | 0.43 | +0.46 | +1.28 | +0.63 | 0.32 |
+| cur_const | +2.51 | +0.26 | 0.46 | +0.87 | +2.22 | +1.09 | 0.27 |
+| lgb_td | +1.19 | +0.05 | 0.46 | +0.57 | +0.90 | +1.31 | 0.27 |
+| xgb_default | +5.17 | +0.82 | 0.30 | +3.39 | +4.88 | +1.48 | 0.16 |
+
+- **No arm is clearly ahead of CatBoost yet.** No own arm's 95% interval
+  for the mean lies below 0 against `cat_td` (all arms checked) or `cat_default`
+  (the seven leading arms checked).
+- By the rule written before launch, these advance: `const_sym`, `ob_mix_imp`,
+  `keep8`, `keep8_n2`, `const_small` (against `cur_const`) and `ob_mix_path`,
+  `path_l8` (against `cur_linear`).
+- `keep8_path` misses that rule (mean +0.09 against `cur_linear`) because of one table.
+  It is carried into a2 anyway since it has the best median; this is a deviation.
+- `visualizing_soil` (4 columns, almost noise-free) decides the regression mean.
+  Against `cur_const`, sampling rows and 80% of the columns per tree (`const_samp`)
+  multiplies its loss by 2.1 and most pair arms by 3.4 to 6.0, while `const_sym`,
+  which samples columns per node instead, lowers it to 0.72.
+  The view without it was chosen after seeing the result, so it explains the
+  mean and does not replace it. The table stays in every later screen.
+- Dropping whole columns per tree is therefore the main suspect. **a2** tests it, combines
+  symmetric trees with pairs and path-linear leaves, and repeats the leading arms on
+  seeds 1 and 2, which a1 never used.
+
