@@ -38,3 +38,16 @@ Budget change, 2026-12-22 23:58, still before any launch: a kernel shows no outp
 until it ends, so a1 stops starting new tables after 3 hours (h1, the rivals'
 holdout search, after 5) and runs the smallest tables first. A resumed kernel
 finishes the rest.
+
+## How a1 will be read, written 2026-12-22 23:59, before any launch
+
+- One seed per table is noisy, so a1 only ranks levers; it adopts none.
+- A lever advances to the next screen when its geometric-mean test loss beats its
+  own reference (`cur_const` for constant-leaf arms, `cur_linear` for linear-leaf
+  arms) and it wins on more than half of the tables. Regression and
+  classification are read separately as well.
+- The target is the best rival, not the current recipe. An arm that beats the
+  current recipe but trails `cat_td` is reported as a defence.
+- Pair columns would also help the rivals. The final report therefore shows both
+  "built-in lever vs stock rivals" and "every library given the same columns".
+- An arm with any failed table is compared on the tables that all arms finished.
