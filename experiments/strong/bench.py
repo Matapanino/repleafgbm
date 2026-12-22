@@ -1,0 +1,199 @@
+"""Paired benchmark runner executed inside a private Kaggle CPU kernel.
+
+Every arm sees the same rows, the same split and the same early-stopping rule,
+so arms are compared per (dataset, split). A job list is processed by worker
+processes with one thread each; each finished cell is appended to a JSONL file.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import traceback
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_v] = "1"
+
+import numpy as np  # noqa: E402
+
+DATA = Path("/kaggle/input")
+WORK = Path("/kaggle/working")
+MAX_TRAIN, MAX_EVAL = 10000, 5000
+ROUNDS, PATIENCE = 3000, 100
+
+
+def load(name):
+    path = next(DATA.rglob(f"{name}.npz"))
+    z = np.load(path)
+    return z["X"], z["y"], z["cat"].astype(bool)
+
+
+def split(n, y, task, seed):
+    """60/20/20 with capped blocks, stratified for classification."""
+    from sklearn.model_selection import train_test_split
+
+    strat = y if task != "regression" else None
+    tr, rest = train_test_split(np.arange(n), train_size=0.6, random_state=seed, stratify=strat)
+    va, te = train_test_split(rest, train_size=0.5, random_state=seed + 1000, stratify=None if strat is None else y[rest])
+    rng = np.random.default_rng(seed)
+    cap = lambda ix, m: ix if len(ix) <= m else rng.choice(ix, m, replace=False)  # noqa: E731
+    return cap(tr, MAX_TRAIN), cap(va, MAX_EVAL), cap(te, MAX_EVAL)
+
+
+def score(task, y, raw):
+    """Primary loss (lower is better) plus a secondary metric, from raw scores."""
+    if task == "regression":
+        e = raw[:, 0] - y
+        return float(np.sqrt(np.mean(e**2))), float(1 - np.sum(e**2) / np.sum((y - y.mean()) ** 2))
+    if task == "binary":
+        from sklearn.metrics import roc_auc_score
+
+        z = raw[:, 0]
+        return float(np.mean(np.logaddexp(0, z) - y * z)), float(roc_auc_score(y, z))
+    m = raw.max(1, keepdims=True)
+    lp = raw - m - np.log(np.exp(raw - m).sum(1, keepdims=True))
+    return float(-lp[np.arange(len(y)), y.astype(int)].mean()), float((raw.argmax(1) == y).mean())
+
+
+# --------------------------------------------------------------------- rivals
+def _frame(X, cat):
+    import pandas as pd
+
+    df = pd.DataFrame({f"f{j}": X[:, j] for j in range(X.shape[1])})
+    for j in np.flatnonzero(cat):
+        codes = np.where(np.isnan(X[:, j]), -1, X[:, j]).astype(np.int64)
+        df[f"f{j}"] = pd.Categorical.from_codes(codes, categories=np.arange(max(codes.max(), 0) + 1))
+    return df
+
+
+def fit_lightgbm(X, y, cat, ntr, nva, task, k, seed, p):
+    import lightgbm as lgb
+
+    c = np.flatnonzero(cat).tolist()
+    par = {"objective": {"regression": "l2", "binary": "binary", "multiclass": "multiclass"}[task],
+           "metric": {"regression": "rmse", "binary": "binary_logloss", "multiclass": "multi_logloss"}[task],
+           "num_threads": 1, "verbosity": -1, "seed": seed, "learning_rate": 0.05, **p}
+    if task == "multiclass":
+        par["num_class"] = k
+    Xi = np.where(np.isnan(X) & cat, -1, X)
+    tr = lgb.Dataset(Xi[:ntr], y[:ntr], categorical_feature=c, params={"max_bin": par.pop("max_bin", 255), "verbosity": -1})
+    va = lgb.Dataset(Xi[ntr:ntr + nva], y[ntr:ntr + nva], reference=tr, categorical_feature=c)
+    m = lgb.train(par, tr, ROUNDS, valid_sets=[va], callbacks=[lgb.early_stopping(PATIENCE, verbose=False)])
+    return np.asarray(m.predict(Xi[ntr:], raw_score=True)).reshape(len(X) - ntr, -1), m.best_iteration
+
+
+def fit_xgboost(X, y, cat, ntr, nva, task, k, seed, p):
+    import xgboost as xgb
+
+    df = _frame(X, cat)
+    par = {"objective": {"regression": "reg:squarederror", "binary": "binary:logistic", "multiclass": "multi:softprob"}[task],
+           "eval_metric": {"regression": "rmse", "binary": "logloss", "multiclass": "mlogloss"}[task],
+           "nthread": 1, "verbosity": 0, "seed": seed, "tree_method": "hist", "eta": 0.05, **p}
+    if task == "multiclass":
+        par["num_class"] = k
+    mk = lambda a, b: xgb.DMatrix(df.iloc[a:b], y[a:b], enable_categorical=True, nthread=1)  # noqa: E731
+    m = xgb.train(par, mk(0, ntr), ROUNDS, evals=[(mk(ntr, ntr + nva), "v")], early_stopping_rounds=PATIENCE, verbose_eval=False)
+    raw = m.predict(mk(ntr, len(X)), output_margin=True, iteration_range=(0, m.best_iteration + 1))
+    return raw.reshape(len(X) - ntr, -1), m.best_iteration + 1
+
+
+def fit_catboost(X, y, cat, ntr, nva, task, k, seed, p):
+    import catboost as cb
+    import pandas as pd
+
+    c = np.flatnonzero(cat).tolist()
+    df = pd.DataFrame({f"f{j}": X[:, j] for j in range(X.shape[1])})
+    for j in c:
+        df[f"f{j}"] = np.where(np.isnan(X[:, j]), "nan", X[:, j].astype(str))
+    par = {"loss_function": {"regression": "RMSE", "binary": "Logloss", "multiclass": "MultiClass"}[task],
+           "iterations": ROUNDS, "learning_rate": 0.05, "random_seed": seed, "thread_count": 1, "verbose": False,
+           "allow_writing_files": False, "od_type": "Iter", "od_wait": PATIENCE, "use_best_model": True, **p}
+    m = cb.CatBoost(par)
+    m.fit(cb.Pool(df.iloc[:ntr], y[:ntr], cat_features=c), eval_set=cb.Pool(df.iloc[ntr:ntr + nva], y[ntr:ntr + nva], cat_features=c))
+    raw = np.asarray(m.predict(cb.Pool(df.iloc[ntr:], cat_features=c), prediction_type="RawFormulaVal"))
+    return raw.reshape(len(X) - ntr, -1), m.get_best_iteration() + 1
+
+
+RIVALS = {"lightgbm": fit_lightgbm, "xgboost": fit_xgboost, "catboost": fit_catboost}
+_DLL = None
+
+
+def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
+    global _DLL
+    import ctypes
+
+    import lab
+
+    if _DLL is None:
+        _DLL = ctypes.CDLL(str(WORK / "build" / "liblab.so"))
+    bags, raws, its = int(p.get("n_bags", 1)), [], []
+    q = {a: b for a, b in p.items() if a != "n_bags"}
+    for b in range(bags):
+        r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, seed=seed + 100 * b, rounds=ROUNDS, patience=PATIENCE, **q)
+        raws.append(r["raw"])
+        its.append(r["best_round"])
+    return np.mean(raws, 0), int(np.mean(its))
+
+
+def resolve(params, task):
+    """Arm parameters may hold per-task overrides under ``@regression`` / ``@class``."""
+    p = {a: b for a, b in params.items() if not a.startswith("@")}
+    p.update(params.get("@regression" if task == "regression" else "@class", {}))
+    return p
+
+
+def cell(job):
+    name, task, seed, arms = job
+    out = []
+    try:
+        X, y, cat = load(name)
+        tr, va, te = split(len(y), y, task, seed)
+        ix = np.concatenate([tr, va, te])
+        X, y = X[ix], y[ix]
+        k = int(y.max()) + 1 if task == "multiclass" else 1
+        ntr, nva = len(tr), len(va)
+    except Exception:
+        return [dict(dataset=name, seed=seed, arm="*", error=traceback.format_exc()[-400:])]
+    for arm, family, params in arms:
+        t = time.time()
+        rec = dict(dataset=name, task=task, seed=seed, arm=arm, n=ntr, d=X.shape[1])
+        try:
+            fn = RIVALS.get(family, fit_lab)
+            raw, it = fn(X, y, cat, ntr, nva, task, k, seed, resolve(params, task))
+            v, _ = score(task, y[ntr:ntr + nva], raw[:nva])
+            s, s2 = score(task, y[ntr + nva:], raw[nva:])
+            rec.update(valid=v, test=s, test2=s2, rounds=int(it), sec=round(time.time() - t, 2))
+        except Exception:
+            rec["error"] = traceback.format_exc()[-400:]
+        out.append(rec)
+    return out
+
+
+def run(datasets, seeds, arms, budget_sec, workers=4, tag="results"):
+    """Process (dataset, seed) cells until done or out of budget; resumable by key."""
+    path = WORK / f"{tag}.jsonl"
+    jobs = [(n, t, s, arms) for s in seeds for n, t in datasets]
+    start = time.time()
+    done = errors = 0
+    with ProcessPoolExecutor(workers) as ex, path.open("a") as fh:
+        it = iter(jobs)
+        live = {ex.submit(cell, j): j for _, j in zip(range(workers * 2), it)}
+        while live:
+            f = next(as_completed(live))
+            live.pop(f)
+            for r in f.result():
+                fh.write(json.dumps(r) + "\n")
+                errors += "error" in r
+            fh.flush()
+            done += 1
+            if done % 10 == 0 or done == len(jobs):
+                print(f"{time.time() - start:7.0f}s cells {done}/{len(jobs)} errors {errors}", flush=True)
+            if time.time() - start < budget_sec:
+                j = next(it, None)
+                if j is not None:
+                    live[ex.submit(cell, j)] = j
+    summary = dict(cells=len(jobs), done=done, errors=errors, complete=done == len(jobs), sec=round(time.time() - start))
+    (WORK / f"{tag}.summary.json").write_text(json.dumps(summary))
+    print(summary)
