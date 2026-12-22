@@ -10,7 +10,7 @@ from __future__ import annotations
 import heapq
 import itertools
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover - depends on optional extension
     _native = None
 
 from repleafgbm.backends.base import SplitCandidate
+from repleafgbm.core.split_pairs import SplitPairs
 from repleafgbm.core.splitter import Splitter
 
 
@@ -51,6 +52,9 @@ class Tree:
     #: right; missing values follow ``missing_left``. None for trees without
     #: any categorical split.
     left_categories: list | None = None
+    #: Pair columns this tree splits on. With ``d`` raw features,
+    #: ``feature[i] == d + k`` means pair ``k``. None when every split is raw.
+    split_pairs: SplitPairs | None = None
 
     @property
     def n_leaves(self) -> int:
@@ -67,6 +71,8 @@ class Tree:
         (also used when an older extension predates ``apply_tree``). Both return
         index-identical leaf ids — asserted in tests/test_tree_routing_native.py.
         """
+        if self.split_pairs is not None:
+            return self._apply_with_pairs(X_raw)
         if _native is not None and hasattr(_native, "apply_tree"):
             cat_offsets, cat_values = self._cat_csr()
             return _native.apply_tree(
@@ -81,6 +87,33 @@ class Tree:
                 cat_values,
             )
         return self._apply_numpy(X_raw)
+
+    def _apply_with_pairs(self, X_raw: np.ndarray) -> np.ndarray:
+        """Route on the raw features this tree uses plus its pair columns."""
+        n_raw = X_raw.shape[1]
+        is_pair = self.feature >= n_raw
+        is_raw = (self.feature >= 0) & ~is_pair
+        used, position = np.unique(self.feature[is_raw], return_inverse=True)
+        feature = self.feature.copy()
+        feature[is_raw] = position
+        feature[is_pair] += len(used) - n_raw
+        columns = np.hstack([X_raw[:, used], self.split_pairs.compute(X_raw)])
+        return replace(self, feature=feature, split_pairs=None).apply(columns)
+
+    def add_importance(self, importance: np.ndarray, importance_type: str) -> None:
+        """Add this tree's split credit to ``importance`` (one slot per raw feature).
+
+        A split on a pair column credits half to each of its two features.
+        """
+        internal = self.feature >= 0
+        feature = self.feature[internal]
+        credit = self.gain[internal] if importance_type == "gain" else np.ones(feature.shape[0])
+        is_pair = feature >= importance.shape[0]
+        np.add.at(importance, feature[~is_pair], credit[~is_pair])
+        if is_pair.any():
+            k = feature[is_pair] - importance.shape[0]
+            for source in (self.split_pairs.left[k], self.split_pairs.right[k]):
+                np.add.at(importance, source, 0.5 * credit[is_pair])
 
     def _cat_csr(self) -> tuple[np.ndarray, np.ndarray]:
         """Per-node left-category codes as a CSR for the native router.
@@ -141,7 +174,7 @@ class Tree:
         return self.leaf_id[node].astype(np.int64)
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "feature": self.feature.tolist(),
             "threshold": [None if np.isnan(t) else float(t) for t in self.threshold],
             "left": self.left.tolist(),
@@ -155,6 +188,9 @@ class Tree:
                 else [None if c is None else c.tolist() for c in self.left_categories]
             ),
         }
+        if self.split_pairs is not None:  # format v10
+            d["split_pairs"] = self.split_pairs.to_dict()
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> Tree:
@@ -183,6 +219,9 @@ class Tree:
                     None if c is None else np.asarray(c, dtype=np.float64)
                     for c in d["left_categories"]
                 ]
+            ),
+            split_pairs=(
+                SplitPairs.from_dict(d["split_pairs"]) if "split_pairs" in d else None
             ),
         )
 

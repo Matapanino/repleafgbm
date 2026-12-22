@@ -55,6 +55,7 @@ class Splitter:
         self.backend = backend or NumPySplitBackend()
         #: Optional per-phase profiler (None disables timing; see core.profiling).
         self._profiler = profiler
+        self._max_bins = max_bins
         n_features = X_raw.shape[1]
         self.is_categorical = np.zeros(n_features, dtype=bool)
         for f in categorical_indices or []:
@@ -83,6 +84,29 @@ class Splitter:
             # Shared histogram width: widest feature's bins + its missing bin.
             self.n_bins_max = int(self.n_bins_per_feature.max()) + 1
         self.active_features = np.arange(n_features, dtype=np.int64)
+        #: State without extra columns, restored by every set_extra_columns call.
+        self._raw_state = (
+            self.is_categorical, self.thresholds, self.binned, self.n_bins_per_feature
+        )
+
+    def set_extra_columns(self, columns: np.ndarray) -> None:
+        """Bin derived numerical ``columns`` and append them after the raw features.
+
+        Replaces the columns of the previous call. ``binned`` becomes a new
+        array, which is what tells a caching backend to drop its copy.
+        """
+        with timed(self._profiler, "binning"):
+            categorical, thresholds, binned, n_bins = self._raw_state
+            extra = compute_bin_thresholds(columns, max_bins=self._max_bins)
+            self.is_categorical = np.concatenate(
+                [categorical, np.zeros(columns.shape[1], dtype=bool)]
+            )
+            self.thresholds = [*thresholds, *extra]
+            self.binned = np.hstack([binned, bin_features(columns, extra)])
+            self.n_bins_per_feature = np.concatenate(
+                [n_bins, np.array([len(t) + 1 for t in extra], dtype=np.int64)]
+            )
+            self.n_bins_max = int(self.n_bins_per_feature.max()) + 1
 
     def set_active_features(self, features: np.ndarray | None) -> None:
         """Set the raw-feature indices eligible for the next tree's scans."""

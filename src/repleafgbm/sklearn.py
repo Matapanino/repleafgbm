@@ -158,6 +158,17 @@ class BaseRepLeafModel(BaseEstimator):
         colsample_bytree: Fraction of raw routing features sampled independently
             per tree, in ``(0, 1]``. The leaf encoder remains unchanged and
             frozen; this controls raw-feature split candidates only.
+        split_pairs: Experimental. Pair columns offered to every tree as extra
+            split candidates, as a multiple of the number of numerical routing
+            features (1.0 = one pair per feature, at most 400; 0 = off, the
+            default). A pair is the difference, product, ratio, or a random
+            weighted sum of two raw features, drawn anew for each tree with a
+            preference for features that earned split gain. Routing stays a
+            function of raw features only, and leaf models are unaffected.
+            Importances credit half of a pair split to each feature. Not
+            supported by the CUDA split backend.
+        split_pair_keep: Share of the pair columns, best split gain first, that
+            survives into the next tree's candidates, in ``[0, 1]``.
         split_backend: Split kernel implementation: "auto" (compiled Rust
             kernels when the optional ``repleafgbm_native`` extension is
             installed, NumPy otherwise), "numpy", "rust", or "cuda"
@@ -297,6 +308,8 @@ class BaseRepLeafModel(BaseEstimator):
         device: str = "cpu",
         leaf_experts: list[dict | LeafExpert] | None = None,
         leaf_only_features: list[str | int] | None = None,
+        split_pairs: float = 0.0,
+        split_pair_keep: float = 0.0,
     ) -> None:
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
@@ -323,6 +336,8 @@ class BaseRepLeafModel(BaseEstimator):
         self.subsample = subsample
         self.subsample_freq = subsample_freq
         self.colsample_bytree = colsample_bytree
+        self.split_pairs = split_pairs
+        self.split_pair_keep = split_pair_keep
         self.split_backend = split_backend
         self.early_stopping_rounds = early_stopping_rounds
         self.eval_metric = eval_metric
@@ -421,6 +436,8 @@ class BaseRepLeafModel(BaseEstimator):
             subsample=self.subsample,
             subsample_freq=self.subsample_freq,
             colsample_bytree=self.colsample_bytree,
+            split_pairs=self.split_pairs,
+            split_pair_keep=self.split_pair_keep,
             random_state=self.random_state,
             split_backend=split_backend,
             early_stopping_rounds=self.early_stopping_rounds,

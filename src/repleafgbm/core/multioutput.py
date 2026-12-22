@@ -27,6 +27,7 @@ from repleafgbm.core.booster import BoosterParams, weight_grad_hess
 from repleafgbm.core.leaf_models import BaseLeafModel, LeafValues, _loo_leverages
 from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.objectives import MultiOutputObjective
+from repleafgbm.core.pair_growth import with_split_pairs
 from repleafgbm.core.prediction import predict_raw_multioutput
 from repleafgbm.core.profiling import PhaseProfiler, timed
 from repleafgbm.core.sampling import TreeSampler, row_fingerprint
@@ -298,11 +299,15 @@ class MultiOutputBooster:
         # is a fit-local; reset before returning).
         leaf_model.fit_backend = splitter.backend
         try:
-            grower = TreeGrower(
-                splitter,
-                num_leaves=p.num_leaves,
-                max_depth=p.max_depth,
-                grow_policy=p.grow_policy,
+            grower = with_split_pairs(
+                TreeGrower(
+                    splitter,
+                    num_leaves=p.num_leaves,
+                    max_depth=p.max_depth,
+                    grow_policy=p.grow_policy,
+                ),
+                dataset,
+                p,
             )
 
             self.init_score_ = self.objective.init_score(y, weight=w)
@@ -425,7 +430,5 @@ class MultiOutputBooster:
         importance = np.zeros(n_features, dtype=np.float64)
         n_trees = self.best_iteration_ or self.n_trees
         for tree in self.trees_[:n_trees]:
-            internal = tree.feature >= 0
-            weights = tree.gain[internal] if importance_type == "gain" else 1.0
-            np.add.at(importance, tree.feature[internal], weights)
+            tree.add_importance(importance, importance_type)
         return importance

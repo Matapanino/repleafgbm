@@ -38,7 +38,7 @@ from repleafgbm.data.metadata import FeatureMetadata
 from repleafgbm.encoders import encoder_from_config
 from repleafgbm.encoders.base import BaseEncoder
 
-FORMAT_VERSION = 9
+FORMAT_VERSION = 10
 #: Older versions this build can still read. v1 lacks per-node
 #: ``missing_left`` (defaulted to True, the convention those trees used);
 #: v2 lacks categorical subset splits (``left_categories``), which v1/v2
@@ -56,8 +56,9 @@ FORMAT_VERSION = 9
 #: multiclass / multi-output-squared models keep writing v3/v5/v6 and load
 #: bit-for-bit on older builds; older models load with the identity transform;
 #: v8 identifies recursively composed routed/learned-reduction encoders; v9
-#: adds leaf-only metadata and named expert bundles.
-READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+#: adds leaf-only metadata and named expert bundles; v10 adds per-tree
+#: ``split_pairs`` (derived split columns), written only by models that use one.
+READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 
 
 def save_model_dir(
@@ -93,7 +94,9 @@ def save_model_dir(
         target_loc = getattr(booster, "target_loc_", 0.0)
         target_scale = getattr(booster, "target_scale_", 1.0)
         has_transform = bool(np.any(target_loc != 0.0) or np.any(target_scale != 1.0))
-        if metadata.leaf_only_features or (
+        if any(t.split_pairs is not None for t in booster.trees_):
+            version = 10
+        elif metadata.leaf_only_features or (
             encoder is not None and _encoder_uses_v9(encoder)
         ):
             version = 9
@@ -207,6 +210,8 @@ def load_model_dir(path: str | Path) -> dict:
         colsample_bytree=config.get(
             "colsample_bytree", defaults.colsample_bytree
         ),
+        split_pairs=config.get("split_pairs", defaults.split_pairs),
+        split_pair_keep=config.get("split_pair_keep", defaults.split_pair_keep),
         random_state=config.get("random_state", defaults.random_state),
     )
     if "n_outputs" in ensemble:  # multi-output ensemble (format v6)

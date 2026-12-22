@@ -47,14 +47,23 @@ def test_json_round_trip_and_subset():
     assert pairs.take([]).compute(X).shape == (3, 0)
 
 
+def test_weighted_sum():
+    pairs = SplitPairs(["sum", "diff"], [0, 0], [1, 1], weights=[[0.5, -2.0], [1.0, 1.0]])
+    np.testing.assert_array_equal(pairs.compute(X)[:, 0], [-3.5, np.nan, -11.0])
+    again = SplitPairs.from_dict(json.loads(json.dumps(pairs.to_dict())))
+    np.testing.assert_array_equal(again.compute(X), pairs.compute(X))
+    np.testing.assert_array_equal(pairs.take([0]).compute(X)[:, 0], pairs.compute(X)[:, 0])
+
+
 def test_names_are_readable():
-    pairs = SplitPairs(["diff", "prod", "ratio"], [0, 1, 2], [2, 2, 1])
-    assert pairs.names(["a", "b", "c"]) == ["a - c", "b * c", "c / b"]
+    weights = [[1, 1]] * 3 + [[0.5, -2]]
+    pairs = SplitPairs(["diff", "prod", "ratio", "sum"], [0, 1, 2, 0], [2, 2, 1, 1], weights)
+    assert pairs.names(["a", "b", "c"]) == ["a - c", "b * c", "c / b", "0.5*a + -2*b"]
 
 
 @pytest.mark.parametrize(
     "op, left, right",
-    [(["sum"], [0], [1]), (["diff"], [0, 1], [1]), (["diff"], [-1], [1])],
+    [(["max"], [0], [1]), (["diff"], [0, 1], [1]), (["diff"], [-1], [1])],
 )
 def test_bad_definitions_are_rejected(op, left, right):
     with pytest.raises(ValueError):

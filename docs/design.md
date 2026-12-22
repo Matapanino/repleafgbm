@@ -185,6 +185,15 @@ All draws use `check_random_state(random_state)`. Boosters retain compact
 `sampled_row_counts_`, `sampled_row_fingerprints_`, and `sampled_features_`
 diagnostics; full row-index sets are intentionally not retained.
 
+## Pair columns (experimental)
+
+`split_pairs > 0` offers each tree extra split candidates computed from two raw
+numerical features (difference, product, ratio, or a random weighted sum). The
+grower appends the binned columns to the raw matrix before growing a tree, and
+the finished tree keeps the definitions it uses, so `Tree.apply` can rebuild
+them from raw features. Leaf models and encoders never see these columns. See
+[ADR 0014](adr/0014-split-pairs.md).
+
 ## Multiclass training
 
 Targets with three or more classes use softmax boosting with one tree per

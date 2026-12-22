@@ -23,6 +23,7 @@ from repleafgbm.backends.base import BaseSplitBackend
 from repleafgbm.core.leaf_models import BaseLeafModel, LeafValues
 from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.objectives import BaseObjective
+from repleafgbm.core.pair_growth import with_split_pairs
 from repleafgbm.core.prediction import predict_raw
 from repleafgbm.core.profiling import PhaseProfiler, timed
 from repleafgbm.core.sampling import TreeSampler, row_fingerprint
@@ -76,6 +77,10 @@ class BoosterParams:
     subsample: float = 1.0
     subsample_freq: int = 0
     colsample_bytree: float = 1.0
+    #: Pair columns offered to every tree, as a multiple of the numerical
+    #: routing features (0 = off), and the share kept for the next tree.
+    split_pairs: float = 0.0
+    split_pair_keep: float = 0.0
     random_state: int | None = 42
     #: Split kernel implementation: "auto" (Rust extension when installed,
     #: NumPy otherwise), "numpy", or "rust".
@@ -166,11 +171,15 @@ class Booster:
         # leaf model is a fit-local, so the handle is never serialized; it is
         # still reset afterwards in case a caller reuses the leaf model.
         leaf_model.fit_backend = splitter.backend
-        grower = TreeGrower(
-            splitter,
-            num_leaves=p.num_leaves,
-            max_depth=p.max_depth,
-            grow_policy=p.grow_policy,
+        grower = with_split_pairs(
+            TreeGrower(
+                splitter,
+                num_leaves=p.num_leaves,
+                max_depth=p.max_depth,
+                grow_policy=p.grow_policy,
+            ),
+            dataset,
+            p,
         )
         try:
             return self._run_boosting(
@@ -389,9 +398,7 @@ class Booster:
         importance = np.zeros(n_features, dtype=np.float64)
         n_trees = self.best_iteration_ or self.n_trees
         for tree in self.trees_[:n_trees]:
-            internal = tree.feature >= 0
-            weights = tree.gain[internal] if importance_type == "gain" else 1.0
-            np.add.at(importance, tree.feature[internal], weights)
+            tree.add_importance(importance, importance_type)
         return importance
 
     @property

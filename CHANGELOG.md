@@ -7,6 +7,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+### Added
+
+- Experimental `split_pairs` and `split_pair_keep`: trees may also split on the
+  difference, product, ratio, or a weighted sum of two raw numerical features
+  ([ADR 0014](docs/adr/0014-split-pairs.md)). Off by default. Models that use a
+  pair column are saved in format v10; all other models keep their format.
+
 ## [1.14.0] - 2026-10-24
 
 Removal release: the experimental `leaf_model="select"` and the six

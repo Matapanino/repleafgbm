@@ -106,8 +106,11 @@ inside prediction, with the offending file named in the error:
   `test_save_load_roundtrip` in tests/test_multioutput.py).
   v7 adds optional robust-target location/scale arrays. v8 identifies models
   containing the recursive `column_subset` or `target_correlation` encoder
-  config. v9 adds leaf-only metadata and the recursive expert bundle; models
-  not using either retain their older written version.
+  config. v9 adds leaf-only metadata and the recursive expert bundle. v10 adds
+  an optional per-tree `split_pairs` entry (operation, two raw feature indices,
+  and weights for each derived split column; covered by
+  tests/test_pair_growth.py). Models using none of these retain their older
+  written version.
 - Custom (callable) eval metrics are stored by name only; a reloaded model
   must be handed the metric object again before refitting with eval sets.
 - Additive estimator controls such as `subsample`, `subsample_freq`, and
