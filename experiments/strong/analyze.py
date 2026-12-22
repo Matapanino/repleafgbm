@@ -27,6 +27,15 @@ def load(paths):
     return df.drop_duplicates(["dataset", "seed", "arm"])
 
 
+def collapse_trials(df):
+    """Replace search trials ``name#k`` by the trial with the lowest validation loss per cell."""
+    for name in sorted({a.split("#")[0] for a in df.arm if "#" in a}):
+        arms = [a for a in df.arm.unique() if a.split("#")[0] == name and "#" in a]
+        df = race(df, name, arms)
+        df = df[~df.arm.isin(arms)]
+    return df
+
+
 def race(df, name, arms):
     sub = df[df.arm.isin(arms)]
     full = sub.groupby(["dataset", "seed"]).arm.transform("nunique") == len(arms)
@@ -70,12 +79,16 @@ def main():
     ap.add_argument("paths", nargs="+")
     ap.add_argument("--ref", default="cat_default")
     ap.add_argument("--race", action="append", default=[], help="name=arm1,arm2")
+    ap.add_argument("--only", nargs="*", default=[], help="keep these arms and the reference")
     ap.add_argument("--rank", nargs="*", default=[], help="own arms ranked against the rivals, one table each")
     a = ap.parse_args()
     df = load(a.paths)
     for r in a.race:
         name, arms = r.split("=")
         df = race(df, name, arms.split(","))
+    df = collapse_trials(df)
+    if a.only:
+        df = df[df.arm.isin([*a.only, a.ref])]
     cells = df.groupby(["dataset", "seed"]).ngroups
     print("tables", df.dataset.nunique(), "cells", cells, "arms", df.arm.nunique())
     with pd.option_context("display.width", 220, "display.max_columns", 40, "display.max_rows", 200, "display.float_format", "{:.2f}".format):
