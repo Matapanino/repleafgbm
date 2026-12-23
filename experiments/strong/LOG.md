@@ -240,3 +240,35 @@ version of each tree.
 - Nine comparisons are read, so a pass is repeated on new seeds before it counts.
 - On toy data the first version did not gain from learning: leaf values were computed leaf by
   leaf although rows belong to several leaves. Solving them together fixed it.
+
+## e1: straight lines and a generative start, written 2026-12-23 before launch
+
+`arms_e1.py`, 16 arms, 37 dev tables, seeds 1 and 2. Two weaknesses of boosted trees are
+addressed one at a time.
+
+**Lines.** Trees draw a straight effect as a staircase. Before every tree, up to 20 component-wise
+linear steps are taken as in glmboost: the one column whose line lowers the loss most, at a small
+rate, kept only if the line also helps on training rows outside the sample. New here: a line is
+used only if it carries at least 85% of everything the column explains on its own, so bent and
+stepped effects stay with the trees. c1 tests a different version (one ridge over all columns).
+
+**Generative start.** From the generative trees of the s6e12 work: a tree per column predicts it
+from the columns before it, and a row is scored by how much better each class explains it. There,
+on some 700,000 rows, they lost to direct trees and did not improve the stack. The reason to try
+again is that such models need fewer rows, and these tables have at most 10,000. Changes made on toy data
+before launch: one learned weight per column (redundant columns counted their evidence twice);
+splits scored by a mixture of generating and separating; a chain of mean differences under squared
+loss for regression; harder shrinkage of small leaves; the other rows scored by one fold model at a
+time, as the training rows are; and only half of the score is used as the start.
+
+- **A variant passes** by the rule of c1 against the same tree without it.
+- `S_line_free` (no straightness test) and `S_nb` (independent columns) are the controls. If
+  `S_line` does not beat `S_line_free`, the test is dropped; if `S_gen` does not beat `S_nb`, the
+  chain of columns is not what helps and only the simple version is kept.
+- Expectation, to be checked: lines help regression most; the generative start helps tables with
+  fewer than 5,000 training rows and does nothing or harm above. These groups are read apart, but
+  a pass is decided on all tables.
+- Twelve comparisons with a base are read, so a pass is repeated on new seeds before it counts.
+- On toy data (300 and 1,500 rows, four worlds) the chain of columns was level with independent
+  columns in three worlds and clearly worse in the fourth, where only a product of two columns
+  matters. It is in the screen because real columns depend on each other in ways the toys do not.

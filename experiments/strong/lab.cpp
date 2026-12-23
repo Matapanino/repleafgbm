@@ -533,6 +533,35 @@ struct Lab {
     return pick;
   }
 
+  // Component-wise linear boosting next to the trees. Before a tree is grown, the single column whose straight line lowers
+  // the loss most gets a small step, up to GLM times; the tree then only sees what is left. A line is a function of the
+  // column's bin (mean standardised value, or rank score), so trees can take back any part of it. The step is kept only if
+  // the full line also lowers the loss on the training rows outside the sample. With GLM_PURE the line must also carry that
+  // share of everything the column explains on its own (eight groups of its bins, less what they explain by luck):
+  // a bent or stepped effect is left to the trees.
+  vector<float> Zb; double nglm = 0, aglm = 0;
+  void glm_basis() {
+    const int two = P(GLM_RANK) > 0 ? 2 : 1; Zb.assign((size_t)two * dn * N, 0.f);
+    for (int j = 0; j < dn; j++) { const int f = num[j], k = nb[f]; const u8* B = &bins[(size_t)f * N]; vector<double> c(k, 0.0), r(k, 0.0); double nn = 0, cum = 0; for (int i = 0; i < ntr; i++) if (B[i] != MISS) { c[B[i]]++; nn++; }
+      for (int b = 0; b < k; b++) { r[b] = nn > 0 ? probit(std::min(std::max((cum + c[b] / 2) / nn, 0.5 / nn), 1 - 0.5 / nn)) : 0; cum += c[b]; }
+      for (int i = 0; i < N; i++) if (B[i] != MISS) { Zb[(size_t)j * N + i] = (float)std::min(std::max(ctr[f][B[i]], -5.0), 5.0); if (two > 1) Zb[(size_t)(dn + j) * N + i] = (float)r[B[i]]; } }
+  }
+  void glm_round(vector<double>& Fk, int cnt, const vector<int>& other, double rate) {
+    const int base = (int)(Zb.size() / N), cand = base + (P(GLM_PAIRS) > 0 ? M : 0); const double l2 = P(L2); double H = 0; for (int i = 0; i < cnt; i++) H += h[idx[i]];
+    vector<double> mu(cand), A(cand); vector<char> out(cand, 0); auto col = [&](int c) { return c < base ? &Zb[(size_t)c * N] : &Pj[(size_t)(c - base) * N]; }; auto cut = [](float x) { return std::min(std::max((double)x, -5.0), 5.0); };
+    for (int c = 0; c < cand; c++) { const float* z = col(c); double a = 0, q = 0; for (int i = 0; i < cnt; i++) { const double x = cut(z[idx[i]]), w = h[idx[i]]; a += w * x; q += w * x * x; } mu[c] = a / H; A[c] = q - a * a / H; if (!(A[c] > 1e-6 * H)) out[c] = 1; }
+    vector<int> live(cand); std::iota(live.begin(), live.end(), 0); vector<double> score(cand, 0.0);  // the first step looks at all columns, later ones at its best 32
+    for (int s = 0; s < (int)P(GLM); s++) {
+      double best = 0, slope = 0; int pick = -1; double G = 0; for (int i = 0; i < cnt; i++) G += g[idx[i]];
+      for (int c : live) { if (out[c]) continue; const float* z = col(c); double r = 0; for (int i = 0; i < cnt; i++) r += g[idx[i]] * cut(z[idx[i]]); r -= G * mu[c]; const double v = score[c] = r * r / (A[c] + l2); if (v > best) { best = v; pick = c; slope = -r / (A[c] + l2); } }
+      if (s == 0 && cand > 32) { std::partial_sort(live.begin(), live.begin() + 32, live.end(), [&](int a, int b) { return score[a] > score[b] || (score[a] == score[b] && a < b); }); live.resize(32); }
+      if (pick < 0) break; const float* z = col(pick); nglm++;
+      if (P(GLM_PURE) > 0) { const int f = pick < base ? num[pick % dn] : d + pick - base, k = std::max(nb[f], 1), w = std::min(k, 8); const u8* B = &bins[(size_t)f * N]; double gg[9] = {0}, hh[9] = {0}, all = -G * G / H; int on = 0;
+        for (int i = 0; i < cnt; i++) { const u8 b = B[idx[i]]; const int q = b == MISS ? 8 : b * w / k; gg[q] += g[idx[i]]; hh[q] += h[idx[i]]; } for (int q = 0; q < 9; q++) if (hh[q] > 1e-9) { all += gg[q] * gg[q] / hh[q]; on++; }
+        if (best - s2 < P(GLM_PURE) * (all - (on - 1) * s2)) { out[pick] = 1; continue; } }
+      double t = 0; for (int q : other) { if (q >= ntr) break; const double e = slope * (cut(z[q]) - mu[pick]); t += g[q] * e + 0.5 * h[q] * e * e; } if (!(t < 0)) { out[pick] = 1; continue; }
+      aglm++; for (int i = 0; i < N; i++) { const double e = rate * slope * (cut(z[i]) - mu[pick]); Fk[i] += e; if (i < ntr) g[i] += h[i] * e; } }
+  }
   // Pick the tree shape of a round and set its parameters. The first 30 rounds are uniform.
   int draw_shape(int mode, int it, const double* sig, const double* en) {
     double w[3], tot = 0, fl = P(MIX_FLOOR); const int S3 = 3;
@@ -545,6 +574,7 @@ struct Lab {
     return pick;
   }
 
+  const double* init = nullptr;           // optional starting scores (K, N), regression in units of the target
   int fit(const double* X, const double* y, const u8* cat, double* best_out, double* curve, double* info, double* imp_out) {
     pv.assign(p, p + P_COUNT); Xr = X;
     int B = std::min(254, (int)P(MAX_BINS)); M = (int)P(OB_NUM); if (P(OB_NUM) < 0) M = -1;
@@ -580,6 +610,8 @@ struct Lab {
     if (task == 0) { for (int i = 0; i < ntr; i++) ymu += y[i]; ymu /= ntr; double q = 0; for (int i = 0; i < ntr; i++) q += (y[i] - ymu) * (y[i] - ymu); ysd = std::sqrt(q / ntr); if (!(ysd > 0)) ysd = 1; }
     else if (task == 1) { double m = 0; for (int i = 0; i < ntr; i++) m += y[i]; m /= ntr; m = std::min(std::max(m, 1e-6), 1 - 1e-6); std::fill(F[0].begin(), F[0].end(), std::log(m / (1 - m))); }
     else { vector<double> c(KK, 1e-3); for (int i = 0; i < ntr; i++) c[(int)y[i]]++; for (int k = 0; k < KK; k++) std::fill(F[k].begin(), F[k].end(), std::log(c[k] / ntr)); }
+    vector<vector<double>> head; double kept = 1;  // what the starting scores add to the class prior, and the part of it still in F
+    if (init) { head.assign(KK, vector<double>(N)); for (int k = 0; k < KK; k++) for (int i = 0; i < N; i++) { double x = init[(size_t)k * N + i]; x = task == 0 ? (x - ymu) / ysd : x; head[k][i] = x - F[k][i]; F[k][i] = x; } }
     idx.resize(ntr); tmp.resize(ntr); g.resize(ntr); h.resize(ntr); wt.assign(ntr, 1.0); vector<int> perm(ntr); std::iota(perm.begin(), perm.end(), 0);
     vector<double> out(N); vector<int> leaf_of(N); vector<vector<double>> pr(KK, vector<double>(task == 2 ? ntr : 0)); vector<int> other; vector<char> inbag(N, 0);
     double best = INF; int bestr = 0, since = 0, R = (int)P(ROUNDS), rounds = 0, m = ntr; double nleaves = 0, nob = 0, nsp = 0;
@@ -612,6 +644,7 @@ struct Lab {
         int cnt = 0; if (P(SUBSAMPLE) < 1 && !(P(BAG_TEMP) > 0)) { for (int i = 0; i < ntr; i++) if (wt[i] > 0) idx[cnt++] = i; } else for (int i = 0; i < ntr; i++) idx[cnt++] = i;
         const double wo = P(LEAF_OOB); std::fill(inbag.begin(), inbag.end(), 0); for (int i = 0; i < cnt; i++) inbag[idx[i]] = 1; other.clear(); for (int i = 0; i < N; i++) if (!inbag[i]) other.push_back(i);
         if (P(HONEST) > 0) { oidx.clear(); for (int q : other) { if (q >= ntr) break; oidx.push_back(q); } otmp.resize(oidx.size()); }
+        if (P(GLM) > 0 && !warm && dn > 0) { if (Zb.empty()) glm_basis(); glm_round(F[k], cnt, other, rate * P(GLM_RATE)); }
         vector<double> gs; if (P(TREND) > 0 && dn) { gs = g; detrend(cnt); } else if (P(CLIP) > 0 && task == 0 && !warm) { gs = g; clip_gradients(cnt); }
         grow(cnt); prune();
         if (!gs.empty()) { g = gs; for (auto& nd : T) { nd.G = 0; for (int i = 0; i < nd.len; i++) nd.G += g[idx[nd.start + i]]; } }
@@ -641,6 +674,7 @@ struct Lab {
         if (P(RECYCLE) > 0) { old.emplace_back(leaf_of.begin(), leaf_of.end()); oldn.push_back(nl); }
       }
       if (warm) { nlin += moved > 0; if (lgap > 0) { if (!(moved > 0)) lgap = std::min(lgap * 2, R); lnext = it + lgap; } }
+      if (init && P(GEN_FADE) > 0) { const double off = kept * P(GEN_FADE); kept -= off; for (int k = 0; k < KK; k++) for (int i = 0; i < N; i++) F[k][i] -= off * head[k][i]; }
       if (P(DECAY) > 0) for (int k = 0; k < KK; k++) for (int i = 0; i < N; i++) F[k][i] -= rate * P(LR) * P(DECAY) * (F[k][i] - F0[k]);
       if (avg > 0) { const double w = (avg + 1) / (it + 1 + avg); for (int k = 0; k < KK; k++) for (int i = ntr; i < N; i++) Fa[k][i] += w * (F[k][i] - Fa[k][i]); Fa.swap(F); }  // F is judged below, then swapped back
       double s = 0; for (int i = ntr; i < ntr + nva; i++) {
@@ -651,7 +685,7 @@ struct Lab {
       else if (++since >= P(PATIENCE)) { if (!(P(ANNEAL) > 0) || stalls >= (int)P(ANNEAL_TIMES)) break; F = Fb; rate *= P(ANNEAL); stalls++; since = 0; }
       if (avg > 0) Fa.swap(F);
     }
-    info[0] = best; info[1] = bestr; info[2] = rounds; info[3] = nleaves / (rounds * KK); info[4] = nsp > 0 ? nob / nsp : 0; for (int s = 0; s < 3; s++) info[5 + s] = (double)drawn[s] / rounds; info[8] = nlev > 0 ? nown / nlev : 0; info[9] = nlin; info[10] = nask > 0 ? nrefused / nask : 0; info[11] = stalls; info[12] = ntree > 0 ? nsoft / ntree : 0; info[13] = nbend > 0 ? nsharp / nbend : 0; info[14] = nbend > 0 ? ngone / nbend : 0; for (int f = 0; f < d; f++) imp_out[f] = imp[f]; return 0;
+    info[0] = best; info[1] = bestr; info[2] = rounds; info[3] = nleaves / (rounds * KK); info[4] = nsp > 0 ? nob / nsp : 0; for (int s = 0; s < 3; s++) info[5 + s] = (double)drawn[s] / rounds; info[8] = nlev > 0 ? nown / nlev : 0; info[9] = nlin; info[10] = nask > 0 ? nrefused / nask : 0; info[11] = stalls; info[12] = ntree > 0 ? nsoft / ntree : 0; info[13] = nbend > 0 ? nsharp / nbend : 0; info[14] = nbend > 0 ? ngone / nbend : 0; info[15] = nglm > 0 ? aglm / nglm : 0; for (int f = 0; f < d; f++) imp_out[f] = imp[f]; return 0;
   }
   // Remove the global ridge trend from the gradients used for growth only.
   void detrend(int cnt) {
@@ -660,6 +694,61 @@ struct Lab {
     if (!chol(A, z)) return; chol_solve(A, z, r.data(), w.data()); for (int i = 0; i < cnt; i++) { int q = idx[i]; double t = tm; for (int a = 0; a < z; a++) t += w[a] * (S[(size_t)a * N + q] - mu[a]); g[q] += h[q] * t * P(TREND); }
   }
 };
-extern "C" int lab_fit(const double* X, const double* y, const u8* cat, int ntr, int nva, int nte, int d, int K, int task, const double* p, double* best_out, double* curve, double* info, double* imp_out) {
-  Lab L((uint64_t)p[SEED] + 1); L.p = p; L.ntr = ntr; L.nva = nva; L.nte = nte; L.N = ntr + nva + nte; L.d = d; L.K = K; L.task = task; return L.fit(X, y, cat, best_out, curve, info, imp_out);
+// A row read as a sequence: every column is generated from the columns before it, once per class. The generator of a
+// column is a small tree on the earlier columns whose leaves hold class-conditional distributions; a row's score for
+// class k is the sum over columns of log p(k | leaf, value) - log p(k | leaf), which is the class part of log p(value | leaf, k).
+// A regression column contributes mean(target | leaf, value) - mean(target | leaf), the same chain under squared loss.
+// A split is scored by a mixture of two likelihoods: of the column given the class (generates well) and of the class
+// given the column (separates well); ``disc`` is the weight of the second.
+struct Gen {
+  const u8* code; const int* V; const u8* cat; const int* y; const double* t = nullptr; int N, d, K, depth, cand; double price, m, disc = 0; Rng rng; vector<double> L; vector<double> prior;
+  Gen(uint64_t s) : rng(s) {}
+  struct Nd { int f = -1, c = 0, l = -1, r = -1; vector<double> s, rare, e; };  // s: (V, K) class scores, rare: log p(value | leaf), e: (V) shift of the mean
+  vector<Nd> T; vector<int> ix, buf, cnt; int target = 0; const int* par = nullptr; int npar = 0;
+  const u8* col(int f) const { return code + (size_t)f * N; }
+  bool goes_left(int f, int c, u8 v) const { return cat[f] ? v == c : v <= c; }
+  double ll(const int* t, int v) const { double s = 0; for (int k = 0; k < K; k++) { int n = 0; for (int a = 0; a < v; a++) { s += L[t[k * v + a]]; n += t[k * v + a]; } s -= L[n]; } if (disc <= 0) return s;
+    double q = 0; int all = 0; for (int a = 0; a < v; a++) { int n = 0; for (int k = 0; k < K; k++) { q += L[t[k * v + a]]; n += t[k * v + a]; } q -= L[n]; all += n; } for (int k = 0; k < K; k++) { int n = 0; for (int a = 0; a < v; a++) n += t[k * v + a]; q -= L[n]; } return (1 - disc) * s + disc * (q + L[all]); }
+  int grow(int a, int b, int dep, int parent) {
+    const int v = V[target], n = b - a, id = (int)T.size(); T.emplace_back(); const u8* B = col(target); vector<int> t(K * v, 0); for (int i = a; i < b; i++) t[y[ix[i]] * v + B[ix[i]]]++;
+    vector<double> pk(K), s(v * K), rare(v); vector<int> nv(v, 0); double df = 0;
+    for (int k = 0; k < K; k++) { int nk = 0, on = 0; for (int q = 0; q < v; q++) { nk += t[k * v + q]; on += t[k * v + q] > 0; nv[q] += t[k * v + q]; } pk[k] = (nk + prior[k]) / (n + 1.0); df += std::max(on - 1, 0); }
+    { int on = 0; for (int q = 0; q < v; q++) on += nv[q] > 0; df = (1 - disc) * df + disc * std::max(on - 1, 0) * (K - 1); }
+    for (int q = 0; q < v; q++) { double z = 0; rare[q] = std::log((nv[q] + 0.5) / (n + 0.5 * v)); for (int k = 0; k < K; k++) { s[q * K + k] = pk[k] * (parent >= 0 ? std::exp(T[parent].s[q * K + k]) : 1.0); z += s[q * K + k]; }
+      for (int k = 0; k < K; k++) s[q * K + k] = std::log((t[k * v + q] + m * s[q * K + k] / z) / (nv[q] + m) / pk[k]); }
+    if (this->t) { vector<double> e(v, 0.0); double mu = 0; for (int i = a; i < b; i++) { const double x = this->t[ix[i]]; mu += x; e[B[ix[i]]] += x; } mu /= n;
+      for (int q = 0; q < v; q++) e[q] = (e[q] - nv[q] * mu + m * (parent >= 0 ? T[parent].e[q] : 0.0)) / (nv[q] + m); T[id].e = e; }
+    T[id].s = s; T[id].rare = rare; if (dep >= depth || npar == 0 || n < 40) return id;
+    const double base = ll(t.data(), v); double best = 0; int bf = -1, bc = 0; const int tries = std::min(npar, cand); vector<int> left(K * v), right(K * v);
+    for (int e = 0; e < tries; e++) {
+      const int f = par[npar <= cand ? e : rng.below(npar)], w = V[f]; const u8* A = col(f); cnt.assign((size_t)w * K * v, 0); for (int i = a; i < b; i++) cnt[((size_t)A[ix[i]] * K + y[ix[i]]) * v + B[ix[i]]]++;
+      std::fill(left.begin(), left.end(), 0); const double fee = price * (0.5 * df * std::log((double)n) + std::log((double)tries * w));
+      for (int c = 0; c + (cat[f] ? 0 : 1) < w; c++) {
+        const int* q = &cnt[(size_t)c * K * v]; int nl = 0; for (int z = 0; z < K * v; z++) { left[z] = (cat[f] ? 0 : left[z]) + q[z]; right[z] = t[z] - left[z]; nl += left[z]; }
+        if (nl < 10 || n - nl < 10) continue; const double gain = ll(left.data(), v) + ll(right.data(), v) - base - fee; if (gain > best) { best = gain; bf = f; bc = c; } } }
+    if (bf < 0) return id;
+    const u8* A = col(bf); int l = a, r = 0; for (int i = a; i < b; i++) { if (goes_left(bf, bc, A[ix[i]])) ix[l++] = ix[i]; else buf[r++] = ix[i]; } std::copy(buf.begin(), buf.begin() + r, ix.begin() + l);
+    T[id].f = bf; T[id].c = bc; int x = grow(a, l, dep + 1, id); T[id].l = x; x = grow(l, b, dep + 1, id); T[id].r = x; return id;
+  }
+};
+// Contribution of every column to every row, (C, d, R) with C = K classes, or 1 for two classes (log odds) and for
+// regression, and log p(row) without the class. Training rows are scored by the model that did not see their fold. The
+// other rows appear once per fold model, R = ntr + folds * (N - ntr), so that every score a tree ever meets comes from
+// one fold model; the caller averages the predictions. Returns the mean leaves per tree.
+extern "C" double lab_gen(const u8* code, const int* V, const u8* cat, const int* y, const int* fold, int ntr, int N, int d, int K, int folds, int depth, int orders, int cand, double price, double m, double seed, const double* t, double disc, float* out, double* rare) {
+  Gen G((uint64_t)seed + 77); G.code = code; G.V = V; G.cat = cat; G.y = y; G.N = N; G.d = d; G.K = K; G.depth = depth; G.cand = cand; G.price = price; G.m = m; G.t = t; G.disc = disc; const int C = t || K == 2 ? 1 : K; G.buf.resize(ntr); G.L.assign(ntr + 1, 0.0); for (int i = 2; i <= ntr; i++) G.L[i] = i * std::log((double)i);
+  const int R = ntr + folds * (N - ntr); std::fill(out, out + (size_t)R * C * d, 0.f); std::fill(rare, rare + R, 0.0); if (depth < 1) orders = 1; vector<vector<int>> P(orders, vector<int>(d)); double leaves = 0, trees = 0;
+  for (int o = 0; o < orders; o++) { if (o % 2) { P[o].assign(P[o - 1].rbegin(), P[o - 1].rend()); continue; } std::iota(P[o].begin(), P[o].end(), 0); for (int i = d - 1; i > 0; i--) std::swap(P[o][i], P[o][G.rng.below(i + 1)]); }
+  for (int q = 0; q < folds; q++) {
+    vector<int> fit, see; for (int i = 0; i < ntr; i++) (fold[i] == q ? see : fit).push_back(i); const int own = (int)see.size(); for (int i = ntr; i < N; i++) see.push_back(i);
+    G.prior.assign(K, 0.0); for (int i : fit) G.prior[y[i]] += 1; for (double& p : G.prior) p = (p + 1) / (fit.size() + K);
+    for (int o = 0; o < orders; o++) for (int e = 0; e < d; e++) {
+      const int j = P[o][e]; G.target = j; G.par = P[o].data(); G.npar = e; G.T.clear(); G.ix = fit; G.grow(0, (int)fit.size(), 0, -1); trees++; for (auto& t : G.T) leaves += t.f < 0; const u8* B = code + (size_t)j * N;
+      for (size_t i = 0; i < see.size(); i++) { const int r = see[i], to = (int)i < own ? r : r + q * (N - ntr); const double w = 1.0 / orders; int t = 0; while (G.T[t].f >= 0) t = G.goes_left(G.T[t].f, G.T[t].c, code[(size_t)G.T[t].f * N + r]) ? G.T[t].l : G.T[t].r;
+        const double* z = &G.T[t].s[B[r] * K]; for (int k = 0; k < C; k++) out[((size_t)k * d + j) * R + to] += (float)(w * (G.t ? G.T[t].e[B[r]] : C == 1 ? z[1] - z[0] : z[k])); rare[to] += w * G.T[t].rare[B[r]]; } }
+  }
+  return leaves / trees;
+}
+extern "C" int lab_fit(const double* X, const double* y, const u8* cat, int ntr, int nva, int nte, int d, int K, int task, const double* p, double* best_out, double* curve, double* info, double* imp_out, const double* init) {
+  Lab L((uint64_t)p[SEED] + 1); L.init = init; L.p = p; L.ntr = ntr; L.nva = nva; L.nte = nte; L.N = ntr + nva + nte; L.d = d; L.K = K; L.task = task; return L.fit(X, y, cat, best_out, curve, info, imp_out);
 }

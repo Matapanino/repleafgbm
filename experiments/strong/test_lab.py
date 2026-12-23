@@ -46,6 +46,8 @@ ARMS = {
     "clip": dict(clip=3), "snr": dict(leaf_snr=1.0, min_data=3), "norm": dict(SYM, sym_norm=1, sym_cat=1, cat_min_group=5), "mom": dict(momentum=0.7, lr=0.03),
     "decay": dict(decay=0.05), "avg": dict(avg=8), "anneal": dict(anneal=0.3, subsample=0.8), "recycle": dict(recycle=2, recycle_lag=5, subsample=0.8),
     "optim": dict(MIX, clip=3, avg=8, recycle=1, recycle_lag=5),
+    "line": dict(SYM, glm=5, glm_rank=1, glm_pure=0.85, subsample=0.8), "line_pairs": dict(MIX, glm=5, glm_pairs=1, subsample=0.8),
+    "gen": dict(SYM, gen_start=1, gen_share=0.5, gen_disc=0.5, gen_fade=0.01), "gen_col": dict(gen_col=2, gen_weights=0),
     "soft": dict(soft=0.03), "bend": dict(SYM, soft=0.08, soft_tune=4), "bend_auto": dict(MIX, leaf=0, soft=0.08, soft_tune=4, soft_auto=1),
     "warm": dict(warm_linear=2), "rank": dict(leaf=2, z_rank=1), "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
 }
@@ -409,3 +411,35 @@ def test_soft_splits_refuse_undefined_combinations(dll):
     for bad in (dict(leaf=2), dict(thr_place=1), dict(recycle=1), dict(soft_auto=1)):
         with pytest.raises(ValueError):
             run(dll, soft=0.03, **bad)
+
+
+def test_lines_are_learned_as_lines_and_steps_are_left_to_trees(dll):
+    r = np.random.default_rng(3)
+    line, step = X[:, 0] - X[:, 1], 2.0 * (X[:, 0] > 0.2)
+    opts = dict(rounds=300, patience=40, symmetric=1, max_depth=4, min_data=1, subsample=0.8, seed=1)
+    use = dict(glm=10, glm_rank=1, glm_pure=0.85)
+    fit = lambda y, **k: lab.fit(dll, X, y, NOCAT, NTR, NVA, "regression", **{**opts, **k})
+    noisy = line + 0.5 * r.normal(size=N)
+    assert fit(noisy, **use)["valid"] < 0.95 * fit(noisy)["valid"]
+    first = dict(rounds=1, lr=0.0, glm=1, glm_rate=1.0)  # one line and no tree
+    assert fit(step, **first)["valid"] < 0.8 * step.std() and fit(step, **first, glm_pure=0.85)["glm_kept"] == 0
+
+
+def test_generative_scores_do_not_know_the_label_of_their_row(dll):
+    y = (np.random.default_rng(4).random(N) < 0.5).astype(float)  # nothing to learn, so any agreement is a leak
+    for depth in (0, 3):
+        s, *_ = lab.generate(dll, X, y, NOCAT, NTR, "binary", 2, 0, depth, 4, 1.0, 10.0, 0.5, 1)
+        assert s.shape == (1, NTR + lab.GEN_FOLDS * (N - NTR)) and np.corrcoef(s[0, :NTR], y[:NTR])[0, 1] < 0.1
+
+
+def test_generative_start_learns_and_keeps_the_row_order(dll):
+    r = np.random.default_rng(5)
+    for task, y in (("binary", (r.random(N) < 1 / (1 + np.exp(-2 * X[:, 0]))).astype(float)), ("regression", X[:, 0] + 0.3 * r.normal(size=N))):
+        f = lab.fit(dll, X, y, NOCAT, NTR, NVA, task, rounds=1, lr=0.0, gen_start=1)
+        assert f["raw"].shape == (N - NTR, 1) and np.corrcoef(f["raw"][:, 0], X[NTR:, 0])[0, 1] > 0.8
+
+
+def test_new_helpers_refuse_undefined_combinations(dll):
+    for bad in (dict(gen_start=1, decay=0.1), dict(glm=5)):
+        with pytest.raises(ValueError):
+            run(dll, **bad)

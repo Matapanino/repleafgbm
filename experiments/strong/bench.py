@@ -175,6 +175,7 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
         extra["own_share"] = round(r["own_share"], 3)
         extra["linear_rounds"], extra["refused"] = int(r["linear_rounds"]), round(r["refused"], 3)
         extra["stalls"] = r["stalls"]
+        extra["gen_scale"], extra["gen_leaves"], extra["glm_kept"] = (round(r[k], 3) for k in ("gen_scale", "gen_leaves", "glm_kept"))
         extra["bent"], extra["sharp"], extra["gone"] = (round(r[k], 3) for k in ("bent", "sharp", "gone"))
     if q.get("mix"):
         extra["shapes"] = [round(s, 3) for s in r["shapes"]]

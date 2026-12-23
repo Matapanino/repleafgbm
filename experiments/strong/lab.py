@@ -71,7 +71,24 @@ PARAMS: dict[str, float] = {
     # Gauss-Newton steps on the cut and width of each node, and whether unseen rows choose between hard and bent
     # (``soft_cg`` conjugate-gradient steps solve the overlapping leaves together)
     "soft": 0.0, "soft_tune": 0, "soft_auto": 0, "soft_cg": 5,
+    # component-wise linear steps before every tree (glmboost): how many, at which rate, whether a column may also enter
+    # through its rank, and whether the pair columns of the round compete too
+    "glm": 0, "glm_rate": 0.1, "glm_rank": 0, "glm_pairs": 0,
+    # share of a column's whole effect that its line must carry before the line is used (0 = no test)
+    "glm_pure": 0.0,
+    # generative trees: score each row by how well each class generates its columns, one column after another,
+    # with ``gen_depth`` levels of earlier columns (0 = independent columns) and ``gen_orders`` column orders.
+    # Boosting starts from the score (gen_start) and/or sees it as a column (gen_col; 2 adds log p(row))
+    "gen_start": 0, "gen_col": 0, "gen_depth": 3, "gen_orders": 4, "gen_price": 1.0, "gen_smooth": 10.0,
+    # share of the split score that asks how well a column separates the classes instead of how well it is generated;
+    # one learned weight per column instead of one factor for the whole score
+    "gen_disc": 0.0, "gen_weights": 1,
+    # part of the starting score taken back every round, so that trees replace it where they have the rows to do so
+    "gen_fade": 0.0,
+    # part of the best single-model score that boosting starts from (a tree is never added at full strength either)
+    "gen_share": 1.0,
 }
+GEN_FOLDS = 5
 
 
 def build(workdir: str | Path, source: str | None = None) -> ctypes.CDLL:
@@ -86,11 +103,114 @@ def build(workdir: str | Path, source: str | None = None) -> ctypes.CDLL:
                     "-shared", "-fPIC", str(work / "lab_gen.cpp"), "-o", str(lib)], check=True)
     dll = ctypes.CDLL(str(lib))
     dll.lab_fit.restype = ctypes.c_int
+    dll.lab_gen.restype = ctypes.c_double
     return dll
 
 
 def _ptr(a, t):
     return a.ctypes.data_as(ctypes.POINTER(t))
+
+
+def gen_codes(X, cat, n_train, bins=8):
+    """At most 16 values per column: quantile bins or frequent categories, missing or unseen last."""
+    code, size = np.zeros(X.shape[::-1], np.uint8), np.zeros(X.shape[1], np.int32)
+    for j, x in enumerate(X.T):
+        seen = x[:n_train][~np.isnan(x[:n_train])]
+        if cat[j]:
+            values, count = np.unique(seen, return_counts=True)
+            values = np.sort(values[np.argsort(-count, kind="stable")[:14]])
+            at = np.searchsorted(values, x).clip(0, max(len(values) - 1, 0))
+            c = np.where(np.isin(x, values), at, len(values))
+            size[j] = len(values) + 1
+        else:
+            cuts = np.unique(np.quantile(seen, np.arange(1, bins) / bins)) if len(seen) else np.zeros(0)
+            c = np.where(np.isnan(x), len(cuts) + 1, np.searchsorted(cuts, x))
+            size[j] = len(cuts) + 2
+        code[j] = c
+    return code, size
+
+
+def _weigh(Z, y, base, task, center, lam, steps=12):
+    """Weight of every column, by the loss of the task, pulled towards ``center``; Z is (C, d, n), base (C,)."""
+    d = Z.shape[1]
+    w = np.full(d, center)
+    if task == "regression":
+        A = Z[0] @ Z[0].T
+        return np.linalg.solve(A + lam * np.eye(d), Z[0] @ (y - base[0]) + lam * w)
+    for _ in range(steps):
+        f = base[:, None] + np.einsum("cdn,d->cn", Z, w)
+        if task == "binary":
+            p = 1 / (1 + np.exp(-f[0]))
+            grad, hess = Z[0] @ (p - y), (Z[0] * (p * (1 - p))) @ Z[0].T
+        else:
+            f = f - f.max(axis=0)
+            p = np.exp(f) / np.exp(f).sum(axis=0)
+            mean = np.einsum("cdn,cn->dn", Z, p)
+            grad = mean.sum(axis=1) - Z[y.astype(int), :, np.arange(len(y))].sum(axis=0)
+            hess = sum((z * q) @ z.T for z, q in zip(Z, p)) - mean @ mean.T
+        step = np.linalg.solve(hess + lam * np.eye(d), grad + lam * (w - center))
+        w = w - step * min(1.0, 2.0 / max(np.abs(step).max(), 1e-12))
+        if np.abs(step).max() < 1e-5:
+            break
+    return w
+
+
+def _loss(f, y, task):
+    if task == "regression":
+        return np.mean((f[0] - y) ** 2)
+    if task == "binary":
+        return np.mean(np.logaddexp(0, f[0]) - y * f[0])
+    f = f - f.max(axis=0)
+    return np.mean(np.log(np.exp(f).sum(axis=0)) - f[y.astype(int), np.arange(len(y))])
+
+
+def generate(dll, X, y, cat, n_train, task, n_classes, seed, depth, orders, price, smooth, disc, weights):
+    """Starting scores ``(C, R)`` and log p(row), none of which saw the label of its own row.
+
+    ``R`` counts every row after the training rows once per fold model (see ``lab_gen``).
+    """
+    n, d = X.shape
+    code, size = gen_codes(X, cat, n_train)
+    own = y[:n_train]
+    if task == "regression":  # ranges of the target serve as classes for the split search only
+        label = np.unique(np.searchsorted(np.unique(np.quantile(own, np.arange(1, 6) / 6)), own), return_inverse=True)[1]
+    else:
+        label = own.astype(int)
+    c = max(int(label.max()) + 1, 2 if task != "multiclass" else n_classes)
+    order = np.random.default_rng(seed).permutation(n_train)
+    fold = np.empty(n_train, np.int32)
+    fold[order[np.argsort(label[order], kind="stable")]] = np.arange(n_train) % GEN_FOLDS  # stratified
+    label = np.ascontiguousarray(np.r_[label, np.zeros(n - n_train, int)], np.int32)
+    C = c if task == "multiclass" else 1
+    if task == "multiclass" and c == 2:
+        raise ValueError("two classes are a binary task")
+    m = n - n_train
+    R = n_train + GEN_FOLDS * m
+    Z, rare = np.zeros((C, d, R), np.float32), np.zeros(R)
+    i32, u8, f64 = ctypes.c_int32, ctypes.c_uint8, ctypes.c_double
+    leaves = dll.lab_gen(_ptr(code, u8), _ptr(size, i32), _ptr(cat, u8), _ptr(label, i32), _ptr(fold, i32), n_train, n, d, c, GEN_FOLDS, int(depth),
+                         int(orders), 16, f64(price), f64(smooth), f64(seed), _ptr(y, f64) if task == "regression" else None, f64(disc), _ptr(Z, ctypes.c_float), _ptr(rare, f64))
+    Z = Z.astype(np.float64)
+    if task == "regression":
+        base = np.array([own.mean()])
+    else:
+        q = np.log((np.bincount(label[:n_train], minlength=c) + 1.0) / (n_train + c))
+        base = q if C > 1 else q[1:] - q[:1]
+    # Columns that say the same thing count their evidence twice: one factor for all, then one weight per column.
+    total = Z[:, :, :n_train].sum(axis=1)
+    grid = np.r_[0.0, np.geomspace(0.03, 8.0, 32)]  # above 1 where the leaves were shrunk hard
+    losses = [_loss(base[:, None] + b * total, own, task) for b in grid]
+    b = grid[int(np.argmin(losses))]
+    if not weights:
+        return base[:, None] + b * Z.sum(axis=1), rare, b, leaves
+    lam = (min(losses) if task == "regression" else 1.0) / 0.3**2  # weights differ from the common factor by about 0.3
+    start = np.zeros((C, R))
+    for q in range(GEN_FOLDS):  # the weights of a row did not see its label either
+        rows = np.flatnonzero(fold != q)
+        w = _weigh(Z[:, :, rows], own[rows], base, task, b, lam)
+        see = np.r_[np.flatnonzero(fold == q), np.arange(n_train + q * m, n_train + (q + 1) * m)]
+        start[:, see] = np.einsum("cdn,d->cn", Z[:, :, see], w)
+    return base[:, None] + start, rare, b, leaves
 
 
 def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
@@ -111,22 +231,46 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
         raise ValueError(f"soft splits are not defined together with {clash}")
     if cfg["avg"] > 0 and (cfg["anneal"] > 0 or cfg["momentum"] > 0):
         raise ValueError("avg cannot be combined with anneal or momentum")
-    if (cfg["honest"] or cfg["lin_step"] or cfg["soft_auto"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
-        raise ValueError("honest, lin_step and soft_auto need training rows outside the sample")
+    if (cfg["honest"] or cfg["lin_step"] or cfg["soft_auto"] or cfg["glm"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
+        raise ValueError("honest, lin_step, soft_auto and glm need training rows outside the sample")
     p = np.array([float(cfg[k]) for k in PARAMS])
     X = np.ascontiguousarray(X, dtype=np.float64)
     y = np.ascontiguousarray(y, dtype=np.float64)
     cat = np.ascontiguousarray(cat, dtype=np.uint8)
     n, d = X.shape
     k = n_classes if task == "multiclass" else 1
+    init, scale, gen_leaves, copies = None, 0.0, 0.0, 1
+    if cfg["gen_start"] or cfg["gen_col"]:
+        if cfg["decay"] > 0:
+            raise ValueError("decay pulls towards one score per class, not towards a starting score per row")
+        start, rare, scale, gen_leaves = generate(dll, X, y, cat, n_train, task, n_classes, int(cfg["seed"]), *(cfg[f"gen_{q}"] for q in ("depth", "orders", "price", "smooth", "disc", "weights")))
+        columns = start.T - (start.mean(axis=0)[:, None] if task == "multiclass" else 0.0)
+        # rows after the training rows are predicted once per fold model and averaged below
+        copies = GEN_FOLDS
+        blocks = [np.arange(n_train)] + [np.arange(n_train, n_train + n_valid)] * copies + [np.arange(n_train + n_valid, n)] * copies
+        where = [np.arange(n_train)] + [n_train + q * (n - n_train) + np.arange(n_valid) for q in range(copies)] + [n_train + q * (n - n_train) + np.arange(n_valid, n - n_train) for q in range(copies)]
+        X, y = X[np.concatenate(blocks)], np.ascontiguousarray(y[np.concatenate(blocks)])
+        start, columns, rare = (np.ascontiguousarray(a) for a in (start[:, np.concatenate(where)], columns[np.concatenate(where)], rare[np.concatenate(where)]))
+        shape = (n_valid, n - n_train - n_valid)
+        n, n_valid = len(y), n_valid * copies
+        X = np.ascontiguousarray(X)
+        if cfg["gen_start"]:
+            prior = start[:, :n_train].mean(axis=1, keepdims=True)
+            init = np.ascontiguousarray(prior + cfg["gen_share"] * (start - prior), np.float64)
+        if cfg["gen_col"]:
+            X = np.ascontiguousarray(np.column_stack([X, columns] + ([rare] if cfg["gen_col"] > 1 else [])))
+            cat = np.ascontiguousarray(np.r_[cat, np.zeros(X.shape[1] - d, np.uint8)])
+            d = X.shape[1]
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
-    info = np.zeros(15)
+    info = np.zeros(16)
     imp = np.zeros(d)
     t = time.time()
     dbl = ctypes.c_double
     code = {"regression": 0, "binary": 1, "multiclass": 2}[task]
     dll.lab_fit(_ptr(X, dbl), _ptr(y, dbl), _ptr(cat, ctypes.c_uint8), n_train, n_valid, n - n_train - n_valid,
-                d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl), _ptr(info, dbl), _ptr(imp, dbl))
+                d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl), _ptr(info, dbl), _ptr(imp, dbl), None if init is None else _ptr(init, dbl))
+    if copies > 1:
+        out = np.concatenate([a.reshape(k, copies, m).mean(axis=1) for a, m in zip(np.split(out, [n_valid], axis=1), shape)], axis=1)
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "importance": imp, "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}
