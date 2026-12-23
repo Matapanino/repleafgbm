@@ -12,8 +12,11 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_units(path: Path, arms: list[str]):
-    """Group records by dataset|seed; a unit counts once every arm has a finite score."""
+def read_units(path: Path, arms: list[str], volatile=()):
+    """Group records by dataset|seed; a unit counts once every arm has a finite score.
+
+    Fields in ``volatile`` (run times) stay out of the hash: a cell that is fitted again is still the same result.
+    """
     units: dict[str, dict] = {}
     errors = []
     for line in path.read_text().splitlines():
@@ -25,7 +28,7 @@ def read_units(path: Path, arms: list[str]):
     good = {}
     for u, recs in units.items():
         if set(recs) == set(arms) and all(math.isfinite(r["valid"]) and math.isfinite(r["test"]) for r in recs.values()):
-            good[u] = sha(json.dumps([recs[a] for a in sorted(recs)], sort_keys=True).encode())
+            good[u] = sha(json.dumps([{k: v for k, v in recs[a].items() if k not in volatile} for a in sorted(recs)], sort_keys=True).encode())
     return good, errors
 
 
@@ -33,7 +36,7 @@ def validate(req):
     task, out = req["task"], Path(req["output_dir"])
     cfg = json.loads((Path(task["kernel_dir"]) / "config.json").read_text())
     path = out / "results.jsonl"
-    good, errors = read_units(path, [a[0] for a in cfg["arms"]])
+    good, errors = read_units(path, [a[0] for a in cfg["arms"]], cfg.get("volatile", ()))
     good = {u: h for u, h in good.items() if u in task["expected_units"]}
     ran = json.loads((out / "identity.json").read_text())
     if ran["config_sha256"] != task["config_sha256"]:
@@ -59,7 +62,8 @@ def prepare_resume(req):
     slug = f"{first.name}-r{n}"
     parent = req["attempt"]["slug"]
     lib = (first / "lib.zip").read_bytes() if (first / "lib.zip").exists() else b""
-    folder = push.write_kernel(first.parent / slug, slug, json.loads((first / "config.json").read_text()), parents=[parent], lib=lib)
+    folder = push.write_kernel(first.parent / slug, slug, json.loads((first / "config.json").read_text()), parents=[parent], lib=lib,
+                               records=(Path(req["output_dir"]) / "results.jsonl").read_bytes())
     return dict(same, status="ready", slug=f"{push.ACCOUNT}/{slug}", kernel_dir=str(folder),
                 source_sha256=sha((folder / "run.py").read_bytes()),
                 completed_units=v["completed_units"], unit_hashes=v["unit_hashes"], missing_units=req["missing_units"],

@@ -54,3 +54,26 @@ def test_ledger_downloads_only_the_files_the_adapter_reads():
     taken = [n for n in ("results.jsonl", "results.summary.json", "identity.json", "src/lab.cpp", "build/liblab.so", "zz9/unlisted-file.zz9")
              if re.search(push.OUTPUTS, n)]
     assert taken == ["results.jsonl", "results.summary.json", "identity.json"]
+
+
+def test_resume_carries_the_records_of_a_failed_kernel(tmp_path, monkeypatch):
+    """Kaggle mounts nothing from a kernel that ended in an error, so the script brings the records itself."""
+    req = case(tmp_path, [rec(0, "x"), rec(0, "y"), rec(1, "x")], ["a|0", "a|1"])
+    adapter.prepare_resume(dict(req, validation=adapter.validate(req), missing_units=["a|1"]))
+    text = (tmp_path / "k0-r1" / "run.py").read_text()
+    calls = {}
+    monkeypatch.setitem(__import__("sys").modules, "lab", type("lab", (), dict(build=staticmethod(lambda *a: None))))
+    monkeypatch.setitem(__import__("sys").modules, "bench", type("bench", (), dict(run=staticmethod(lambda *a, parent: calls.update(got=(parent / "results.jsonl").read_text())))))
+    work = tmp_path / "work"
+    work.mkdir()
+    exec(compile(text.replace("/kaggle/working", str(work)), "run.py", "exec"), {"__name__": "__main__"})
+    assert calls["got"] == (tmp_path / "out" / "results.jsonl").read_text()
+
+
+def test_run_times_do_not_change_a_unit_when_declared_volatile(tmp_path):
+    path = tmp_path / "r.jsonl"
+    hashes = []
+    for sec in (1.0, 2.0):
+        path.write_text(json.dumps(rec(0, "x", sec=sec)) + "\n")
+        hashes.append((adapter.read_units(path, ["x"])[0]["a|0"], adapter.read_units(path, ["x"], ["sec"])[0]["a|0"]))
+    assert hashes[0][0] != hashes[1][0] and hashes[0][1] == hashes[1][1]

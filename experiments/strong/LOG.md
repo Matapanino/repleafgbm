@@ -207,3 +207,16 @@ tables better, and a mean below 0 on each seed. In addition:
   before it reaches the library.
 - `_lr025` stops at the same 3000 rounds, so its result on the four capped tables is no
   evidence about small rates.
+
+## b1, second attempt, read 2026-12-23 09:22, and b2
+
+The second attempt of b1 began again from the first cell, because Kaggle does not mount the
+output of a kernel that ended in an error, and it aborted at the same table. All 432 results
+that both attempts share are equal in every field except the run time. Three changes:
+
+- a resumed kernel now carries the finished records inside its own script;
+- a worker process that dies costs one cell instead of the whole run;
+- on `connect_4`, where every column is categorical, the linear-leaf arms use constant leaves.
+
+b2 is b1 with these changes and with the library fix of aab0a7a. It keeps the 37 finished
+cells of b1 and fits the other 37. The rules written for b1 decide on b2's results.

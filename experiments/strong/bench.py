@@ -11,6 +11,7 @@ import os
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -252,12 +253,22 @@ def cell(job):
     return out
 
 
-def run(datasets, seeds, arms, budget_sec, workers=4, tag="results"):
+def alone(job):
+    """Run one cell in a process of its own, so that a crash costs this cell only."""
+    with ProcessPoolExecutor(1) as ex:
+        try:
+            return ex.submit(cell, job).result()
+        except BrokenProcessPool:
+            return [dict(dataset=job[0], seed=job[2], arm="*", error="the worker process died")]
+
+
+def run(datasets, seeds, arms, budget_sec, workers=4, tag="results", parent=None):
     """Process (dataset, seed) cells until done or out of budget; resumable by key."""
     path = WORK / f"{tag}.jsonl"
     # A resumed kernel copies the parent's records verbatim and only runs what is missing.
     kept, names = {}, {a[0] for a in arms}
-    for old in sorted(DATA.rglob(f"{tag}.jsonl")):
+    # Kaggle does not mount the output of a kernel that failed, so the records also travel in ``parent``.
+    for old in [*sorted(DATA.rglob(f"{tag}.jsonl")), *([Path(parent) / f"{tag}.jsonl"] if parent else [])]:
         for line in old.read_text().splitlines():
             r = json.loads(line)
             if "error" not in r:
@@ -267,23 +278,34 @@ def run(datasets, seeds, arms, budget_sec, workers=4, tag="results"):
     jobs = [(n, t, s, arms) for s in seeds for n, t in datasets if (n, s) not in kept]
     start = time.time()
     done = errors = 0
-    with ProcessPoolExecutor(workers) as ex, path.open("a") as fh:
+    ex = ProcessPoolExecutor(workers)
+    with path.open("a") as fh:
         it = iter(jobs)
         live = {ex.submit(cell, j): j for _, j in zip(range(workers), it)}
         while live:
             f = next(as_completed(live))
-            live.pop(f)
-            for r in f.result():
-                fh.write(json.dumps(r) + "\n")
-                errors += "error" in r
-            fh.flush()
-            done += 1
-            if done % 10 == 0 or done == len(jobs):
-                print(f"{time.time() - start:7.0f}s cells {done}/{len(jobs)} errors {errors}", flush=True)
-            if time.time() - start < budget_sec:
+            first = live.pop(f)
+            try:
+                results = [f.result()]
+            except BrokenProcessPool:  # one worker died and took the pool along: repeat the lost cells one by one
+                lost, live = [first, *live.values()], {}
+                ex.shutdown(wait=False)
+                ex = ProcessPoolExecutor(workers)
+                results = map(alone, lost)
+            for rows in results:
+                for r in rows:
+                    fh.write(json.dumps(r) + "\n")
+                    errors += "error" in r
+                fh.flush()
+                done += 1
+                if done % 10 == 0 or done == len(jobs):
+                    print(f"{time.time() - start:7.0f}s cells {done}/{len(jobs)} errors {errors}", flush=True)
+            while len(live) < workers and time.time() - start < budget_sec:
                 j = next(it, None)
-                if j is not None:
-                    live[ex.submit(cell, j)] = j
+                if j is None:
+                    break
+                live[ex.submit(cell, j)] = j
+    ex.shutdown()
     summary = dict(cells=len(jobs), done=done, errors=errors, complete=done == len(jobs), sec=round(time.time() - start))
     (WORK / f"{tag}.summary.json").write_text(json.dumps(summary))
     print(summary, "kept", len(kept))

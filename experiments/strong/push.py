@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import importlib
 import io
@@ -29,12 +30,17 @@ if LIB:
     zipfile.ZipFile(io.BytesIO(base64.b64decode(LIB))).extractall(SRC)
     import repleafgbm, repleafgbm_native  # fail before any fit when the bundle does not load
 CFG = json.loads({cfg!r})
+RECORDS = {records!r}
+if RECORDS:
+    import base64, gzip
+    (SRC / "parent").mkdir(exist_ok=True)
+    (SRC / "parent" / "results.jsonl").write_bytes(gzip.decompress(base64.b64decode(RECORDS)))
 (W / "identity.json").write_text(json.dumps(dict(config_sha256={cfg_sha!r})))
 import lab
 lab.build(W / "build", FILES["lab.cpp"])
 import bench
 if __name__ == "__main__":
-    bench.run([tuple(x) for x in CFG["datasets"]], CFG["seeds"], [tuple(a) for a in CFG["arms"]], CFG["budget"])
+    bench.run([tuple(x) for x in CFG["datasets"]], CFG["seeds"], [tuple(a) for a in CFG["arms"]], CFG["budget"], parent=SRC / "parent" if RECORDS else None)
 '''
 
 
@@ -60,15 +66,18 @@ def library_zip(wheel) -> bytes:
     return out.getvalue()
 
 
-def write_kernel(folder: Path, slug: str, cfg: dict, parents=(), lib: bytes = b"") -> Path:
-    """``lib`` (see library_zip) is unpacked next to the runner; its hash belongs to the config."""
+def write_kernel(folder: Path, slug: str, cfg: dict, parents=(), lib: bytes = b"", records: bytes = b"") -> Path:
+    """``records`` are the finished results of an earlier attempt, carried inside the script.
+
+    ``lib`` (see library_zip) is unpacked next to the runner; its hash belongs to the config."""
     if cfg.get("lib_sha256", "") != (sha(lib) if lib else ""):
         raise ValueError("the library bundle does not match the configuration")
     folder.mkdir(parents=True, exist_ok=True)
     if lib:
         (folder / "lib.zip").write_bytes(lib)
     files = {n: (HERE / n).read_text() for n in ("lab.cpp", "lab.py", "bench.py")}
-    (folder / "run.py").write_text(TEMPLATE.format(files=files, lib=base64.b64encode(lib).decode(), cfg=json.dumps(cfg), cfg_sha=config_sha(cfg)))
+    (folder / "run.py").write_text(TEMPLATE.format(files=files, lib=base64.b64encode(lib).decode(), cfg=json.dumps(cfg), cfg_sha=config_sha(cfg),
+                                                   records=base64.b64encode(gzip.compress(records, mtime=0)).decode() if records else ""))
     (folder / "config.json").write_text(json.dumps(cfg))
     meta = dict(id=f"{ACCOUNT}/{slug}", title=slug, code_file="run.py", language="python", kernel_type="script", is_private=True,
                 enable_gpu=False, enable_tpu=False, enable_internet=False, dataset_sources=[], competition_sources=[],
@@ -87,6 +96,7 @@ def main():
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     ap.add_argument("--budget", type=float, default=7200)
     ap.add_argument("--wheel", help="also bundle the library, with the native module of this wheel")
+    ap.add_argument("--records", help="finished results of the same arms to carry over; their cells are not fitted again")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     lib = library_zip(a.wheel) if a.wheel else b""
@@ -97,11 +107,11 @@ def main():
     tasks = []
     for s in range(a.shards):
         part = sets[s::a.shards]
-        cfg = dict(datasets=[(r["name"], r["task"]) for r in part], seeds=a.seeds, arms=arms, budget=a.budget)
+        cfg = dict(datasets=[(r["name"], r["task"]) for r in part], seeds=a.seeds, arms=arms, budget=a.budget, volatile=["sec"])
         if lib:
             cfg["lib_sha256"] = sha(lib)
         slug = f"repleaf-strong-{a.wave}-s{s}"
-        folder = write_kernel(Path(a.out) / slug, slug, cfg, lib=lib)
+        folder = write_kernel(Path(a.out) / slug, slug, cfg, lib=lib, records=Path(a.records).read_bytes() if a.records else b"")
         tasks.append(dict(task_id=slug, slug=f"{ACCOUNT}/{slug}", kernel_dir=str(folder.resolve()), run_now=True, accelerator="cpu",
                           output_file_pattern=OUTPUTS,
                           expected_units=[f"{r['name']}|{k}" for k in a.seeds for r in part], protocol_sha256=protocol,

@@ -79,3 +79,32 @@ def test_team_arms_reuse_fits_and_choose_on_validation_only(monkeypatch):
     y2[ntr + nva:] = 1e6
     raw, _, extra = bench.fit_team(None, y2, *args[1:], dict(members=members, how="weights"))
     assert extra["weights"] == out["weights"][1]
+
+
+def _fragile_cell(job):
+    import os
+    import time
+
+    time.sleep(0.05)
+    if job[0] == "bad":
+        os._exit(1)
+    return [dict(dataset=job[0], seed=job[2], arm=a[0], valid=1.0, test=1.0) for a in job[3]]
+
+
+def test_a_dying_worker_costs_one_cell_and_records_resume(tmp_path, monkeypatch):
+    from functools import partial
+    from multiprocessing import get_context
+
+    monkeypatch.setattr(bench, "ProcessPoolExecutor", partial(bench.ProcessPoolExecutor, mp_context=get_context("fork")))
+    monkeypatch.setattr(bench, "cell", _fragile_cell)
+    monkeypatch.setattr(bench, "WORK", tmp_path)
+    monkeypatch.setattr(bench, "DATA", tmp_path / "input")
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    (parent / "results.jsonl").write_text(json.dumps(dict(dataset="t0", seed=1, arm="x", valid=0.5, test=0.5)) + "\n")
+    names = ["t0", "t1", "bad", *(f"t{i}" for i in range(2, 9))]
+    bench.run([(n, "regression") for n in names], [1], [("x", "lab", {})], 60, workers=3, parent=parent)
+    rows = [json.loads(x) for x in (tmp_path / "results.jsonl").read_text().splitlines()]
+    assert sorted(r["dataset"] for r in rows) == sorted(names)
+    assert [r["dataset"] for r in rows if "error" in r] == ["bad"]
+    assert next(r for r in rows if r["dataset"] == "t0")["test"] == 0.5
