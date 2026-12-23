@@ -122,7 +122,7 @@ def main():
         print(slug, "datasets", len(part), "arms", len(arms), f"{(folder / 'run.py').stat().st_size / 1e3:.0f} kB")
     # One plan per kernel, so that kernels can be registered one at a time under a shared CPU cap.
     for t in tasks:
-        plan = dict(schema=1, plan_id=t["task_id"], account=ACCOUNT, project="repleafgbm",
+        plan = dict(schema=1, plan_id=t["task_id"], account=ACCOUNT, project="/Users/kawamatamasaya/dev/repleafgbm",  # the ledger authorises slots by this path
                     policy=dict(allowed_accelerators=["cpu"], max_cpu=4, max_attempts=4, max_no_progress=2),
                     adapter_command=[sys.executable, str(HERE / "adapter.py")], tasks=[t])
         path = Path(a.out) / f"plan-{t['task_id']}.json"
