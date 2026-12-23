@@ -179,3 +179,31 @@ every other arm changes one thing.
 - **Mixing shapes in one run** ends if neither `mix_` arm beats the better of `S` and `L`.
 - The distance to the target is read as the best single arm against `cats_race` on all 37
   tables, `visualizing_soil` included.
+
+## c2: optimiser ideas, written 2026-12-23 before launch, runs before c1
+
+One tree is one gradient step in function space, and the trainer takes that step in the
+plainest way: fixed rate, no memory. c2 (`arms_c2.py`, 24 arms, 37 dev tables, seeds 1 and 2)
+borrows from neural-network optimisers:
+
+| arm | counterpart | what changes |
+|---|---|---|
+| `_mom` | Nesterov momentum | gradients at a look-ahead point; same effective rate |
+| `_decay` | decoupled weight decay | the score is pulled towards its start each round |
+| `_avg` | iterate averaging | predict with an average weighted to the last rounds |
+| `_anneal` | rate decay | return to the best round and go on at 0.3 of the rate, twice |
+| `_rec1`, `_rec3` | several steps per batch | old trees get new steps without a new split search |
+| `_clip` | gradient clipping | outliers are limited in the split search, not in leaf values |
+| `S_snr`, `S_norm` | Adam's division by the noise | leaves, or nodes of a level, are weighed by their noise |
+| `_opt` | - | clip, averaging and one old tree together |
+
+A pass needs what c1 needs: against the base, a 90% interval below 0, more than half of the
+tables better, and a mean below 0 on each seed. In addition:
+
+- **Step rules** (`_mom` to `_rec3`, and `_opt`) must beat the plain rates 0.025 and 0.10 in
+  the same way. A rule that only matches another rate is worth nothing once both sides tune.
+- **`_clip`** acts on regression only and is read on those 13 tables.
+- About 18 rules are read, so one pass by luck is expected; a pass is repeated on new seeds
+  before it reaches the library.
+- `_lr025` stops at the same 3000 rounds, so its result on the four capped tables is no
+  evidence about small rates.

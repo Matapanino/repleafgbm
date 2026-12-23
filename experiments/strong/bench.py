@@ -173,6 +173,7 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
     if q.get("dev_price", -1) >= 0:
         extra["own_share"] = round(r["own_share"], 3)
         extra["linear_rounds"], extra["refused"] = int(r["linear_rounds"]), round(r["refused"], 3)
+        extra["stalls"] = r["stalls"]
     if q.get("mix"):
         extra["shapes"] = [round(s, 3) for s in r["shapes"]]
     return np.mean(raws, 0), int(np.mean(its)), extra

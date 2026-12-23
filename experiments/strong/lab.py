@@ -54,6 +54,19 @@ PARAMS: dict[str, float] = {
     "honest": 0.0, "honest_topk": 1, "honest_prune": 0,
     # a pair column is missing where one of its parents is
     "ob_nan": 0,
+    # ideas from neural-network optimisers, one step being one tree:
+    # clip regression gradients for the split search only, at this many robust standard deviations
+    "clip": 0.0,
+    # shrink a leaf by its signal-to-noise ratio t^2 / (t^2 + leaf_snr); weigh the nodes of a symmetric level by 1 / noise
+    "leaf_snr": 0.0, "sym_norm": 0,
+    # Nesterov look-ahead (the effective rate is lr / (1 - momentum)); pull towards the initial score by lr * decay per round
+    "momentum": 0.0, "decay": 0.0,
+    # predict with the average of the iterates, weighted towards the last 1 / (avg + 1) of them
+    "avg": 0.0,
+    # when validation stalls, return to the best round and continue at ``anneal`` times the rate, ``anneal_times`` times
+    "anneal": 0.0, "anneal_times": 2,
+    # after each tree, boost again on this many random trees that are at least ``recycle_lag`` rounds old
+    "recycle": 0, "recycle_lag": 50,
 }
 
 
@@ -87,6 +100,10 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     cfg = {**PARAMS, **params}
     if cfg["mix"] > 1 and cfg["leaf_oob"] > 0:
         raise ValueError("mix credit needs rows the leaf values did not use")
+    if cfg["leaf_snr"] > 0 and (cfg["leaf_oob"] > 0 or cfg["leaf"] > 0):
+        raise ValueError("leaf_snr is defined for constant leaves fitted on the sample")
+    if cfg["avg"] > 0 and (cfg["anneal"] > 0 or cfg["momentum"] > 0):
+        raise ValueError("avg cannot be combined with anneal or momentum")
     if (cfg["honest"] or cfg["lin_step"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
         raise ValueError("honest and lin_step need training rows outside the sample")
     p = np.array([float(cfg[k]) for k in PARAMS])
@@ -105,4 +122,4 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     dll.lab_fit(_ptr(X, dbl), _ptr(y, dbl), _ptr(cat, ctypes.c_uint8), n_train, n_valid, n - n_train - n_valid,
                 d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl), _ptr(info, dbl), _ptr(imp, dbl))
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "importance": imp, "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "importance": imp, "curve": curve, "time": time.time() - t}

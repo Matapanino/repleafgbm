@@ -43,6 +43,9 @@ ARMS = {
     "charge": dict(MIX, gain_charge=1.0, num_leaves=64, min_data=3), "evidence": dict(PATH, min_evidence=0.5, num_leaves=64, min_data=3), "charge_sym": dict(SYM, gain_charge=1.0, sym_cat=1, cat_min_group=1),
     "back": dict(warm_linear=1, lin_binned=1, lin_step=1, subsample=0.8), "lin_mix": dict(lin_every=5, lin_binned=1, lin_step=1, subsample=0.8),
     "honest": dict(honest=1, subsample=0.7, num_leaves=32, min_data=3), "honest_k": dict(MIX, honest=0.3, honest_topk=3), "prune": dict(MIX, honest=0.3, honest_prune=1), "prune_sym": dict(SYM, honest=0.3, honest_prune=1, subsample=0.7, dev_price=0.0), "honest_sym": dict(SYM, honest=1, subsample=0.7, dev_price=0.0),
+    "clip": dict(clip=3), "snr": dict(leaf_snr=1.0, min_data=3), "norm": dict(SYM, sym_norm=1, sym_cat=1, cat_min_group=5), "mom": dict(momentum=0.7, lr=0.03),
+    "decay": dict(decay=0.05), "avg": dict(avg=8), "anneal": dict(anneal=0.3, subsample=0.8), "recycle": dict(recycle=2, recycle_lag=5, subsample=0.8),
+    "optim": dict(MIX, clip=3, avg=8, recycle=1, recycle_lag=5),
     "warm": dict(warm_linear=2), "rank": dict(leaf=2, z_rank=1), "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
 }
 
@@ -315,3 +318,58 @@ def test_pairs_can_carry_a_missing_bin(dll):
     kw = dict(ob_num=8, ob_ops=1, subsample=0.8)
     a, b = (run(dll, X=Xm, ob_nan=v, **kw) for v in (0, 1))
     assert not np.array_equal(a["raw"], b["raw"]) and b["valid"] < 1.15 * a["valid"]
+
+
+def test_average_of_one_iterate_is_that_iterate(dll):
+    a, b = run(dll, rounds=1), run(dll, rounds=1, avg=8)
+    np.testing.assert_allclose(a["raw"], b["raw"], rtol=1e-12)
+
+
+def test_averaging_overfits_less(dll):
+    y = X[:, 0] + 3 * np.random.default_rng(4).normal(size=N)
+    kw = dict(rounds=300, patience=300, lr=0.1, num_leaves=16, min_data=5, subsample=0.8)
+    a, b = (lab.fit(dll, X, y, CAT, NTR, NVA, "regression", avg=v, **kw) for v in (0, 8))
+    assert b["curve"][-1] < a["curve"][-1]
+
+
+def test_full_decay_returns_to_the_start(dll):
+    f = run(dll, rounds=5, decay=10.0)  # lr * decay = 1
+    np.testing.assert_allclose(f["raw"], Y["regression"][:NTR].mean(), rtol=1e-9)
+
+
+def test_anneal_continues_from_the_best_round(dll):
+    kw = dict(rounds=2000, patience=15, subsample=0.8, lr=0.3)
+    plain, low = run(dll, **kw), run(dll, anneal=0.3, **kw)
+    assert plain["stalls"] == 0 and low["stalls"] == 2
+    assert low["valid"] <= plain["valid"] and low["rounds"] > plain["rounds"]
+
+
+def test_momentum_reaches_the_effective_rate(dll):
+    kw = dict(rounds=60, patience=60)
+    slow, fast, heavy = run(dll, lr=0.02, **kw), run(dll, lr=0.1, **kw), run(dll, lr=0.02, momentum=0.8, **kw)
+    assert heavy["valid"] < 0.8 * slow["valid"] and heavy["valid"] < 1.15 * fast["valid"]
+
+
+def test_clipping_keeps_the_structure_and_the_mean(dll):
+    r = np.random.default_rng(6)
+    clean = 1.0 * (X[:, 0] > 0)
+    y = clean + 60 * (r.random(N) < 0.02) * r.choice([-1, 1], N)
+    err = lambda **k: np.mean([np.mean((lab.fit(dll, X, y, CAT, NTR, NVA, "regression", rounds=30, patience=30, num_leaves=4, min_data=30, seed=s, subsample=0.8, **k)["raw"][NVA:, 0] - clean[NTR + NVA:]) ** 2) for s in range(5)])
+    assert err(clip=3) < err()
+
+
+def test_leaf_noise_shrinks_noise_more_than_signal(dll):
+    noise = np.random.default_rng(8).normal(size=N)
+    size = lambda y, **k: lab.fit(dll, X, y, CAT, NTR, NVA, "regression", rounds=1, lr=1.0, num_leaves=8, min_data=20, **k)["raw"].std()
+    assert size(noise, leaf_snr=1.0) / size(noise) < size(5 * X[:, 0], leaf_snr=1.0) / size(5 * X[:, 0]) - 0.05
+
+
+def test_old_trees_add_progress_without_new_structure(dll):
+    kw = dict(rounds=80, patience=80, lr=0.03, subsample=0.8)
+    assert run(dll, recycle=3, recycle_lag=5, **kw)["valid"] < run(dll, **kw)["valid"]
+
+
+def test_optimiser_levers_refuse_unclear_combinations(dll):
+    for bad in (dict(leaf_snr=1, leaf=2), dict(leaf_snr=1, leaf_oob=1, subsample=0.8), dict(avg=8, momentum=0.5), dict(avg=8, anneal=0.3)):
+        with pytest.raises(ValueError):
+            run(dll, **bad)

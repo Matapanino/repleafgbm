@@ -6,13 +6,14 @@ import arms_wave1
 import arms_wave2
 import arms_wave3
 import arms_c1
+import arms_c2
 import bench
 import lab
 import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1], ids=["w1", "w2", "w3", "b1", "c1"])
+@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1, arms_c2], ids=["w1", "w2", "w3", "b1", "c1", "c2"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     rng = np.random.default_rng(1)
