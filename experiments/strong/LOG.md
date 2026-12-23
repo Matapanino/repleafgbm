@@ -628,3 +628,18 @@ g1, split 3 only: `S_full_node`, one setting, against the best of 18 CatBoost tr
 - **Against CatBoost**: `S_fn_smooth_safe` alone against the best of 20 trials by validation loss, then four settings of ours (order in the script) against 20.
 - Nothing is tuned here, whatever comes out. What is dropped here is dropped.
 - My guess: lines -1.0, smooth -0.6, level sets -0.3, one setting against 20 trials -1.0 with classes near zero.
+
+## j1: 20 of ours against 20 of CatBoost, written 2026-12-24 02:56 before launch
+
+Where `S_fn_smooth_safe` still loses more than 1% to the best of 18 CatBoost trials (split 3: segment, connect_4, electricity, eye_movements, phoneme), CatBoost's
+chosen trial grows depth-wise trees every time; over all 37 tables it does so on 54%. Five tables chosen for losing, so a hint only. Our first choice knows one shape.
+
+`arms_j1.py`: the first choice, the leaf-wise and the depth-wise shape with the same lines and smooth model, then 17 random draws over shape, depth, rate, l2,
+sampling, pairs on or off, linear or constant leaves. Drawn once with seed 4 and not redrawn. 37 dev tables, split 3, the cells of f2 and g1.
+
+- Read by `judge.py j1.jsonl g1.jsonl --ours ours#0 ... ours#19 --seed 3`: k of ours against k of CatBoost for k = 1, 2, 4, 8, 20, both chosen by validation loss.
+- **Good** if 20 against 20 has its interval below 0. **Search pays for us** if it is also lower than the first setting against 20.
+- The depth-wise guess holds if `ours#2` beats `ours#0` on at least 4 of the 5 tables; otherwise the shape is not the reason.
+- `ours#0` must equal `S_fn_smooth_safe` of f2 cell by cell (same machine code); if not, stop and find out why.
+- These are development tables. The answer steers the recipe and is not the claim.
+- My guess: 20 against 20 -2.5, first setting against 20 -2.3, so search adds little.
