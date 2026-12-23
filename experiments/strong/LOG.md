@@ -484,9 +484,40 @@ use; percent against `S`, 37 tables, splits 1 and 2:
 Six lanes started at 17:20: a smooth model beside the trees, hinges and category levels, when to trust the simple
 part, larger trees for larger tables, bags with an early race, and a second set of development tables.
 
-## g1: the opponent on the development tables, written 2026-12-23 17:25 before launch
+## g1: the opponent on the development tables, written 2026-12-23 17:20 before launch
 
 `arms_g1.py`: trials 2 to 19 of the CatBoost search of `arms_rivals_tuned`, 37 tables, split 3; trials 0 and 1 come from
 f1. No rule: this is the yardstick for `judge.py`. The settings are those written on 2026-12-22 and are not changed.
 Calls of the map before the result: four settings of ours against twenty end between -1.5 and -3; tables
 under 2,000 rows lose 2 to 4 points of their lead.
+
+## e2 result, 2026-12-23 17:26 (74 of 74 cells, no error, 41 minutes)
+
+Percent against `S`, 37 tables, splits 1 and 2, 90% interval:
+
+| arm | all | regression (13) | classes (24) | verdict |
+|---|---|---|---|---|
+| `S_full_slope` | -1.64 [-2.72, -0.70] | -3.99 | -0.34 | passes, below both parts |
+| `S_joint_slope_path` | -1.29 [-2.47, -0.19] | -2.54 | -0.61 | passes, below both parts |
+| `S_slope` | -0.97 [-1.97, -0.10] | -3.42 | +0.38 | passes, below `S_node` |
+| `S_joint_slope` | -0.65 [-1.90, +0.54] | -1.75 | -0.05 | no |
+| `S_full100` | -0.54 [-2.25, +1.68] | -0.21 | -0.72 | no; as `S_full` (-0.08) |
+| `S_Troot` / `S_T` | -0.18 / +0.96 | +0.50 / -1.80 | -0.55 / +2.48 | no |
+| `S_joint` | +0.56 [-1.50, +3.26] | +1.77 | -0.08 | no |
+| `L_joint` / `L_T` against `L` | -1.30 / -0.46 | -2.62 / -1.57 | -0.58 / +0.15 | no |
+
+- **None of the three improves on `S_full_node`**, which passed e1: `S_full_slope` +0.20 [-0.24, +0.71],
+  `S_joint_slope_path` +0.55, `S_slope` +0.88. The slope cut does the work of the node lines (it also repairs
+  visualizing_soil, where root lines alone cost 46%), at the same price in time. It replaces nothing.
+- The groups named before launch came true: slope cuts gain on all six tables named for them (-4.7 with
+  root lines), the joint ridge on five of the six named for it (-5.6), above all vehicle (-16).
+- The joint ridge breaks segment (+17.5) and visualizing_soil (+56); a line with its own step (`_T`) costs classification
+  2.5. Both are dropped. Twenty one-column steps are enough.
+- What is left open: slope cuts on top of `S_full_node` were not an arm of e2. The toy worlds favour them; one arm of f2.
+
+**The same setting gave other numbers in e2.** `S` was identical to the last digit in c2, d1 and e1,
+although the code changed in between; in e2, on a machine 1.7 times as fast, 6 of 74 cells of `S` and 70 of
+74 of `L` differ. The code was compiled for the machine it ran on, so another CPU rounds differently and near-ties
+fall the other way. Size of that noise: `S` -0.01 on average, `L` -0.45 [-0.93, -0.01], 3.1 per cell.
+Comparisons within a run are not affected; comparisons across runs, above all for `L`, are blurred by about
+half a point. From f1 on every x86 machine gets the same instruction set, and the log names the CPU.

@@ -36,6 +36,8 @@ if RECORDS:
     (SRC / "parent").mkdir(exist_ok=True)
     (SRC / "parent" / "results.jsonl").write_bytes(gzip.decompress(base64.b64decode(RECORDS)))
 (W / "identity.json").write_text(json.dumps(dict(config_sha256={cfg_sha!r})))
+CPU = pathlib.Path("/proc/cpuinfo")
+print([x for x in CPU.read_text().splitlines() if x.startswith("model name")][:1] if CPU.exists() else "cpu unknown")
 import lab
 lab.build(W / "build", FILES["lab.cpp"])
 import bench

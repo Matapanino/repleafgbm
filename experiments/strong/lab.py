@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import platform
 import subprocess
 import time
 from pathlib import Path
@@ -110,7 +111,9 @@ def build(workdir: str | Path, source: str | None = None) -> ctypes.CDLL:
     enum = "".join(f"  {k.upper()} = {i},\n" for i, k in enumerate(PARAMS))
     (work / "lab_gen.cpp").write_text(src.replace("//@ENUM@", enum))
     lib = work / "liblab.so"
-    subprocess.run(["g++", "-O3", "-march=native", "-ffast-math", "-fno-finite-math-only", "-std=c++17",
+    # One instruction set for all x86 machines: with "native" the same setting rounded differently on another Kaggle CPU.
+    march = "haswell" if platform.machine() in ("x86_64", "AMD64") else "native"
+    subprocess.run(["g++", "-O3", f"-march={march}", "-ffast-math", "-fno-finite-math-only", "-std=c++17",
                     "-shared", "-fPIC", str(work / "lab_gen.cpp"), "-o", str(lib)], check=True)
     dll = ctypes.CDLL(str(lib))
     dll.lab_fit.restype = ctypes.c_int
