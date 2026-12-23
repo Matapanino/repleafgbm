@@ -457,3 +457,36 @@ For f2, on the same seeds: `S` or `S_auto` chosen on validation against `S` and 
 between `S` and `D4`; `C_auto` against `C`; the arms that pass e2, against `S_full_node`. The rule named
 after d1 was that of c1, a gain on more than half of all tables. A choice between two arms leaves about half
 of the tables exactly unchanged, so that rule could not be met by a real gain; the rule above is used.
+
+## The map, 2026-12-23 17:16, and what changes
+
+After e1 one reviewer went through all results (`h1` excluded) and drew a map. Recomputed here before
+use; percent against `S`, 37 tables, splits 1 and 2:
+
+| choice per table | all | under 2,000 rows (7) | from 6,000 rows (18) |
+|---|---|---|---|
+| `S_full_node` everywhere | -1.84 | -4.14 | -0.50 |
+| best of 2 on validation | -2.46 | -4.18 | -1.40 |
+| best of 4, with bent trees | -2.89 | -3.54 | -1.48 |
+| best of all 52 arms on validation | -3.16 | -2.55 | -2.37 |
+| best of all 52 on the test rows (luck included) | -5.19 | -8.92 | -2.74 |
+
+- **What was optimised is not what will be judged.** All screens compare one fixed setting with `S`; the goal
+  is 20 settings against 20. On small tables more settings make us worse. From now on every candidate is
+  also read by `judge.py`: k of ours against the first k of CatBoost's 20 trials.
+- cpu_act, visualizing_soil and Moneyball carry 59% of the gain of e1. Variants of one family cannot be
+  told apart on these tables, so they are no longer ranked against each other.
+- Leaf-wise trees beat `S_full_node` by 2 to 7% on both splits on six large tables.
+- New work uses splits 3 and 4; 5 and 6 stay untouched for one last look at the finished recipe.
+- **Parked: b2 and c1.** Their bases have no lines, so a pass would have to be repeated. The question of b2, whether the
+  library options are worth recommending, returns with the finished recipe. a2 is last for the same reason.
+
+Six lanes started at 17:20: a smooth model beside the trees, hinges and category levels, when to trust the simple
+part, larger trees for larger tables, bags with an early race, and a second set of development tables.
+
+## g1: the opponent on the development tables, written 2026-12-23 17:25 before launch
+
+`arms_g1.py`: trials 2 to 19 of the CatBoost search of `arms_rivals_tuned`, 37 tables, split 3; trials 0 and 1 come from
+f1. No rule: this is the yardstick for `judge.py`. The settings are those written on 2026-12-22 and are not changed.
+Calls of the map before the result: four settings of ours against twenty end between -1.5 and -3; tables
+under 2,000 rows lose 2 to 4 points of their lead.
