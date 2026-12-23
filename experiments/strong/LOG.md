@@ -306,7 +306,7 @@ choice per table on the validation rows does:
 | `S`, `L`, `D4`, `S_auto`, `C_auto` against `S`, `L`, `D4` | -0.91 [-1.68, -0.25] |
 
 To be tested on seeds 3 and 4, written now: picking between `S` and `S_auto` on validation beats `S`
-and beats picking between `S` and `D4`, by the rule of c1. If it holds, bending enters the search
+and beats picking between `S` and `D4`, by the rule of c1 (changed to the rule of e2 before launch, see f1). If it holds, bending enters the search
 space of the final comparison as an option, not the default.
 
 ## e1: straight lines and a generative start, written 2026-12-23 before launch
@@ -393,3 +393,27 @@ Rules, fixed now:
 - Twelve arms are read, so one pass by luck is likely; a pass is repeated on new seeds.
 - One reviewer expects almost no table to gain from lines inside nodes. That reviewer's calls for e1
   are in `predictions_e1.csv` and will be scored.
+
+## a2 is released, 2026-12-23 14:58
+
+Kaggle lists no such kernel among 1100 of the account and answers its status like that of a name that
+cannot exist. With the user's approval the push of 01:26 is recorded as not sent. It had held one of
+four CPU places; e1 started 30 seconds later. a2 goes last: it varies an older base.
+
+## f1: confirmation on new splits, written 2026-12-23 15:00 before launch
+
+`arms_f1.py`, 14 arms, 37 dev tables, seeds 3 and 4, which no choice has used. Read by `verdict_f1.py`.
+
+- The pass rule is that of e2: interval below 0, both seeds below 0, more tables down than up among
+  those that move by more than 0.5 points; also without SGEMM_GPU. The note after d1 named the rule of
+  c1, which asks for a gain on more than half of all tables. A choice between two arms leaves about half of
+  the tables exactly unchanged, so that rule could not be met by a real gain.
+- **Rate 0.025** (passed c2): `S_lr025` against `S` and `L_lr025` against `L`.
+- **Bending as an option** (seen after d1): `S` or `S_auto`, chosen on validation, against `S`, with a mean
+  below that of the choice between `S` and `D4`.
+- **Bending of the leaf-wise tree** (passed d1): `C_auto` against `C`.
+- Four rules, no other claim. A rule that fails here is dropped, not repeated on more seeds.
+- Read without a rule: four settings of ours against four of CatBoost, both chosen on validation, both
+  with rates 0.05-0.09 and 0.025. The tables are the ones the trainer was developed on, so this is an
+  optimistic number; the verdict stays with the 50 held-back tables and the tuned CatBoost.
+- Arms that pass e1 or e2 run later on the same two seeds and reuse these bases.

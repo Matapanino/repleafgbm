@@ -10,13 +10,14 @@ import arms_c2
 import arms_d1
 import arms_e1
 import arms_e2
+import arms_f1
 import bench
 import lab
 import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1, arms_c2, arms_d1, arms_e1, arms_e2], ids=["w1", "w2", "w3", "b1", "c1", "c2", "d1", "e1", "e2"])
+@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1, arms_c2, arms_d1, arms_e1, arms_e2, arms_f1], ids=["w1", "w2", "w3", "b1", "c1", "c2", "d1", "e1", "e2", "f1"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     rng = np.random.default_rng(1)
@@ -40,6 +41,14 @@ def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     assert max(r["valid"] for r in recs) < 1.05 * base, max(recs, key=lambda r: r["valid"])
     assert np.median([r["valid"] for r in recs]) < 0.95 * base
     json.dumps(recs)
+
+
+@pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
+def test_the_low_rate_reaches_every_arm_named_after_it(task):
+    for name, family, params in arms_f1.ARMS:
+        if name.endswith("lr025"):
+            p = bench.resolve(params, task)
+            assert p["learning_rate" if family == "catboost" else "lr"] == 0.025, name
 
 
 def test_library_bundle_is_importable_and_small(tmp_path):
