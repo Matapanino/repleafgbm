@@ -6,9 +6,13 @@ import numpy as np
 from verdict_c1 import compare
 from verdict_e2 import passes
 
-OURS, CATS = ["S", "L", "S_lr025", "L_lr025"], ["cat_default", "cat_td", "cat_default_lr025", "cat_td_lr025"]
-PICKS = {"pick_auto": ["S", "S_auto"], "pick_D4": ["S", "D4"], "pick_C": ["S", "C"], "pick_C_auto": ["S", "C_auto"], "ours4": OURS, "cats4": CATS}
-RULES = [("rate, S", "S_lr025", ["S"]), ("rate, L", "L_lr025", ["L"]), ("bending as an option", "pick_auto", ["S", "pick_D4"]), ("bending, leaf-wise", "C_auto", ["C"])]
+OURS = ["S_full_node", "L_full_node", "S_full_node_lr025", "L_full_node_lr025"]
+CATS = ["cat_default", "cat_td", "cat_default_lr025", "cat_td_lr025"]
+PICKS = {"ours2": OURS[:2], "cats2": CATS[:2], "ours4": OURS, "cats4": CATS}
+RULES = [("lines and trees, S", "S_full_node", ["S"]), ("lines and trees, L", "L_full_node", ["L"]), ("lines only, L", "L_line", ["L"]),
+         ("rate, S", "S_lr025", ["S"]), ("rate, L", "L_lr025", ["L"])]
+READ = [("S_full_node", "S_line_pairs"), ("L_full_node", "L_line"), ("S_full_node_lr025", "S_full_node"), ("L_full_node_lr025", "L_full_node"),
+        ("cat_default_lr025", "cat_default"), ("cat_td_lr025", "cat_td")]
 
 
 def main():
@@ -31,11 +35,12 @@ def main():
         print("PASS" if ok else "  no", name)
         for ref in refs:
             show(arm, ref)
-    print("controls, for reading only")
-    for arm, ref in (("pick_D4", "S"), ("pick_C", "S"), ("pick_C_auto", "S"), ("cat_default_lr025", "cat_default"), ("cat_td_lr025", "cat_td")):
+    print("simpler versions and rates, for reading only")
+    for arm, ref in READ:
         show(arm, ref)
-    print("distance to CatBoost, four settings each, chosen on validation; dev tables, so no final verdict")
+    print("distance to CatBoost, two or four settings each, chosen on validation; dev tables, so no final verdict")
     groups = {t: set(df.dataset[df.task == t]) for t in ("regression", "binary", "multiclass")}
+    show("ours2", "cats2")
     show("ours4", "cats4")
     for t, keep in groups.items():
         if keep:

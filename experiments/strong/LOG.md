@@ -306,7 +306,7 @@ choice per table on the validation rows does:
 | `S`, `L`, `D4`, `S_auto`, `C_auto` against `S`, `L`, `D4` | -0.91 [-1.68, -0.25] |
 
 To be tested on seeds 3 and 4, written now: picking between `S` and `S_auto` on validation beats `S`
-and beats picking between `S` and `D4`, by the rule of c1 (changed to the rule of e2 before launch, see f1). If it holds, bending enters the search
+and beats picking between `S` and `D4`, by the rule of c1 (changed to the rule of e2 before launch, see f2 under f1). If it holds, bending enters the search
 space of the final comparison as an option, not the default.
 
 ## e1: straight lines and a generative start, written 2026-12-23 before launch
@@ -348,6 +348,42 @@ time, as the training rows are; and only half of the score is used as the start.
 - On toy data (300 and 1,500 rows, four worlds) the chain of columns was level with independent
   columns in three worlds and clearly worse in the fourth, where only a product of two columns
   matters. It is in the screen because real columns depend on each other in ways the toys do not.
+
+## e1 result, read 2026-12-23 16:44
+
+74 of 74 cells, no errors; `S` equals its d1 results. Percent change of the test loss against the same
+tree without the option, 90% interval:
+
+| arm | all 37 | regression (13) | classes (24) | better on |
+|---|---|---|---|---|
+| **`S_full_node`** | **-1.84 [-2.93, -0.86]** | -4.24 [-6.67, -2.08] | -0.52 [-1.21, +0.09] | 65% |
+| **`L_full_node`** | **-1.75 [-2.84, -0.69]** | -1.78 | -1.73 | 81% |
+| **`L_line_pairs`** | **-1.60 [-2.48, -0.77]** | -0.69 | -2.09 | 70% |
+| **`L_line`** | **-1.46 [-2.22, -0.73]** | -1.38 | -1.50 | 81% |
+| `S_line_pairs` | -1.03 [-2.47, +0.68] | -0.72 | -1.20 | 68% |
+| `S_line` / `S_line_free` | -0.76 / -0.40 | -1.57 / +0.42 | -0.33 / -0.85 | 57% / 62% |
+| `S_full` / `S_node` | -0.47 / -0.71 [-1.55, +0.04] | 0.00 / -2.92 | -0.72 / +0.50 | 68% / 62% |
+| `S_nb` / `S_gen` / `S_gen0` | +1.29 / +1.58 / +3.18 | | -0.69 / +0.18 / +0.35 | |
+
+- **Lines outside and inside, trees for the rest, passes on both shapes.** Without visualizing_soil,
+  SGEMM_GPU, cpu_act and Moneyball `S_full_node` still gains 0.78 [0.26, 1.34]; 18 tables move down by
+  more than 0.5 points and 4 up. It costs 1.9 times the time of `S`.
+- Global lines alone break visualizing_soil, a table without noise (+17% to +47%); lines inside the nodes
+  repair it (-12%). Without that table `S_full_node` and `S_line_pairs` are level (+0.21 [-0.35, +0.84]),
+  so what the node lines are shown to add is safety, not average accuracy.
+- The expectation holds: regression gains most on `S`, small tables gain more than large ones.
+- **The generative start fails.** The chain of columns does not beat independent columns, so it is dropped.
+  Independent columns help classification a little (-0.69 [-1.31, -0.18]; on top of the lines -0.53
+  [-1.02, -0.08]) and harm regression. That split was seen after the fact: one arm in f2 may test it.
+- The straightness test is kept: `S_line_free` is 0.36% worse on average, though only through one table.
+- The reviewer's calls: direction right on 8 of 11, 6 of 7 and 12 of 14 tables called; rank correlation
+  with the outcome 0.17, 0.43 and 0.59. The claim that few tables need lines inside nodes stands.
+
+Against the better of default and tuned-default CatBoost, chosen on validation like ours (34 tables, nearly
+all seed 1): `S_full_node` alone -4.06 [-5.72, -2.46]; the choice of `S_full_node` and `L_full_node` -4.45
+[-6.03, -2.92], better on 85%, two tables worse by more than 0.5 points; regression -4.57, binary -3.34,
+multiclass -8.91 (4 tables). Before e1 the same number was -2.85 at this rate. These tables were used to
+choose the design, and the arm is the best of sixteen, so the number is optimistic.
 
 ## Units
 
@@ -400,20 +436,24 @@ Kaggle lists no such kernel among 1100 of the account and answers its status lik
 cannot exist. With the user's approval the push of 01:26 is recorded as not sent. It had held one of
 four CPU places; e1 started 30 seconds later. a2 goes last: it varies an older base.
 
-## f1: confirmation on new splits, written 2026-12-23 15:00 before launch
+## f1: confirmation on new splits, first written 15:00, rebuilt 16:46 on 2026-12-23, before launch
 
-`arms_f1.py`, 14 arms, 37 dev tables, seeds 3 and 4, which no choice has used. Read by `verdict_f1.py`.
+`arms_f1.py`, 16 arms, 37 dev tables, seeds 3 and 4, which no choice has used. Read by `verdict_f1.py`.
+The version of 15:00 tested bending; e1 finished before f1 was sent, so f1 now tests what passed e1,
+and bending moves to f2 with whatever passes e2.
 
 - The pass rule is that of e2: interval below 0, both seeds below 0, more tables down than up among
-  those that move by more than 0.5 points; also without SGEMM_GPU. The note after d1 named the rule of
-  c1, which asks for a gain on more than half of all tables. A choice between two arms leaves about half of
-  the tables exactly unchanged, so that rule could not be met by a real gain.
-- **Rate 0.025** (passed c2): `S_lr025` against `S` and `L_lr025` against `L`.
-- **Bending as an option** (seen after d1): `S` or `S_auto`, chosen on validation, against `S`, with a mean
-  below that of the choice between `S` and `D4`.
-- **Bending of the leaf-wise tree** (passed d1): `C_auto` against `C`.
-- Four rules, no other claim. A rule that fails here is dropped, not repeated on more seeds.
-- Read without a rule: four settings of ours against four of CatBoost, both chosen on validation, both
-  with rates 0.05-0.09 and 0.025. The tables are the ones the trainer was developed on, so this is an
-  optimistic number; the verdict stays with the 50 held-back tables and the tuned CatBoost.
-- Arms that pass e1 or e2 run later on the same two seeds and reuse these bases.
+  those that move by more than 0.5 points; also without SGEMM_GPU.
+- **Lines and trees**: `S_full_node` against `S`, `L_full_node` against `L`, `L_line` against `L`.
+- **Rate 0.025** (passed c2): `S_lr025` against `S`, `L_lr025` against `L`.
+- Five rules, no other claim. A rule that fails here is dropped, not repeated on more seeds. If `L_line`
+  and `L_full_node` both pass, the simpler one is kept unless the other has the lower mean here too; the
+  same between `S_full_node` and `S_line_pairs`.
+- Read without a rule: two and four settings of ours against as many of CatBoost, both chosen on
+  validation. The tables are the ones the trainer was developed on; the verdict stays with the 50
+  held-back tables and the tuned CatBoost.
+
+For f2, on the same seeds: `S` or `S_auto` chosen on validation against `S` and against the choice
+between `S` and `D4`; `C_auto` against `C`; the arms that pass e2, against `S_full_node`. The rule named
+after d1 was that of c1, a gain on more than half of all tables. A choice between two arms leaves about half
+of the tables exactly unchanged, so that rule could not be met by a real gain; the rule above is used.
