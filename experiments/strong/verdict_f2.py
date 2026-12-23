@@ -13,6 +13,8 @@ CATEGORICAL = {r["name"] for r in json.loads((Path(__file__).parent / "splits.js
 PARTS = {
     "smooth model": ("S_fn_smooth", ["S_fn_smooth_lin"], ["kin8nm", "wilt", "segment", "phoneme", "vehicle", "visualizing_soil", "cpu_act", "Moneyball"], -1.0),
     "smooth model, careful": ("S_fn_smooth_safe", ["S_fn_smooth_lin", "S_fn_smooth"], ["kin8nm", "wilt", "segment", "phoneme", "vehicle", "visualizing_soil", "cpu_act", "Moneyball"], -1.0),
+    "smooth model, metric judged on unseen rows": ("S_fn_smooth_pick", ["S_fn_smooth_lin", "S_fn_smooth"], ["wilt", "phoneme", "MagicTelescope"], -0.5),
+    "the same, logistic": ("S_fn_smooth_logit", ["S_fn_smooth_pick"], ["segment", "vehicle", "first_order_theorem"], -0.5),
     "curves": ("S_fn_curves", [], ["colleges", "house_sales", "houses", "california_cls", "us_crime", "qsar_biodeg", "segment"], -0.5),
     "curves and levels": ("S_fn_curves_lev", ["S_fn_curves"], ["Moneyball", "colleges", "eucalyptus", "house_sales", "connect_4"], -0.5),
     "level sets": ("S_fn_cat", [], ["electricity", "connect_4", "churn"], -1.0),

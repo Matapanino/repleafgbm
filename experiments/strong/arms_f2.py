@@ -22,5 +22,6 @@ ARMS = [(k, "lab", v) for k, v in {
     "S_fn_sets": dict(BASE, **SETS), "S_fn_cats_nocross": dict(BASE, **SETS, **TRUST), "S_fn_cats": dict(BASE, **SETS, **TRUST, **CROSS),
     "S_fn_smooth_lin": dict(BASE, **{**SMOOTH, "sm_kernel": 1}),
     "S_fn_smooth": dict(BASE, **SMOOTH), "S_fn_smooth_safe": dict(BASE, **{**SMOOTH, "sm_edge": 3.0}),
+    "S_fn_smooth_pick": dict(BASE, **SMOOTH, sm_pick=1), "S_fn_smooth_logit": dict(BASE, **SMOOTH, sm_pick=1, sm_logit=8),
     "S_fn_all": dict(BASE, **ALL), "S_fn_all_slope": dict(BASE, **ALL, **SLOPE), "S_fn_all_cats": dict(BASE, **ALL, **SLOPE, slope_draw=1, **TRUST, **CROSS), "L_fn_all": dict(LEAF, **CURVE, **LEVEL, **SMOOTH),
 }.items()]

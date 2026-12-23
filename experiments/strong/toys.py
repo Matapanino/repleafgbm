@@ -9,6 +9,7 @@ Tune on seeds below 100; seeds from 100 on are for the check at the end.
 """
 import argparse
 import importlib.util
+import math
 import tempfile
 import time
 
@@ -57,14 +58,55 @@ def world(kind, n, r):
     elif kind == "b_clean": task = "binary"; y = 1.0 * (r.random(n) < sig(8 * (region + rule - 0.4)))
     elif kind == "b_flips": task = "binary"; y = 1.0 * (line + rule > 0.2); f = r.random(n) < 0.15; y[f] = 1 - y[f]  # wrong labels
     elif kind == "m_mixed": task = "multiclass"; y = np.argmax(np.stack([line, smooth, 2 * rule, X[:, 8]], 1) + r.gumbel(size=(n, 4)), 1).astype(float)
+    elif kind in ("b_kin", "m_kin"):  # kin with its target cut at 0, or at -0.7, 0 and 0.7: the same surface and the same noise
+        X[:, :8] = r.uniform(-np.pi / 2, np.pi / 2, size=(n, 8)); t = _kin(X) + r.normal(size=n) / 3
+        task, y = ("binary", 1.0 * (t > 0)) if kind == "b_kin" else ("multiclass", np.digitize(t, KIN_CUTS).astype(float))
+    elif kind == "b_prod": task = "binary"; y = 1.0 * (X[:, 0] * X[:, 1] - 0.8 * X[:, 2] * X[:, 3] + 0.5 * X[:, 4] + e > 0)  # prod cut at 0, the same noise
+    elif kind == "m_prod": task = "multiclass"; y = np.argmax(_prod4(X) + r.gumbel(size=(n, 4)), 1).astype(float)  # four classes, each with its own smooth score
     else: raise ValueError(kind)
     return X, y, cat, task
+
+
+KIN_CUTS = (-0.7, 0.0, 0.7)
+_cdf = np.vectorize(lambda z: 0.5 * (1 + math.erf(z / 2 ** 0.5)))
+
+
+def _kin(X):
+    a = np.cumsum(X[:, :8], 1); s = np.hypot(np.cos(a).sum(1), np.sin(a).sum(1))
+    return (s - s.mean()) / s.std()
+
+
+def _prod4(X):
+    return 2 * np.stack([X[:, 0] * X[:, 1], -0.8 * X[:, 2] * X[:, 3], 0.5 * X[:, 4], 0 * X[:, 0]], 1)
+
+
+def floor(kind, X, y, rows):
+    """Loss of the true model on ``rows`` (the best possible, up to the draw), where the world has one written down; else nan."""
+    line = X[:, :6] @ W6
+    rule = 1.5 * (X[:, 6] > 0.3) * (X[:, 0] > 0) - (X[:, 7] < -1)
+    smooth = np.sin(1.5 * X[:, 0]) + np.tanh(2 * X[:, 1]) + 0.4 * X[:, 2] ** 2
+    region = np.where(X[:, 6] > 0, 1 + 1.5 * X[:, 0], -X[:, 0]) + np.where(X[:, 7] > 0.5, X[:, 1], 0)
+    soft = lambda S: np.exp(S - S.max(1, keepdims=True)) / np.exp(S - S.max(1, keepdims=True)).sum(1, keepdims=True)
+    if kind in ("kin", "prod", "smooth", "mixed", "steps", "line", "flip", "region"): return 1 / 3 if kind == "kin" else 0.7
+    if kind == "b_line": p = sig(line)
+    elif kind == "b_mixed": p = sig(1.5 * (smooth + rule - 0.5))
+    elif kind == "b_clean": p = sig(8 * (region + rule - 0.4))
+    elif kind == "b_flips": p = np.where(line + rule > 0.2, 0.85, 0.15)
+    elif kind == "b_kin": p = _cdf(3 * _kin(X))
+    elif kind == "b_prod": p = _cdf((X[:, 0] * X[:, 1] - 0.8 * X[:, 2] * X[:, 3] + 0.5 * X[:, 4]) / 0.7)
+    elif kind == "m_mixed": p = soft(np.stack([line, smooth, 2 * rule, X[:, 8]], 1))
+    elif kind == "m_prod": p = soft(_prod4(X))
+    elif kind == "m_kin": c = _cdf(3 * (np.r_[-np.inf, KIN_CUTS, np.inf][None] - _kin(X)[:, None])); p = np.diff(c, axis=1)
+    else: return float("nan")
+    if p.ndim == 1: p = np.stack([1 - p, p], 1)
+    return float(np.mean(-np.log(np.maximum(p[rows, y[rows].astype(int)], 1e-300))))
 
 
 # a first look in a third of the time: one world per kind of structure
 QUICK = ["mixed", "flip", "smooth", "prod", "steps", "map", "b_mixed"]
 WORLDS = ["line", "mixed", "region", "flip", "smooth", "hinge", "prod", "ratio", "steps", "copies", "skew", "heavy", "outliers", "clean", "map", "cats", "missing", "noise",
-          "b_line", "b_mixed", "b_clean", "b_flips", "m_mixed", "kin"]  # new worlds go last: the index seeds the draw
+          "b_line", "b_mixed", "b_clean", "b_flips", "m_mixed", "kin",
+          "b_kin", "b_prod", "m_kin", "m_prod"]  # new worlds go last: the index seeds the draw
 BASES = {k: v for k, f, v in [*C1, *E1] if f == "lab"}
 
 

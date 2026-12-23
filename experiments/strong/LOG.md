@@ -560,7 +560,7 @@ smooth model for classes, and categories.
 
 ## f2: the parts on real tables, written 2026-12-23 18:27 before launch
 
-`arms_f2.py`, 19 arms, 37 dev tables, splits 3 and 4, read by `verdict_f2.py`. Reference: `S_full_node`, in the same run.
+`arms_f2.py`, 21 arms, 37 dev tables, splits 3 and 4, read by `verdict_f2.py`. Reference: `S_full_node`, in the same run.
 
 - **PASS**: the rule of e2 on all tables (interval below 0, both splits below 0, more tables down than up among those that move, also without
   SGEMM_GPU).
@@ -578,5 +578,11 @@ smooth model for classes, and categories.
   Lane's guess: -1.2 on the 19 tables with categories. On tables without categories these three arms equal `S_fn_curves`.
   Orderer's check on seeds 500 to 504, four of the eight worlds new to the lane, 1500 rows, against `S_full_node`: control / candidate
   cross of two -1 / -28, triple +15 / -22, thirty useless columns +6 / 0, store and weekday -11 / -16, classes by a cross -3 / -17, no cross -4 / -4.
-- `S_fn_all_cats` is everything together, the likely recipe.
+- Smooth model for classes (lane report 19:15, added 19:20, before launch). The orderer's guess, that least squares on class indicators is the weak point, is
+  measured false: a logistic refit changes -0.2 ±0.3. The old class worlds held little that is smooth; on a robot arm cut into classes the rival gains 7 to 20%. What
+  helps is to judge each metric on rows that did not learn it (`sm_pick`): product -0.5 to -3.4 for two classes, -6.3 to -7.9 in regression (400 rows). Orderer's check on
+  new seeds, 5000 rows (the lane had none above 1500), linear kernel / as before / judged: product -0.1 / -1.2 / -1.4, two classes -0.3 / 0.0 / -0.3.
+  A linear kernel in the race gains up to 2 where nothing is linear, by replacing bad trees, so a smooth arm counts only if it beats `S_fn_smooth_lin`.
+  `S_fn_smooth_pick` replaces the metric choice in the recipe if it beats `S_fn_smooth`; `S_fn_smooth_logit` is kept only if it beats `S_fn_smooth_pick` on class tables.
+- `S_fn_all_cats` is everything together, the likely recipe (with the metric choice as before, so that it differs from `S_fn_all_slope` in one part).
 - Bending (`S_auto`, `C_auto`), promised for f2, moves to a later run: it costs five times the time and aims at the same tables as the smooth model.

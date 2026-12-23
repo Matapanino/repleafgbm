@@ -121,6 +121,18 @@ PARAMS: dict[str, float] = {
     # the tree of that round, and the one with the lower loss on the training rows outside the sample is taken
     # ``sm_edge``: the line must lower that loss by (1 + sm_edge) times what the tree does
     "sm_race": 0, "sm_rate": 1.0, "sm_edge": 0.0,
+    # Classes (lane classes). ``sm_logit`` k > 0: inside each fold model the random features are refitted as a penalised
+    # logistic / multinomial model, k bounded-curvature steps per penalty of a path, the penalty chosen by three inner folds
+    # of the fold model's own rows; scores are then log-odds instead of clipped least-squares shares. ``sm_col`` 1: the
+    # cross-fitted scores are also columns for the trees and lines; 2: columns only, no race and no start
+    "sm_logit": 0, "sm_col": 0,
+    # ``sm_pick`` 1 (with ``sm_metric`` 3): each metric is learned on one half of the fold model's rows and judged by the
+    # leave-one-out error of the other half; the winner is then learned on all of them. 0: both are learned and judged on
+    # the same rows, which favours the full matrix. 2: as 1, and the halves change places (both judgements are added)
+    "sm_pick": 0,
+    # ``sm_center`` 1: the mean of each fold model (which falls when the labels of the fold it did not see rise) is replaced
+    # by the mean of all training rows, so that score - prior of a training row carries nothing of its own fold's labels
+    "sm_center": 0,
     # part of the kept pool (inside ``ob_keep``) reserved for pairs that the linear rounds use (``glm_pairs``), ranked by what
     # the line gains on rows outside the sample; a place is held only while that gain is ``ob_z`` standard errors above zero
     "ob_lines": 0.0, "ob_z": 0.0,
@@ -264,6 +276,7 @@ def generate(dll, X, y, cat, n_train, task, n_classes, seed, depth, orders, pric
 SM_BANDS = (0.4, 0.8, 1.6)            # bandwidth as a multiple of the root-mean-square length of a score vector
 SM_LAMS = np.geomspace(1e-4, 1e2, 13)  # penalty as a multiple of the mean eigenvalue
 _SM_MEMO: list = []
+SM_LOGIT_LAMS = np.geomspace(10.0, 1e-3, 9)  # penalties of the logistic refit, strong to weak, as multiples of the mean curvature bound
 _SM_U = np.linspace(0.0005, 0.9995, 2000)
 _SM_Z = np.array([NormalDist().inv_cdf(u) for u in _SM_U])
 
@@ -295,7 +308,57 @@ def _sm_ridge(P, Y):
     return best
 
 
-def _sm_fit(Z, T, m, metric, iters, linear, seed, cap=2000, score=False):
+def _sm_logistic(feat, Z, T, steps, seed):
+    """Penalised logistic (two classes) or multinomial model of the indicators T (n, C) on ``feat(Z)``; returns the score function.
+
+    Steps with a fixed bound on the curvature (Boehning 1992: a quarter of the Gram matrix for two classes, half of it for
+    more), doubled so that weights and intercepts move together; one eigen-decomposition serves every penalty and class.
+    The penalty path runs from strong to weak with warm starts; where to stop is chosen by the log loss of three inner folds
+    of these rows, then the same path is run on all of them. A row outside ``Z`` takes part in nothing.
+    """
+    n, C = T.shape
+    P = feat(Z)
+    m0 = P.mean(axis=0)
+    e, V = np.linalg.eigh((P - m0).T @ (P - m0))
+    e = np.maximum(e, 0)
+    PV = (P - m0) @ V
+    Y = T[:, 1:] if C == 2 else T
+    bnd = 0.5 if C == 2 else 1.0
+    q = np.clip(Y.mean(axis=0), 1e-6, 1 - 1e-6)
+    b0 = np.log(q / (1 - q)) if C == 2 else np.log(q)
+
+    def prob(z):
+        if C == 2:
+            return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+        z = np.exp(z - z.max(axis=1, keepdims=True))
+        return z / z.sum(axis=1, keepdims=True)
+
+    def path(rows, held, upto):
+        """Weights after ``upto`` penalties fitted on ``rows``, and the summed log loss of ``held`` after each of them."""
+        U, b, A, Yr, out = np.zeros((len(e), Y.shape[1])), b0.copy(), PV[rows], Y[rows], []
+        for rel in SM_LOGIT_LAMS[:upto]:
+            lam = rel * bnd * max(e.mean(), 1e-12) * len(rows) / n
+            for _ in range(steps):
+                R = prob(A @ U + b) - Yr
+                U -= (A.T @ R + lam * U) / (bnd * e + lam)[:, None]
+                b -= R.mean(axis=0) / bnd
+            if held is not None:
+                p = prob(PV[held] @ U + b)
+                out.append(-np.log(np.maximum(np.where(Y[held] > 0, p, 1 - p) if C == 2 else p[Y[held] > 0], 1e-12)).sum())
+        return U, b, np.array(out)
+
+    inner = np.random.default_rng([seed, 13]).permutation(n) % 3
+    cv = sum(path(np.flatnonzero(inner != j), np.flatnonzero(inner == j), len(SM_LOGIT_LAMS))[2] for j in range(3))
+    U, b, _ = path(np.arange(n), None, int(np.argmin(cv)) + 1)
+    W = V @ U
+
+    def f(A):
+        z = (feat(A) - m0) @ W + b
+        return np.column_stack([np.zeros(len(z)), z]) if C == 2 else z
+    return f
+
+
+def _sm_fit(Z, T, m, metric, iters, linear, seed, cap=2000, score=False, logit=0, pick=0):
     """Fit targets T (n, C) on scores Z (n, d); returns the prediction function.
 
     Bandwidth, penalty and metric are chosen by the closed-form leave-one-out error of these rows alone, so a
@@ -307,13 +370,28 @@ def _sm_fit(Z, T, m, metric, iters, linear, seed, cap=2000, score=False):
     mu = T.mean(axis=0)
     Y = T - mu
     if linear:
+        if logit:
+            return _sm_logistic(lambda A: A, Z, T, logit, seed)
         W = _sm_ridge(Z, Y)[1]
         return lambda A: A @ W + mu
     Om, ph, amp = rng.normal(size=(d, m)), rng.uniform(0, 2 * np.pi, m), np.sqrt(2.0 / m)
     arg = lambda A, L, c: (A @ L if L.ndim == 2 else A * L) @ Om / (c * np.sqrt(d)) + ph
     sub = np.sort(rng.permutation(n)[:cap])  # rows that choose; all rows fit
+    if metric == 3 and pick:  # the better of the two metrics, each judged by rows that had no part in learning it
+        half = np.random.default_rng([seed, 17]).permutation(n) % 2
+        A, B = np.flatnonzero(half == 0), np.flatnonzero(half == 1)
+        err = [0.0, 0.0]
+        for A, B in ((A, B), (B, A))[:pick]:  # pick 2: also the other way round, which halves the noise of the judgement
+            B = B if len(B) <= cap // 2 else np.sort(np.random.default_rng([seed, 19]).permutation(B)[:cap // 2])  # large tables: half the rows that choose, each way
+            for k in (1, 2):
+                L, c = _sm_fit(Z[A], T[A], m, k, iters, 0, seed, cap // 2, True, -1)[2]
+                err[k - 1] += min(_sm_ridge(amp * np.cos(arg(Z[B], L, cc)), Y[B])[0] for cc in SM_BANDS)
+        return _sm_fit(Z, T, m, 1 + int(err[1] < err[0]), iters, 0, seed, cap, score, logit)
     if metric == 3:  # the better of the two metrics, judged by the rows of this fit alone
-        both = min((_sm_fit(Z, T, m, k, iters, 0, seed, cap, True) for k in (1, 2)), key=lambda t: t[0])
+        both = min((_sm_fit(Z, T, m, k, iters, 0, seed, cap, True, -1 if logit else 0) for k in (1, 2)), key=lambda t: t[0])
+        if logit:  # the metric was chosen by least squares; the winner's features are refitted
+            L, c = both[2]
+            both = (both[0], _sm_logistic(lambda A: amp * np.cos(arg(A, L, c)), Z, T, abs(logit), seed), both[2])
         return both if score else both[1]
     L, best = np.ones(d), None
     for it in range(iters + 1):
@@ -334,12 +412,17 @@ def _sm_fit(Z, T, m, metric, iters, linear, seed, cap=2000, score=False):
             e, V = np.linalg.eigh(M * d / max(np.trace(M), 1e-300))
             L = (V * np.sqrt(np.maximum(e, 0))) @ V.T
     loo, L, c = best
+    if logit < 0:  # only the choice is wanted
+        return loo, None, (L, c)
+    if logit:
+        f = _sm_logistic(lambda A: amp * np.cos(arg(A, L, c)), Z, T, logit, seed)
+        return (loo, f, (L, c)) if score else f
     W = _sm_ridge(amp * np.cos(arg(Z, L, c)), Y)[1]
     f = lambda A: amp * np.cos(arg(A, L, c)) @ W + mu
     return (loo, f) if score else f
 
 
-def smooth_scores(X, y, cat, n_train, task, n_classes, seed, folds, feats=300, metric=1, iters=2, linear=0):
+def smooth_scores(X, y, cat, n_train, task, n_classes, seed, folds, feats=300, metric=1, iters=2, linear=0, logit=0, pick=0, center=0):
     """Scores ``(C, n)`` of the smooth model in the units boosting works in, and the fold of every training row.
 
     A training row is scored by the model of the folds it is not in; rows after the training rows by the mean of
@@ -347,24 +430,37 @@ def smooth_scores(X, y, cat, n_train, task, n_classes, seed, folds, feats=300, m
     """
     own, K = y[:n_train], max(int(folds), 1)
     key = (blake2b(np.ascontiguousarray(X).tobytes() + np.ascontiguousarray(own).tobytes() + bytes(cat)).digest(), n_train, task, n_classes, seed, K, feats, metric, iters, linear)
-    if _SM_MEMO and _SM_MEMO[0] == key:  # several arms of one benchmark share the scores
-        return _SM_MEMO[1].copy(), _SM_MEMO[2]
+    logit = 0 if task == "regression" else int(logit)
+    pick = int(pick) if int(metric) == 3 and not linear else 0
+    center = int(center) if K > 1 else 0
+    if logit or pick or center:
+        key = (*key, logit, pick, center)
+    for old in _SM_MEMO:  # several arms of one benchmark share the scores
+        if old[0] == key:
+            return old[1].copy(), old[2]
     Z = _sm_scores(X[:, np.flatnonzero(np.asarray(cat) == 0)], n_train)
     T = own[:, None] if task == "regression" else np.eye(2 if task == "binary" else n_classes)[own.astype(int)]
     fold = np.random.default_rng([seed, 7]).permutation(n_train) % K
     P = np.zeros((len(X), T.shape[1]))
     for q in range(K):
         rows = np.flatnonzero(fold != q) if K > 1 else np.arange(n_train)
-        f = _sm_fit(Z[rows], T[rows], int(feats), int(metric), int(iters), int(linear), seed)
+        f = _sm_fit(Z[rows], T[rows], int(feats), int(metric), int(iters), int(linear), seed, logit=logit, pick=pick)
         held = np.flatnonzero(fold == q)
-        P[held] = f(Z[held])
-        P[n_train:] += f(Z[n_train:]) / K
+        back = 0.0
+        if center:  # in the units of the fit: shares or values, or log-odds after the logistic refit
+            m1, m0 = (np.clip(t.mean(axis=0), 1e-6, 1 - 1e-6) if task != "regression" else t.mean(axis=0) for t in (T, T[rows]))
+            back = m1 - m0 if not logit else np.log(m1 / m0) if task == "multiclass" else np.array([0.0, np.log(m1[1] / m1[0]) - np.log(m0[1] / m0[0])])
+        P[held] = f(Z[held]) + back
+        P[n_train:] += (f(Z[n_train:]) + back) / K
     if task == "regression":
         g = np.ascontiguousarray(P.T)
+    elif logit:  # already log-odds
+        g = np.clip(P[:, 1] - P[:, 0], -12, 12)[None] if task == "binary" else np.ascontiguousarray(np.maximum(P - P.max(axis=1, keepdims=True) - np.log(np.exp(P - P.max(axis=1, keepdims=True)).sum(axis=1, keepdims=True)), -12).T)
     else:
         P = np.clip(P, 0.02, 0.98)  # least-squares class shares, read as probabilities
         g = np.log(P[:, 1] / (1 - P[:, 1]))[None] if task == "binary" else np.ascontiguousarray((np.log(P) - np.log(P.sum(axis=1, keepdims=True))).T)
-    _SM_MEMO[:] = [key, g.copy(), fold]
+    _SM_MEMO.append((key, g.copy(), fold))
+    del _SM_MEMO[:-6]
     return g, fold
 
 
@@ -372,7 +468,7 @@ def smooth_start(X, y, cat, n_train, task, n_classes, cfg):
     """Starting scores ``(C, n)`` = prior + trust * share * (smooth score - prior), and the trust factor."""
     if not (np.asarray(cat) == 0).any():
         return None, 0.0
-    g, _ = smooth_scores(X, y, cat, n_train, task, n_classes, int(cfg["seed"]), cfg["sm_start"], cfg["sm_feats"], cfg["sm_metric"], cfg["sm_iters"], cfg["sm_kernel"])
+    g, _ = smooth_scores(X, y, cat, n_train, task, n_classes, int(cfg["seed"]), cfg["sm_start"], cfg["sm_feats"], cfg["sm_metric"], cfg["sm_iters"], cfg["sm_kernel"], cfg["sm_logit"], cfg["sm_pick"], cfg["sm_center"])
     own = y[:n_train]
     if task == "regression":
         prior = np.array([own.mean()])
@@ -382,7 +478,7 @@ def smooth_start(X, y, cat, n_train, task, n_classes, cfg):
     else:
         prior = np.log((np.bincount(own.astype(int), minlength=n_classes) + 1e-3) / n_train)
     move = g - prior[:, None]
-    grid = np.r_[0.0, np.geomspace(0.05, 2.0, 30)] if cfg["sm_trust"] and not cfg["sm_race"] else np.array([1.0])
+    grid = np.r_[0.0, np.geomspace(0.05, 2.0, 30)] if cfg["sm_trust"] and not cfg["sm_race"] and cfg["sm_col"] < 2 else np.array([1.0])
     b = float(grid[int(np.argmin([_loss(prior[:, None] + t * move[:, :n_train], own, task) for t in grid]))])
     return np.ascontiguousarray(prior[:, None] + (1.0 if cfg["sm_race"] else cfg["sm_share"]) * b * move), b
 
@@ -574,6 +670,12 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
         if cfg["sm_race"] and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
             raise ValueError("sm_race needs training rows outside the sample")
         init, trust = smooth_start(X, y, cat, n_train, task, n_classes, cfg)
+        if cfg["sm_col"] and init is not None:  # a training row's column value comes from the fold model that never saw it
+            X = np.ascontiguousarray(np.column_stack([X, init.T]))
+            cat = np.ascontiguousarray(np.r_[cat, np.zeros(X.shape[1] - d, np.uint8)])
+            d = X.shape[1]
+            if cfg["sm_col"] > 1:
+                init = None
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
     info = np.zeros(22)

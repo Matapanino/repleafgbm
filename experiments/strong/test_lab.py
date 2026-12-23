@@ -608,3 +608,103 @@ def test_a_drawn_column_lets_slope_cuts_see_classes(dll, kind):
         assert np.array_equal(off["raw"], one["raw"]) and not np.array_equal(off["raw"], fit(slope_draw=2)["raw"])
     else:
         assert one["slope_splits"] > off["slope_splits"]
+
+
+# ---- lane classes: logistic refit (sm_logit), choice of the metric on rows it did not see (sm_pick), scores as columns (sm_col)
+CLS = [dict(pick=1), dict(pick=2), dict(pick=1, logit=4), dict(pick=2, logit=4), dict(metric=1, logit=4), dict(linear=1, logit=4)]
+
+
+def _cls_scores(y, task, folds=5, **kw):
+    lab._SM_MEMO.clear()
+    return lab.smooth_scores(X, y, CAT, NTR, task, 3, 0, folds, 120, kw.get("metric", 3), 2, kw.get("linear", 0), kw.get("logit", 0), kw.get("pick", 0))
+
+
+@pytest.mark.parametrize("task", list(Y))
+@pytest.mark.parametrize("kw", CLS)
+def test_classes_score_of_a_training_row_never_saw_its_label(task, kw):
+    i = 7
+    g0, fold = _cls_scores(Y[task], task, **kw)
+    g1, _ = _cls_scores(_relabel(Y[task], i, task), task, **kw)
+    same = np.r_[fold == fold[i], np.zeros(N - NTR, bool)]
+    # bit for bit: neither the fit nor the choice of bandwidth, penalty, metric or stopping point of the logistic path saw the row
+    assert np.array_equal(g0[:, same], g1[:, same])
+    assert not np.array_equal(g0[:, :NTR][:, ~same[:NTR]], g1[:, :NTR][:, ~same[:NTR]]) and not np.array_equal(g0[:, NTR:], g1[:, NTR:])
+    a, b = (_cls_scores(y, task, 1, **kw)[0] for y in (Y[task], _relabel(Y[task], i, task)))
+    assert not np.array_equal(a[:, i], b[:, i])  # the in-sample control does see it
+
+
+@pytest.mark.parametrize("task", ["binary", "multiclass"])
+def test_classes_scores_never_read_labels_after_the_training_rows_and_are_log_odds(task):
+    y = Y[task].copy()
+    g0, _ = _cls_scores(y, task, pick=1, logit=4)
+    y[NTR:] = 0
+    assert np.array_equal(g0, _cls_scores(y, task, pick=1, logit=4)[0])
+    y, held = Y[task], slice(NTR, N)
+    prior = np.log(np.bincount(y[:NTR].astype(int)) / NTR)
+    raw = g0[:, held].T if task == "multiclass" else np.column_stack([0 * g0[0, held], g0[0, held]])
+    ll = lambda r: np.mean(np.log(np.exp(r - r.max(1, keepdims=True)).sum(1)) + r.max(1) - r[np.arange(len(r)), y[held].astype(int)])
+    assert ll(raw) < 0.7 * ll(np.tile(prior, (N - NTR, 1)))  # read as they are, without any rescaling, they beat the prior on unseen rows
+    if task == "multiclass":
+        assert np.allclose(np.exp(g0).sum(axis=0), 1, atol=1e-6)
+    ls = _cls_scores(y, task, pick=1)[0]
+    assert not np.array_equal(ls, g0) and np.abs(ls).max() <= np.log(0.98 / 0.02 * 3) + 1e-9  # the least-squares shares stay clipped
+
+
+def test_classes_logit_changes_nothing_for_regression_and_pick_needs_both_metrics():
+    a = _cls_scores(Y["regression"], "regression", pick=1)[0]
+    assert np.array_equal(a, _cls_scores(Y["regression"], "regression", pick=1, logit=4)[0])
+    for metric in (1, 2):  # with one metric there is nothing to pick
+        assert np.array_equal(_cls_scores(Y["binary"], "binary", metric=metric)[0], _cls_scores(Y["binary"], "binary", metric=metric, pick=1)[0])
+
+
+def test_classes_pick_takes_the_scales_for_an_axis_world_and_the_matrix_for_a_turned_one():
+    r = np.random.default_rng(5)
+    Z = r.normal(size=(1400, 8))
+    worlds = {1: Z[:, 0] * Z[:, 1] + 0.5 * Z[:, 2], 2: np.sin(1.5 * Z[:, :4].sum(axis=1)) + np.cos(Z[:, 4:].sum(axis=1))}
+    for want, f in worlds.items():
+        T = (f + 0.3 * r.normal(size=1400))[:, None]
+        got, got2 = (lab._sm_fit(Z[:400], T[:400], 120, 3, 2, 0, 0, pick=p)(Z[400:]) for p in (1, 2))
+        one, two = (lab._sm_fit(Z[:400], T[:400], 120, k, 2, 0, 0)(Z[400:]) for k in (1, 2))
+        err = [np.mean((g[:, 0] - f[400:]) ** 2) for g in (one, two)]
+        assert int(np.argmin(err)) + 1 == want and np.array_equal(got, (one, two)[want - 1]) and np.array_equal(got2, got)  # the better one on 1000 fresh rows is the one picked
+
+
+@pytest.mark.parametrize("task", list(Y))
+def test_classes_options_run_and_off_is_off(dll, task):
+    base = run(dll, task, subsample=0.8)
+    off = run(dll, task, subsample=0.8, sm_start=0, sm_race=1, sm_logit=8, sm_pick=1, sm_col=1)  # sm_start 0 switches all of it off
+    assert np.array_equal(base["raw"], off["raw"])
+    SMK = dict(subsample=0.8, sm_start=5, sm_race=1, sm_metric=3, sm_feats=120)
+    old = run(dll, task, **SMK)
+    for kw in (dict(sm_pick=1), dict(sm_logit=4), dict(sm_pick=1, sm_logit=4), dict(sm_col=1), dict(sm_col=2), dict(sm_col=1, sm_logit=4, sm_pick=2)):
+        f = run(dll, task, **SMK, **kw)
+        assert np.isfinite(f["raw"]).all() and f["raw"].shape == base["raw"].shape and 0 <= f["sm_rounds"] <= 1
+        if kw.get("sm_col") == 2:
+            assert f["sm_rounds"] == 0 and len(f["importance"]) == X.shape[1] + (3 if task == "multiclass" else 1)
+        if kw == dict(sm_logit=4) and task == "regression":
+            assert np.array_equal(f["raw"], old["raw"])
+
+
+def test_classes_centred_scores_carry_nothing_of_the_own_folds_labels():
+    y = Y["regression"]; y2 = _relabel(y, 7, "regression")
+    for center, linear in ((0, 1), (1, 1), (1, 0)):
+        lab._SM_MEMO.clear()
+        g0, fold = lab.smooth_scores(X, y, CAT, NTR, "regression", 1, 0, 5, 120, 1, 2, linear, 0, 0, center)
+        g1, _ = lab.smooth_scores(X, y2, CAT, NTR, "regression", 1, 0, 5, 120, 1, 2, linear, 0, 0, center)
+        same = fold == fold[7]
+        move = (g1 - y2[:NTR].mean()) - (g0 - y[:NTR].mean())  # how score - prior moved
+        if center:  # nothing of the fold's own labels is left in score - prior
+            assert np.abs(move[0, :NTR][same]).max() < 1e-12
+        else:  # as built by lane smooth: the score itself is untouched, score - prior moves against the label
+            assert np.array_equal(g0[0, :NTR][same], g1[0, :NTR][same]) and np.abs(move[0, :NTR][same]).min() > 1e-6
+    r = np.random.default_rng(3)
+    for task, logit in (("regression", 0), ("binary", 0), ("binary", 4)):  # labels that mean nothing, 20 draws
+        c = np.zeros((20, 2))
+        for t in range(20):
+            yy = r.normal(size=N) if task == "regression" else 1.0 * (r.random(N) < 0.5)
+            for center in (0, 1):
+                lab._SM_MEMO.clear()
+                c[t, center] = np.corrcoef(lab.smooth_scores(X, yy, CAT, NTR, task, 3, t, 5, 120, 1, 2, 1, logit, 0, center)[0][0, :NTR], yy[:NTR])[0, 1]
+        m, se = c.mean(axis=0), c.std(axis=0, ddof=1) / 20 ** 0.5
+        print(task, "logit", logit, "correlation of a training row's score with its own label: as built %.3f +-%.3f, centred %.3f +-%.3f" % (m[0], se[0], m[1], se[1]))
+        assert m[0] < -3 * se[0] and m[1] > m[0] + 0.02  # as built it runs against the label; centring takes most of that away
