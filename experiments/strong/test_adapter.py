@@ -1,12 +1,13 @@
 """The adapter must accept only finished units and must stop on arm errors."""
 import json
+from pathlib import Path
 
 import adapter
 import push
 
 
-def case(tmp_path, lines, units):
-    cfg = dict(datasets=[["a", "regression"]], seeds=[0, 1], arms=[["x", "lab", {}], ["y", "lab", {}]], budget=1)
+def case(tmp_path, lines, units, **more):
+    cfg = dict(datasets=[["a", "regression"]], seeds=[0, 1], arms=[["x", "lab", {}], ["y", "lab", {}]], budget=1, **more)
     folder = push.write_kernel(tmp_path / "k0", "k0", cfg)
     out = tmp_path / "out"
     out.mkdir()
@@ -20,6 +21,14 @@ def case(tmp_path, lines, units):
 
 def rec(seed, arm, **kw):
     return dict(dataset="a", seed=seed, arm=arm, valid=1.0, test=1.0, **kw)
+
+
+def test_a_restart_reads_the_same_tables(tmp_path):
+    req = case(tmp_path, [rec(0, "x"), rec(0, "y")], ["a|0", "a|1"], data="u/other-tables")
+    sources = lambda folder: json.loads((Path(folder) / "kernel-metadata.json").read_text())["kernel_sources"]
+    assert sources(req["task"]["kernel_dir"]) == ["u/other-tables"]
+    r = adapter.prepare_resume(dict(req, validation=adapter.validate(req), missing_units=["a|1"]))
+    assert sources(r["kernel_dir"])[0] == "u/other-tables"
 
 
 def test_complete_incomplete_and_resume(tmp_path):

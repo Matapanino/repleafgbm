@@ -83,7 +83,7 @@ def write_kernel(folder: Path, slug: str, cfg: dict, parents=(), lib: bytes = b"
     (folder / "config.json").write_text(json.dumps(cfg))
     meta = dict(id=f"{ACCOUNT}/{slug}", title=slug, code_file="run.py", language="python", kernel_type="script", is_private=True,
                 enable_gpu=False, enable_tpu=False, enable_internet=False, dataset_sources=[], competition_sources=[],
-                kernel_sources=[DATA_KERNEL, *parents], model_sources=[])
+                kernel_sources=[cfg.get("data", DATA_KERNEL), *parents], model_sources=[])
     (folder / "kernel-metadata.json").write_text(json.dumps(meta, indent=1))
     return folder
 
@@ -94,6 +94,7 @@ def main():
     ap.add_argument("--wave", required=True)
     ap.add_argument("--manifest", required=True, help="dataset split file written by splits.py")
     ap.add_argument("--role", default="dev", choices=["dev", "holdout"])
+    ap.add_argument("--data", default=DATA_KERNEL, help="kernel whose output holds the tables of the manifest")
     ap.add_argument("--shards", type=int, default=3)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     ap.add_argument("--budget", type=float, default=7200)
@@ -112,6 +113,8 @@ def main():
         cfg = dict(datasets=[(r["name"], r["task"]) for r in part], seeds=a.seeds, arms=arms, budget=a.budget, volatile=["sec"])
         if lib:
             cfg["lib_sha256"] = sha(lib)
+        if a.data != DATA_KERNEL:  # part of the configuration, so that a restart reads the same tables
+            cfg["data"] = a.data
         slug = f"repleaf-strong-{a.wave}-s{s}"
         folder = write_kernel(Path(a.out) / slug, slug, cfg, lib=lib, records=Path(a.records).read_bytes() if a.records else b"")
         tasks.append(dict(task_id=slug, slug=f"{ACCOUNT}/{slug}", kernel_dir=str(folder.resolve()), run_now=True, accelerator="cpu",
