@@ -643,3 +643,25 @@ sampling, pairs on or off, linear or constant leaves. Drawn once with seed 4 and
 - `ours#0` must equal `S_fn_smooth_safe` of f2 cell by cell (same machine code); if not, stop and find out why.
 - These are development tables. The answer steers the recipe and is not the claim.
 - My guess: 20 against 20 -2.5, first setting against 20 -2.3, so search adds little.
+
+## i1 read by its rules, 2026-12-24 05:18
+
+70 of 70 cells, no errors, 35 tables no choice had seen, floor of 1%, percent. Read once.
+
+- **Smooth model leaves the recipe.** The arm that carried the claim, `S_fn_smooth_safe`, is "no" against `S_full_node` (-0.24 [-0.49, +0.01], splits -0.72 and +0.25) and "no" against
+  the linear kernel (+0.04). `S_fn_smooth` (-1.15) and `S_fn_smooth_pick` (-1.28) read HOLDS, but one table (naval_propulsion_plant, -28) makes the mean: without it -0.21 and
+  -0.41, median 0.00. f2 had promised -1.1: seven tenths of it was fitting my own tables.
+- **Lines hold**: -1.47 [-2.73, -0.40], both splits. Median -0.21, better on 51% only; without the three largest movers -0.46. A gain on some tables, not on most.
+- **Level sets hold**: -3.95 [-6.67, -1.76] on the 21 tables with categories, better on 86%; without the three largest movers -1.61. f2 saw only -0.18 on its 19.
+  The symmetric arms had no way to split a category into sets before, so this closes a hole rather than adds an idea.
+- `S_safe_cat` does not count (one of its parts fell). Half the rate: no (+0.26).
+- **What stands: `S_fn_cat`, lines plus level sets.** Against CatBoost's default and tuned default, chosen by validation: `S_fn_smooth_safe`, the arm named beforehand,
+  -2.56 [-5.29, -0.05]; `S_fn_cat` -4.66 [-8.20, -1.64], better on 63%, median -0.62 (read after the parts were judged, so a little favourable). 20 trials come with i2.
+- `L_full_node` breaks on tables made of categories (auction_verification +388, kr_vs_kp +88 against CatBoost). It asks for 100 rows per category.
+
+## j1 changed before launch, 2026-12-24 05:19
+
+Not registered, nothing of it seen. The smooth model is out, level sets are in (`ours#0` is now `S_fn_cat` of f2, and must equal it cell by cell), the leaf-wise and
+depth-wise shapes ask for 10 rows per category, rows per category (1, 10, 30) join the search, `L_old` keeps 100 for comparison with `ours#1`. Drawn once with seed 4.
+The cue for the 100 came from the second table set, so that set can no longer confirm it; the 50 tables kept back can. Rules as written on 02:56; one added:
+`cat_min_group=10` stays for leaf-wise trees if `ours#1` is below `L_old` in the mean over the 19 development tables with categories.
