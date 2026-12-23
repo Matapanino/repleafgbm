@@ -78,6 +78,8 @@ PARAMS: dict[str, float] = {
     "glm_pure": 0.0,
     # grow the tree on what is left after the full lines although only ``glm_rate`` of them is added
     "glm_full": 0,
+    # one ridge over all columns before each tree instead (2 = refuse columns whose effect next to the others is bent)
+    "glm_joint": 0,
     # lines inside a node, taken out before its split is searched: how many per node, and the share test of ``glm_pure``
     "node_line": 0, "line_pure": 0.85,
     # generative trees: score each row by how well each class generates its columns, one column after another,
@@ -91,6 +93,11 @@ PARAMS: dict[str, float] = {
     "gen_fade": 0.0,
     # part of the best single-model score that boosting starts from (a tree is never added at full strength either)
     "gen_share": 1.0,
+    # a line's own step (0 = the learning rate) times its evidence, a rank score beside z, a veto when one cut of
+    # the column explains more, and the deepest level that may take lines (-1 = all)
+    "line_step": 0.0, "line_rank": 0, "line_veto": 0, "line_depth": -1,
+    # cuts that are chosen for a change of slope too (2 = children get their slopes, cuts are chosen as before)
+    "slope_split": 0, "slope_fee": 2.0, "slope_min": 10,
 }
 GEN_FOLDS = 5
 
@@ -238,7 +245,7 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
         raise ValueError(f"lines inside nodes are not defined together with {clash}")
     if cfg["avg"] > 0 and (cfg["anneal"] > 0 or cfg["momentum"] > 0):
         raise ValueError("avg cannot be combined with anneal or momentum")
-    if (cfg["honest"] or cfg["lin_step"] or cfg["soft_auto"] or cfg["glm"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
+    if (cfg["honest"] or cfg["lin_step"] or cfg["soft_auto"] or cfg["glm"] or cfg["glm_joint"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
         raise ValueError("honest, lin_step, soft_auto and glm need training rows outside the sample")
     p = np.array([float(cfg[k]) for k in PARAMS])
     X = np.ascontiguousarray(X, dtype=np.float64)
@@ -270,7 +277,7 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
             d = X.shape[1]
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
-    info = np.zeros(17)
+    info = np.zeros(19)
     imp = np.zeros(d)
     t = time.time()
     dbl = ctypes.c_double
@@ -280,4 +287,4 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     if copies > 1:
         out = np.concatenate([a.reshape(k, copies, m).mean(axis=1) for a, m in zip(np.split(out, [n_valid], axis=1), shape)], axis=1)
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "slope_lines": info[17], "slope_splits": info[18], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}

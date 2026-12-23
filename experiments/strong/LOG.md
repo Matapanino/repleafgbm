@@ -310,3 +310,48 @@ time, as the training rows are; and only half of the score is used as the start.
 - On toy data (300 and 1,500 rows, four worlds) the chain of columns was level with independent
   columns in three worlds and clearly worse in the fourth, where only a product of two columns
   matters. It is in the screen because real columns depend on each other in ways the toys do not.
+
+## Units
+
+`verdict_*.py` prints percent (geometric mean of the ratios). Tables that quote single numbers of the
+first screens are 100 x the log ratio: small values are the same, large ones are not. The ridge
+before boosting costs SGEMM_GPU +105.5 log points, which is +187%, and gains 26.0 on vehicle, which
+is -23%.
+
+## e2: lines inside trees, second design, written 2026-12-23 before launch and before any e1 result
+
+Four independent reviews of the e1 design, then one trainer with what survived a shared toy
+comparison (nine worlds, 400 and 1500 rows, seeds not used for tuning). `arms_e2.py`, 14 arms, 37 dev
+tables, seeds 1 and 2.
+
+| arm | what is new | why |
+|---|---|---|
+| `_slope` | a cut is also scored by the change of one column's slope, and hands both slopes on | once the line is out, a region with another slope has mean zero on both sides of every cut: the search is blind to it |
+| `_joint` | one ridge over all columns before each tree; columns whose effect next to the others is bent are refused | near-copies of one column only matter as differences, which one-column lines cannot see |
+| `_T`, `_Troot` | a line gets its own step, as large as its evidence, priced by depth; at the root only for `_Troot` | at the learning rate the tree chases the same straight effect with steps |
+| `_full100` | 100 one-column steps instead of 20 | the cheap control of `_joint` |
+| `_path` | raw-value ridge in the leaves on top | bins cannot follow a line inside a bin |
+
+Toy results in points against `S`, 400 rows, 4 seeds: slope differs by region -9 to -11 (`_slope`),
+near-copies -23 (`_joint`) against -10 to -14 for one-column lines, straight in the log -8 (`_T`),
+steps only -0.4 (`_slope`), +0.4 (`_Troot`), +2.7 (`_joint_slope`). At 1500 rows gains are a third of that.
+
+Dropped after the toy comparison: a trust factor and a threefold rate for node lines, shrinking node
+lines at the learning rate, several root lines at the learning rate, one line column per level, a veto
+on rows outside the sample. The joint line keeps 64 columns and gains nothing when two of 90 columns matter.
+
+Rules, fixed now:
+
+- **Pass** against the base: 90% interval below 0, mean below 0 on each seed, and among the tables
+  that move by more than 0.5 points more improve than worsen. This replaces "better on more than half
+  of the tables", which counts tables on which nothing happens.
+- **Kept** only if it also has a mean below the simpler version named in `verdict_e2.py`: `_slope`
+  against `S_node`, `_joint` against `_full100` and `S_line`, `_T` against `_Troot`, combinations against
+  their parts.
+- Two groups are named before launch. Global lines should show on vehicle, Moneyball, qsar_biodeg,
+  ozone, nomao, us_crime; slope cuts on kin8nm, cpu_act, houses, SGEMM_GPU, covertype, electricity.
+  A pass that comes from other tables only is reported as unexplained.
+- `SGEMM_GPU` has near-copies of its target among its columns. A mean that needs it is no pass.
+- Twelve arms are read, so one pass by luck is likely; a pass is repeated on new seeds.
+- One reviewer expects almost no table to gain from lines inside nodes. That reviewer's calls for e1
+  are in `predictions_e1.csv` and will be scored.

@@ -47,6 +47,7 @@ ARMS = {
     "decay": dict(decay=0.05), "avg": dict(avg=8), "anneal": dict(anneal=0.3, subsample=0.8), "recycle": dict(recycle=2, recycle_lag=5, subsample=0.8),
     "optim": dict(MIX, clip=3, avg=8, recycle=1, recycle_lag=5),
     "line": dict(SYM, glm=5, glm_rank=1, glm_pure=0.85, subsample=0.8), "line_pairs": dict(MIX, glm=5, glm_pairs=1, subsample=0.8),
+    "slope": dict(SYM, node_line=1, slope_split=1), "joint": dict(SYM, glm_joint=2, glm_rate=0.1, glm_rank=1, subsample=0.8), "step": dict(SYM, node_line=8, line_step=1.0, line_rank=1, line_veto=1),
     "full_node": dict(SYM, glm=5, glm_full=1, glm_pure=0.85, node_line=1, subsample=0.8), "node_leaf": dict(leaf=2, node_line=2),
     "gen": dict(SYM, gen_start=1, gen_share=0.5, gen_disc=0.5, gen_fade=0.01), "gen_col": dict(gen_col=2, gen_weights=0),
     "soft": dict(soft=0.03), "bend": dict(SYM, soft=0.08, soft_tune=4), "bend_auto": dict(MIX, leaf=0, soft=0.08, soft_tune=4, soft_auto=1),
@@ -461,3 +462,54 @@ def test_no_line_is_taken_from_noise(dll):
     assert f["node_lines"] < 0.5
     with pytest.raises(ValueError):
         run(dll, node_line=1, clip=2.0)
+
+
+def _worlds(kind, seed, n=N):
+    r = np.random.default_rng(seed)
+    Z = r.normal(size=(n, 8))
+    if kind == "slope":  # the slope of column 0 depends on the side of column 5, the mean does not
+        return Z, Z[:, 0] * np.where(Z[:, 5] > 0, 1.0, -1.0) + 0.5 * r.normal(size=n)
+    if kind == "copies":  # the signal is the difference of two noisy copies
+        Z[:, 1] = Z[:, 0] + 0.2 * Z[:, 1]
+        return Z, 8 * (Z[:, 0] - Z[:, 1]) + 0.5 * r.normal(size=n)
+    return np.exp(1.5 * Z), 1.5 * Z[:, 0] - Z[:, 1] + 0.5 * r.normal(size=n)  # straight in the log
+
+
+def _loss(dll, X, y, **k):
+    return lab.fit(dll, X, y, np.zeros(X.shape[1], np.uint8), NTR, NVA, "regression", **{**dict(symmetric=1, max_depth=3, min_data=1, subsample=0.8, rounds=200, patience=30, seed=1), **k})
+
+
+def test_a_cut_is_found_where_only_the_slope_changes(dll):
+    better = []
+    for seed in range(3):
+        X_, y = _worlds("slope", seed)
+        node, slope = _loss(dll, X_, y, node_line=1), _loss(dll, X_, y, node_line=1, slope_split=1)
+        assert slope["slope_splits"] > 0 and node["slope_splits"] == 0
+        better.append(slope["valid"] / node["valid"])
+    assert np.mean(better) < 0.97, better
+
+
+def test_columns_that_only_matter_together_need_the_joint_line(dll):
+    one, all_ = [], []
+    for seed in range(3):
+        X_, y = _worlds("copies", seed)
+        one.append(_loss(dll, X_, y, glm=20, glm_rate=0.1, glm_rank=1, glm_pure=0.85, glm_full=1)["valid"])
+        all_.append(_loss(dll, X_, y, glm_joint=2, glm_rate=0.1, glm_rank=1)["valid"])
+    assert np.mean(all_) < 0.9 * np.mean(one), (one, all_)
+
+
+def test_a_line_with_its_own_step_needs_the_rank_score_on_skewed_columns(dll):
+    z, rank = [], []
+    for seed in range(3):
+        X_, y = _worlds("log", seed)
+        T = dict(node_line=8, line_step=1.0, line_veto=1)
+        z.append(_loss(dll, X_, y, **T)["valid"]); rank.append(_loss(dll, X_, y, line_rank=1, **T)["valid"])
+    assert np.mean(rank) < 0.95 * np.mean(z), (z, rank)
+
+
+def test_the_joint_line_does_no_harm_with_more_columns_than_it_keeps(dll):
+    r = np.random.default_rng(3)
+    X_ = r.normal(size=(N, 90)); y = X_[:, 70] - X_[:, 3] + 0.5 * r.normal(size=N)
+    f = _loss(dll, X_, y, glm_joint=2, glm_rate=0.1, glm_rank=1)
+    # two useful columns of 90: a ridge shrinks all alike, so no gain is expected
+    assert np.isfinite(f["raw"]).all() and f["valid"] < 1.02 * _loss(dll, X_, y)["valid"]
