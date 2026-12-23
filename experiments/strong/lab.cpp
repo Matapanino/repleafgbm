@@ -297,6 +297,13 @@ struct Lab {
     for (int side = 0; side < 2; side++) { const int c = side ? T[i].r : T[i].l; act[c] = s.sk; if (s.sb[side] == 0) continue; Node& nd = T[c]; const Line a{s.sk, s.sb[side], s.sm[side]}; lines[c].push_back(a); nslope++; nd.G = 0;
       for (int j = 0; j < nd.len; j++) { const int r = idx[nd.start + j]; g[r] += h[r] * line_x(a, r); nd.G += g[r]; } if (rebuild) { release(nd); build(nd); } }
   }
+  // SLOPE_DRAW: with classes the spread of the residual follows from its mean, so pick_trend sees nothing. A tree without a candidate
+  // then works with one column, drawn half by importance and half evenly (1 = classes only, 2 = every task).
+  int drawn_x = -2;
+  int draw_x() {
+    vector<int> c; double t = 0; for (int f : cols) if (f < d && !iscat[f] && !ctr[f].empty() && nb[f] >= 3) { c.push_back(f); t += imp[f]; } if (c.empty()) return -1;
+    t = std::max(t, 1e-12); double u = 2 * t * rng.u(); for (int f : c) { u -= imp[f] + t / c.size(); if (u < 0) return f; } return c.back();
+  }
   int pick_trend(int i) const {  // a column whose spread of the residual grows away from its mean takes part in a product
     const Node& nd = T[i]; const int n = nd.len; if (n < 60) return -1; vector<double> e(n), u(n); double em = 0, ev = 0; for (int j = 0; j < n; j++) { const int r = idx[nd.start + j]; e[j] = g[r] * g[r] / std::max(h[r], 1e-12); em += e[j]; } em /= n; for (double& v : e) { v -= em; ev += v * v; }
     int pick = -1; double bz = 3.0;
@@ -336,7 +343,7 @@ struct Lab {
     const double w = P(LINE_STEP) > 0 ? P(LINE_STEP) / rate : 1.0; for (int i = 0; i < N; i++) for (const Line& a : path[leaf_of[i]]) out[i] += (a.step ? w : 1.0) * line_x(a, i);
   }
   void grow(int m) {
-    lines.clear(); act.clear(); xh.clear(); xt.clear();
+    lines.clear(); act.clear(); xh.clear(); xt.clear(); drawn_x = -2;
     T.clear(); T.reserve(2 * (int)P(NUM_LEAVES) + 600); Node R; R.len = m; for (int j = 0; j < m; j++) { R.G += g[idx[j]]; R.H += h[idx[j]]; }
     if (P(HONEST) > 0) R.olen = (int)oidx.size();
     T.push_back(R); build(T[0]);
@@ -384,7 +391,7 @@ struct Lab {
     for (int L = 0; L < dep; L++) {
       for (int i : lev) take_lines(i);
       int nact = 0; double sfee = 0; if (P(SLOPE_SPLIT) > 0 && P(NODE_LINE) > 0 && !warm) { if (xh.size() < T.size()) { xh.resize(T.size()); xt.resize(T.size()); } if (act.size() < T.size()) act.resize(T.size(), -1); double rows = 0;
-        for (int i : lev) { if (T[i].len < 2 * P(SLOPE_MIN) || !(T[i].H > 0)) continue; const int t_ = pick_trend(i); if (t_ >= 0) act[i] = t_; if (act[i] < 0) continue; build_x(i); nact++; sfee += pooled_noise(T[i]) * T[i].len; rows += T[i].len; }
+        for (int i : lev) { if (T[i].len < 2 * P(SLOPE_MIN) || !(T[i].H > 0)) continue; const int t_ = pick_trend(i); if (t_ >= 0) act[i] = t_; if (act[i] < 0 && P(SLOPE_DRAW) > (task == 0 ? 1 : 0)) { if (drawn_x == -2) drawn_x = draw_x(); act[i] = drawn_x; } if (act[i] < 0) continue; build_x(i); nact++; sfee += pooled_noise(T[i]) * T[i].len; rows += T[i].len; }
         sfee *= P(SLOPE_FEE) / std::max(rows, 1.0); }
       skipc.assign(cols.size(), 1); int scanned = 0;
       double fee = 0; int busy = 0; if (P(GAIN_CHARGE) > 0) { double rows = 0; for (int i : lev) { busy += T[i].len > 1; fee += node_noise(T[i]) * T[i].len; rows += T[i].len; } fee *= P(GAIN_CHARGE) / std::max(rows, 1.0); }

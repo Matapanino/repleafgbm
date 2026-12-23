@@ -535,7 +535,7 @@ Use: a mechanism that passes on the first set is run once on the second with the
 
 ## The lanes, 2026-12-23 18:25 (toy data only; percent against `S_full_node`)
 
-Five of six lanes have reported; "when to trust the simple part" is still running. Each was built in its own copy, merged into one trainer
+Each lane was built in its own copy, merged into one trainer
 and checked: identical to each lane's own trainer with its option on, and to the old trainer in 282 of 282 old settings.
 
 | lane | outcome | 400 rows | 1500 rows |
@@ -546,6 +546,8 @@ and checked: identical to each lane's own trainer with its option on, and to the
 | levels (`glm_cat`) | level means beside the lines | categories -8 | -3 |
 | capacity | the leaf-wise arms keep 80% of their pair columns from tree to tree, the symmetric arms none | pairs -5 | -4 |
 | | the symmetric arms cut category codes as ordered numbers; sets of levels existed (`sym_cat`) but never met a real table | categories -10 | -4 |
+| trust | why lines sometimes hurt: with 0.5*x taken out of x*(z>0), what is left has no single cut that gains; cuts for a change of slope see it (`slope_split`), with classes only on a drawn column (`slope_draw`) | almost no noise -44, others -1 | -26, -0.5 |
+| | fewer lines (price, stop, gate, smaller step): no gain | | |
 | team | averages pay a little (two seeds -0.5 for twice the cost), choosing after 100 rounds does not | | |
 
 Second look at real tables, by the orderer: keeping pairs gains 2.1 on the five large tables the lane looked at, but +0.90 [-0.95, +3.63]
@@ -558,7 +560,7 @@ smooth model for classes, and categories.
 
 ## f2: the parts on real tables, written 2026-12-23 18:27 before launch
 
-`arms_f2.py`, 14 arms, 37 dev tables, splits 3 and 4, read by `verdict_f2.py`. Reference: `S_full_node`, in the same run.
+`arms_f2.py`, 15 arms, 37 dev tables, splits 3 and 4, read by `verdict_f2.py`. Reference: `S_full_node`, in the same run.
 
 - **PASS**: the rule of e2 on all tables (interval below 0, both splits below 0, more tables down than up among those that move, also without
   SGEMM_GPU).
@@ -568,4 +570,6 @@ smooth model for classes, and categories.
 - `S_fn_all` is kept as a recipe only if its mean is below that of its best part.
 - What passes or counts as a part goes once, unchanged, to the second table set. Nothing is tuned on splits 3 and 4.
 - Predictions of the lanes: smooth model -0.5 to -1.0 with kin8nm at -10; curves -0.4; kept pairs with sets -1.0, harm on ozone and qsar_biodeg.
+- Slope cuts: named tables are SGEMM_GPU, visualizing_soil and kin8nm (their lane: no gain there means the explanation does not carry over, drop
+  both arms). The drawn column acts on class tables only; regression cells equal `S_fn_slope` and are read as such. Added 18:29, before launch.
 - Bending (`S_auto`, `C_auto`), promised for f2, moves to a later run: it costs five times the time and aims at the same tables as the smooth model.

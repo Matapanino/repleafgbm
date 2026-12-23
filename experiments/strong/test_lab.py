@@ -2,6 +2,7 @@
 import lab
 import numpy as np
 import pytest
+import toys
 
 rng = np.random.default_rng(0)
 N, NTR, NVA = 900, 500, 200
@@ -595,3 +596,15 @@ def test_the_line_places_change_nothing_when_no_pair_is_a_line(dll):
     kw = dict(symmetric=1, max_depth=4, ob_num=10, ob_ops=1, ob_keep=0.8, subsample=0.8, glm=5, glm_rank=1, glm_full=1)
     for task in Y:
         assert np.array_equal(run(dll, task, **kw)["raw"], run(dll, task, **kw, ob_z=3.0)["raw"])
+
+
+@pytest.mark.parametrize("kind", ["region", "b_clean", "m_mixed"])
+def test_a_drawn_column_lets_slope_cuts_see_classes(dll, kind):
+    X, y, cat, task = toys.world(kind, 700, np.random.default_rng(3))
+    base = {**toys.BASES["S_full_node"], "slope_split": 1, "rounds": 60, "patience": 60}
+    fit = lambda **q: lab.fit(dll, X, y, cat, 400, 150, task, 4 if task == "multiclass" else 1, **{**base, **q})
+    off, one = fit(), fit(slope_draw=1)
+    if task == "regression":  # 1 means classes only
+        assert np.array_equal(off["raw"], one["raw"]) and not np.array_equal(off["raw"], fit(slope_draw=2)["raw"])
+    else:
+        assert one["slope_splits"] > off["slope_splits"]

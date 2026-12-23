@@ -18,7 +18,8 @@ PARTS = {
     "level sets": ("S_fn_cat", [], ["electricity", "connect_4", "churn"], -1.0),
     "kept pairs": ("S_fn_pool", ["S_fn_keep"], ["covertype", "MagicTelescope", "houses", "sylvine", "california_cls", "eye_movements"], -1.0),
     "kept pairs and sets": ("S_fn_pool_cat", ["S_fn_pool", "S_fn_cat"], ["covertype", "MagicTelescope", "houses", "sylvine", "california_cls", "eye_movements"], -1.0),
-    "slope cuts": ("S_fn_slope", [], ["kin8nm", "cpu_act", "houses", "SGEMM_GPU", "covertype", "electricity"], -0.5),
+    "slope cuts": ("S_fn_slope", [], ["SGEMM_GPU", "visualizing_soil", "kin8nm"], -0.5),
+    "slope cuts, drawn column": ("S_fn_slope_draw", ["S_fn_slope"], ["wilt", "phoneme", "sylvine", "segment"], -0.5),
     "all": ("S_fn_all", ["S_fn_smooth", "S_fn_curves_lev", "S_fn_pool_cat"], [], None),
     "all and slope cuts": ("S_fn_all_slope", ["S_fn_all"], [], None),
 }

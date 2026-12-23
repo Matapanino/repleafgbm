@@ -15,7 +15,7 @@ ALL = dict(CURVE, **LEVEL, **POOL, **CAT, **SMOOTH)
 ARMS = [(k, "lab", v) for k, v in {
     "S_full_node": BASE,
     "S_fn_cat": dict(BASE, **CAT), "S_fn_keep": dict(BASE, **KEEP), "S_fn_pool": dict(BASE, **POOL), "S_fn_pool_cat": dict(BASE, **POOL, **CAT),
-    "S_fn_curves": dict(BASE, **CURVE), "S_fn_curves_lev": dict(BASE, **CURVE, **LEVEL), "S_fn_slope": dict(BASE, **SLOPE),
+    "S_fn_curves": dict(BASE, **CURVE), "S_fn_curves_lev": dict(BASE, **CURVE, **LEVEL), "S_fn_slope": dict(BASE, **SLOPE), "S_fn_slope_draw": dict(BASE, **SLOPE, slope_draw=1),
     "S_fn_smooth_lin": dict(BASE, **{**SMOOTH, "sm_kernel": 1}),
     "S_fn_smooth": dict(BASE, **SMOOTH), "S_fn_smooth_safe": dict(BASE, **{**SMOOTH, "sm_edge": 3.0}),
     "S_fn_all": dict(BASE, **ALL), "S_fn_all_slope": dict(BASE, **ALL, **SLOPE), "L_fn_all": dict(LEAF, **CURVE, **LEVEL, **SMOOTH),

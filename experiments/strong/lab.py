@@ -124,6 +124,8 @@ PARAMS: dict[str, float] = {
     # part of the kept pool (inside ``ob_keep``) reserved for pairs that the linear rounds use (``glm_pairs``), ranked by what
     # the line gains on rows outside the sample; a place is held only while that gain is ``ob_z`` standard errors above zero
     "ob_lines": 0.0, "ob_z": 0.0,
+    # a tree in which no column stands out for ``slope_split`` tries one drawn by importance (1 = classes only, 2 = every task)
+    "slope_draw": 0,
 }
 GEN_FOLDS = 5
 
