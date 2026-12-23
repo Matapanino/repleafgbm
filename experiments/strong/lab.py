@@ -6,6 +6,8 @@ import platform
 import subprocess
 import time
 from pathlib import Path
+from hashlib import blake2b
+from statistics import NormalDist
 
 import numpy as np
 
@@ -99,6 +101,29 @@ PARAMS: dict[str, float] = {
     "line_step": 0.0, "line_rank": 0, "line_veto": 0, "line_depth": -1,
     # cuts that are chosen for a change of slope too (2 = children get their slopes, cuts are chosen as before)
     "slope_split": 0, "slope_fee": 2.0, "slope_min": 10,
+    # curves in the linear rounds: hinges per column; 0 = they compete one by one, 1 = line or line plus hinges as one step,
+    # 2 = always the whole curve; price per parameter in noise units; ridge on the bends (share of the rows); noise units by
+    # which one cut must beat the curve to refuse it (0 = no test); level means of categorical columns as steps
+    "glm_hinge": 0, "glm_curve": 1, "glm_fee": 2.0, "glm_bend": 0.0, "glm_cut": 0.0, "glm_cat": 0,
+    # the share test for whole curves (0 = as glm_pure); glm_pairs = 2 lets pair columns bend too
+    "glm_bent": 0.0,
+    # a curve stays only while its loss on rows outside the samples, summed over rounds with this memory, beats one cut and 8 steps
+    "glm_duel": 0.0,
+    # smooth start (lane smooth): boosting starts from a ridge on random Fourier features of the rank scores of the numeric
+    # columns. ``sm_start`` = number of folds (0 off; a training row is scored by the fold model that never saw its label;
+    # 1 = scored in-sample, a dishonest control), ``sm_feats`` features, ``sm_metric`` 0 one bandwidth for all columns /
+    # 1 one scale per column / 2 a full matrix, both learned from the gradients of the fitted surface in ``sm_iters`` passes;
+    # ``sm_kernel`` 1 = ridge on the scores themselves (linear control); ``sm_trust`` 1 = one factor learned on the
+    # out-of-fold loss; ``sm_share`` part of the trusted score that boosting starts from
+    "sm_start": 0, "sm_feats": 300, "sm_metric": 1, "sm_iters": 2, "sm_kernel": 0, "sm_trust": 1, "sm_share": 1.0,
+    # ``sm_metric`` 3 = the better of 1 and 2 by leave-one-out inside each fold. ``sm_race`` 1: boosting starts from the
+    # prior; every round one line on the cross-fitted smooth score (at ``sm_rate`` times the learning rate) runs against
+    # the tree of that round, and the one with the lower loss on the training rows outside the sample is taken
+    # ``sm_edge``: the line must lower that loss by (1 + sm_edge) times what the tree does
+    "sm_race": 0, "sm_rate": 1.0, "sm_edge": 0.0,
+    # part of the kept pool (inside ``ob_keep``) reserved for pairs that the linear rounds use (``glm_pairs``), ranked by what
+    # the line gains on rows outside the sample; a place is held only while that gain is ``ob_z`` standard errors above zero
+    "ob_lines": 0.0, "ob_z": 0.0,
 }
 GEN_FOLDS = 5
 
@@ -227,6 +252,132 @@ def generate(dll, X, y, cat, n_train, task, n_classes, seed, depth, orders, pric
     return base[:, None] + start, rare, b, leaves
 
 
+SM_BANDS = (0.4, 0.8, 1.6)            # bandwidth as a multiple of the root-mean-square length of a score vector
+SM_LAMS = np.geomspace(1e-4, 1e2, 13)  # penalty as a multiple of the mean eigenvalue
+_SM_MEMO: list = []
+_SM_U = np.linspace(0.0005, 0.9995, 2000)
+_SM_Z = np.array([NormalDist().inv_cdf(u) for u in _SM_U])
+
+
+def _sm_scores(Xn, n_train):
+    """Normal score of the rank among the training rows, clipped at 3; missing values sit at the median (0)."""
+    Z = np.zeros(Xn.shape)
+    for j, x in enumerate(Xn.T):
+        seen = np.sort(x[:n_train][~np.isnan(x[:n_train])])
+        if len(seen) < 2 or seen[0] == seen[-1]:
+            continue
+        u = (np.searchsorted(seen, x, "left") + np.searchsorted(seen, x, "right")) / 2 / len(seen)
+        Z[:, j] = np.where(np.isnan(x), 0.0, np.clip(np.interp(u, _SM_U, _SM_Z), -3, 3))
+    return Z
+
+
+def _sm_ridge(P, Y):
+    """Ridge of Y (n, C) on P (n, m) for every penalty of the grid: leave-one-out error of the best, and its weights."""
+    e, V = np.linalg.eigh(P.T @ P)
+    e = np.maximum(e, 0)
+    PV = P @ V
+    B, Q, best = PV.T @ Y, PV ** 2, (np.inf, None)
+    for lam in SM_LAMS * max(e.sum() / len(e), 1e-12):
+        inv = 1.0 / (e + lam)
+        res = (Y - PV @ (inv[:, None] * B)) / np.maximum(1 - Q @ inv, 1e-9)[:, None]  # exact for every penalty > 0, also with fewer rows than features
+        loo = float(np.mean(res ** 2))
+        if loo < best[0]:
+            best = (loo, V @ (inv[:, None] * B))
+    return best
+
+
+def _sm_fit(Z, T, m, metric, iters, linear, seed, cap=2000, score=False):
+    """Fit targets T (n, C) on scores Z (n, d); returns the prediction function.
+
+    Bandwidth, penalty and metric are chosen by the closed-form leave-one-out error of these rows alone, so a
+    row outside ``Z`` has no part in any choice. The metric is the average outer product of the gradients of
+    the fitted surface (its diagonal for ``metric`` 1): columns, or directions, the surface does not move along shrink.
+    """
+    n, d = Z.shape
+    rng = np.random.default_rng([seed, 11])
+    mu = T.mean(axis=0)
+    Y = T - mu
+    if linear:
+        W = _sm_ridge(Z, Y)[1]
+        return lambda A: A @ W + mu
+    Om, ph, amp = rng.normal(size=(d, m)), rng.uniform(0, 2 * np.pi, m), np.sqrt(2.0 / m)
+    arg = lambda A, L, c: (A @ L if L.ndim == 2 else A * L) @ Om / (c * np.sqrt(d)) + ph
+    sub = np.sort(rng.permutation(n)[:cap])  # rows that choose; all rows fit
+    if metric == 3:  # the better of the two metrics, judged by the rows of this fit alone
+        both = min((_sm_fit(Z, T, m, k, iters, 0, seed, cap, True) for k in (1, 2)), key=lambda t: t[0])
+        return both if score else both[1]
+    L, best = np.ones(d), None
+    for it in range(iters + 1):
+        loo, W, c = min(((*_sm_ridge(amp * np.cos(arg(Z[sub], L, c)), Y[sub]), c) for c in SM_BANDS), key=lambda t: t[0])
+        if best is not None and loo >= best[0]:
+            break
+        best = (loo, L, c)
+        if metric == 0 or it == iters:
+            break
+        S, back = -amp * np.sin(arg(Z[sub], L, c)), Om.T / (c * np.sqrt(d))
+        G = [(S * w) @ back for w in W.T]  # gradient of each target's surface with respect to the scaled scores
+        if metric == 1:
+            M = sum(((g * L) ** 2).mean(axis=0) for g in G)
+            L = np.sqrt(M * d / max(M.sum(), 1e-300))
+        else:
+            Lm = L if L.ndim == 2 else np.diag(L)
+            M = sum((g @ Lm).T @ (g @ Lm) for g in G)
+            e, V = np.linalg.eigh(M * d / max(np.trace(M), 1e-300))
+            L = (V * np.sqrt(np.maximum(e, 0))) @ V.T
+    loo, L, c = best
+    W = _sm_ridge(amp * np.cos(arg(Z, L, c)), Y)[1]
+    f = lambda A: amp * np.cos(arg(A, L, c)) @ W + mu
+    return (loo, f) if score else f
+
+
+def smooth_scores(X, y, cat, n_train, task, n_classes, seed, folds, feats=300, metric=1, iters=2, linear=0):
+    """Scores ``(C, n)`` of the smooth model in the units boosting works in, and the fold of every training row.
+
+    A training row is scored by the model of the folds it is not in; rows after the training rows by the mean of
+    the fold models. Labels after ``n_train`` are never read. ``folds`` 1 scores every row in-sample (control).
+    """
+    own, K = y[:n_train], max(int(folds), 1)
+    key = (blake2b(np.ascontiguousarray(X).tobytes() + np.ascontiguousarray(own).tobytes() + bytes(cat)).digest(), n_train, task, n_classes, seed, K, feats, metric, iters, linear)
+    if _SM_MEMO and _SM_MEMO[0] == key:  # several arms of one benchmark share the scores
+        return _SM_MEMO[1].copy(), _SM_MEMO[2]
+    Z = _sm_scores(X[:, np.flatnonzero(np.asarray(cat) == 0)], n_train)
+    T = own[:, None] if task == "regression" else np.eye(2 if task == "binary" else n_classes)[own.astype(int)]
+    fold = np.random.default_rng([seed, 7]).permutation(n_train) % K
+    P = np.zeros((len(X), T.shape[1]))
+    for q in range(K):
+        rows = np.flatnonzero(fold != q) if K > 1 else np.arange(n_train)
+        f = _sm_fit(Z[rows], T[rows], int(feats), int(metric), int(iters), int(linear), seed)
+        held = np.flatnonzero(fold == q)
+        P[held] = f(Z[held])
+        P[n_train:] += f(Z[n_train:]) / K
+    if task == "regression":
+        g = np.ascontiguousarray(P.T)
+    else:
+        P = np.clip(P, 0.02, 0.98)  # least-squares class shares, read as probabilities
+        g = np.log(P[:, 1] / (1 - P[:, 1]))[None] if task == "binary" else np.ascontiguousarray((np.log(P) - np.log(P.sum(axis=1, keepdims=True))).T)
+    _SM_MEMO[:] = [key, g.copy(), fold]
+    return g, fold
+
+
+def smooth_start(X, y, cat, n_train, task, n_classes, cfg):
+    """Starting scores ``(C, n)`` = prior + trust * share * (smooth score - prior), and the trust factor."""
+    if not (np.asarray(cat) == 0).any():
+        return None, 0.0
+    g, _ = smooth_scores(X, y, cat, n_train, task, n_classes, int(cfg["seed"]), cfg["sm_start"], cfg["sm_feats"], cfg["sm_metric"], cfg["sm_iters"], cfg["sm_kernel"])
+    own = y[:n_train]
+    if task == "regression":
+        prior = np.array([own.mean()])
+    elif task == "binary":
+        q = min(max(own.mean(), 1e-6), 1 - 1e-6)
+        prior = np.array([np.log(q / (1 - q))])
+    else:
+        prior = np.log((np.bincount(own.astype(int), minlength=n_classes) + 1e-3) / n_train)
+    move = g - prior[:, None]
+    grid = np.r_[0.0, np.geomspace(0.05, 2.0, 30)] if cfg["sm_trust"] and not cfg["sm_race"] else np.array([1.0])
+    b = float(grid[int(np.argmin([_loss(prior[:, None] + t * move[:, :n_train], own, task) for t in grid]))])
+    return np.ascontiguousarray(prior[:, None] + (1.0 if cfg["sm_race"] else cfg["sm_share"]) * b * move), b
+
+
 def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     """Fit on the first ``n_train`` rows, stop on the next ``n_valid``.
 
@@ -278,9 +429,16 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
             X = np.ascontiguousarray(np.column_stack([X, columns] + ([rare] if cfg["gen_col"] > 1 else [])))
             cat = np.ascontiguousarray(np.r_[cat, np.zeros(X.shape[1] - d, np.uint8)])
             d = X.shape[1]
+    trust = 0.0
+    if cfg["sm_start"]:
+        if cfg["gen_start"] or cfg["gen_col"] or cfg["decay"] > 0 or cfg["gen_fade"] > 0:
+            raise ValueError("the smooth start is not defined together with gen_start, gen_col, gen_fade or decay")
+        if cfg["sm_race"] and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
+            raise ValueError("sm_race needs training rows outside the sample")
+        init, trust = smooth_start(X, y, cat, n_train, task, n_classes, cfg)
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
-    info = np.zeros(19)
+    info = np.zeros(22)
     imp = np.zeros(d)
     t = time.time()
     dbl = ctypes.c_double
@@ -290,4 +448,4 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     if copies > 1:
         out = np.concatenate([a.reshape(k, copies, m).mean(axis=1) for a, m in zip(np.split(out, [n_valid], axis=1), shape)], axis=1)
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "slope_lines": info[17], "slope_splits": info[18], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "slope_lines": info[17], "slope_splits": info[18], "curve_share": info[19], "level_share": info[20], "sm_trust": trust, "sm_rounds": info[21], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}

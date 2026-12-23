@@ -283,9 +283,16 @@ def run(datasets, seeds, arms, budget_sec, workers=4, tag="results", parent=None
     done = errors = 0
     ex = ProcessPoolExecutor(workers)
     with path.open("a") as fh:
-        it = iter(jobs)
-        live = {ex.submit(cell, j): j for _, j in zip(range(workers), it)}
-        while live:
+        todo, live = jobs[::-1], {}
+        while live or (todo and time.time() - start < budget_sec):
+            while todo and len(live) < workers and time.time() - start < budget_sec:
+                try:
+                    live[ex.submit(cell, todo[-1])] = todo[-1]
+                    todo.pop()
+                except BrokenProcessPool:  # a worker died before its result was asked for
+                    if live:
+                        break  # the results below say so too, and the lost cells are repeated there
+                    ex = ProcessPoolExecutor(workers)
             f = next(as_completed(live))
             first = live.pop(f)
             try:
@@ -303,11 +310,6 @@ def run(datasets, seeds, arms, budget_sec, workers=4, tag="results", parent=None
                 done += 1
                 if done % 10 == 0 or done == len(jobs):
                     print(f"{time.time() - start:7.0f}s cells {done}/{len(jobs)} errors {errors}", flush=True)
-            while len(live) < workers and time.time() - start < budget_sec:
-                j = next(it, None)
-                if j is None:
-                    break
-                live[ex.submit(cell, j)] = j
     ex.shutdown()
     summary = dict(cells=len(jobs), done=done, errors=errors, complete=done == len(jobs), sec=round(time.time() - start))
     (WORK / f"{tag}.summary.json").write_text(json.dumps(summary))

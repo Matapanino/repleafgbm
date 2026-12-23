@@ -50,6 +50,8 @@ def world(kind, n, r):
     elif kind == "cats": c = r.integers(0, 15, n); X[:, 0] = c; X[:, 1] = r.integers(0, 4, n); cat[:2] = 1; y = np.sin(7.3 * c) + (X[:, 1] == 2) * X[:, 2] + 0.5 * X[:, 3] + e
     elif kind == "missing": y = line + rule + e; X = np.where(r.random((n, D)) < 0.2, np.nan, X)
     elif kind == "noise": y = 0.3 * X[:, 0] + 2 * e  # little to learn
+    elif kind == "kin":  # distance of the end of an arm with 8 joints from its base: nothing additive; noise is a tenth of the variance
+        X[:, :8] = r.uniform(-np.pi / 2, np.pi / 2, size=(n, 8)); a = np.cumsum(X[:, :8], 1); s = np.hypot(np.cos(a).sum(1), np.sin(a).sum(1)); y = (s - s.mean()) / s.std() + r.normal(size=n) / 3
     elif kind == "b_line": task = "binary"; y = 1.0 * (r.random(n) < sig(line))
     elif kind == "b_mixed": task = "binary"; y = 1.0 * (r.random(n) < sig(1.5 * (smooth + rule - 0.5)))
     elif kind == "b_clean": task = "binary"; y = 1.0 * (r.random(n) < sig(8 * (region + rule - 0.4)))
@@ -62,7 +64,7 @@ def world(kind, n, r):
 # a first look in a third of the time: one world per kind of structure
 QUICK = ["mixed", "flip", "smooth", "prod", "steps", "map", "b_mixed"]
 WORLDS = ["line", "mixed", "region", "flip", "smooth", "hinge", "prod", "ratio", "steps", "copies", "skew", "heavy", "outliers", "clean", "map", "cats", "missing", "noise",
-          "b_line", "b_mixed", "b_clean", "b_flips", "m_mixed"]
+          "b_line", "b_mixed", "b_clean", "b_flips", "m_mixed", "kin"]  # new worlds go last: the index seeds the draw
 BASES = {k: v for k, f, v in [*C1, *E1] if f == "lab"}
 
 

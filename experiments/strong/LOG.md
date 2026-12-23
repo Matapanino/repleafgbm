@@ -532,3 +532,40 @@ rare classes were written before the draw. Limits: only two binary tables reach 
 simulated tables are nearly free of noise, so medians are read beside means.
 
 Use: a mechanism that passes on the first set is run once on the second with the same settings. Tuning on it is not allowed.
+
+## The lanes, 2026-12-23 18:25 (toy data only; percent against `S_full_node`)
+
+Five of six lanes have reported; "when to trust the simple part" is still running. Each was built in its own copy, merged into one trainer
+and checked: identical to each lane's own trainer with its option on, and to the old trainer in 282 of 282 old settings.
+
+| lane | outcome | 400 rows | 1500 rows |
+|---|---|---|---|
+| smooth model (`sm_*`) | a kernel ridge, scored out of fold, competes with the tree of every round | two-way product -6, robot arm -23 | -2, -12.5 |
+| | the same scores as a starting point: no, trees cannot take a ramp back | steps +17 to +21 | |
+| curves (`glm_hinge`) | a whole one-column curve competes with the line | smooth -8, hinge -6 | -3, -2 |
+| levels (`glm_cat`) | level means beside the lines | categories -8 | -3 |
+| capacity | the leaf-wise arms keep 80% of their pair columns from tree to tree, the symmetric arms none | pairs -5 | -4 |
+| | the symmetric arms cut category codes as ordered numbers; sets of levels existed (`sym_cat`) but never met a real table | categories -10 | -4 |
+| team | averages pay a little (two seeds -0.5 for twice the cost), choosing after 100 rounds does not | | |
+
+Second look at real tables, by the orderer: keeping pairs gains 2.1 on the five large tables the lane looked at, but +0.90 [-0.95, +3.63]
+on all 37 (`keep8` against `ob_mix_imp`) and -2.33 [-4.74, -0.37] in another pair of arms (`C` against `rl_const_pairs`): open. The lead over
+CatBoost (choice of two) is 1.7% on the 19 tables with categorical columns and 6.6% on the 18 without: categories are the weak spot.
+Together the parts add up on fresh toy seeds, but curves and kept pairs cost `steps` 1.8 at 1500 rows (2 seeds). Two more lanes started: the
+smooth model for classes, and categories.
+
+`bench.run` could lose a whole kernel when a worker died just before the next cell was handed out; repaired (12 of 12 repeats pass, before 8 of 12).
+
+## f2: the parts on real tables, written 2026-12-23 18:27 before launch
+
+`arms_f2.py`, 14 arms, 37 dev tables, splits 3 and 4, read by `verdict_f2.py`. Reference: `S_full_node`, in the same run.
+
+- **PASS**: the rule of e2 on all tables (interval below 0, both splits below 0, more tables down than up among those that move, also without
+  SGEMM_GPU).
+- **part**: no pass, but on the tables named for the part (list in the script, taken from the lanes' predictions) the mean is at or below the
+  bar on *each* split, and the mean over all tables is not above 0. The bars: smooth model, kept pairs, level sets -1.0; curves, levels, slope cuts -0.5.
+- A part that must beat a simpler one (`_smooth` the linear kernel, `_pool` plain `_keep`, `_curves_lev` the curves alone) is kept only if its mean is lower.
+- `S_fn_all` is kept as a recipe only if its mean is below that of its best part.
+- What passes or counts as a part goes once, unchanged, to the second table set. Nothing is tuned on splits 3 and 4.
+- Predictions of the lanes: smooth model -0.5 to -1.0 with kin8nm at -10; curves -0.4; kept pairs with sets -1.0, harm on ozone and qsar_biodeg.
+- Bending (`S_auto`, `C_auto`), promised for f2, moves to a later run: it costs five times the time and aims at the same tables as the smooth model.

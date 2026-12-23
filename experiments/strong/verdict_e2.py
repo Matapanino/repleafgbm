@@ -28,13 +28,16 @@ def _passes(r):
 SMALL = 5000  # training rows
 
 
+def line(ref, r):
+    return f"    vs {ref:<18}{r['mean']:+7.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}] better on {r['win']:.0%} of {r['n']}, seeds {[float(x) for x in r['seeds']]}, worst table {r['worst']:+.1f}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="+", help="e2 results; add e1, c1 and b2 results to see the distance to CatBoost")
     df = A.load(ap.parse_args().paths)
     rows = {r["name"]: 0.6 * r["n"] for r in json.loads((Path(__file__).parent / "splits.json").read_text())}
     print("tables", df.dataset.nunique(), "cells", df[df.arm == "S"].groupby(["dataset", "seed"]).ngroups)
-    line = lambda ref, r: f"    vs {ref:<13}{r['mean']:+7.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}] better on {r['win']:.0%} of {r['n']}, seeds {r['seeds']}, worst table {r['worst']:+.1f}"
     tables = set(df.dataset)
     regression = set(df.dataset[df.task == "regression"])
     small = {t for t in tables if rows.get(t, SMALL) < SMALL}

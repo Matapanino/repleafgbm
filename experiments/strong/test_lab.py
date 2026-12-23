@@ -513,3 +513,85 @@ def test_the_joint_line_does_no_harm_with_more_columns_than_it_keeps(dll):
     f = _loss(dll, X_, y, glm_joint=2, glm_rate=0.1, glm_rank=1)
     # two useful columns of 90: a ridge shrinks all alike, so no gain is expected
     assert np.isfinite(f["raw"]).all() and f["valid"] < 1.02 * _loss(dll, X_, y)["valid"]
+
+
+# ---- lane smooth: a cross-fitted smooth model as the start of boosting, or as the rival of every tree ----
+def _relabel(y, i, task):
+    y = y.copy()
+    y[i] = y[i] + 3.0 if task == "regression" else (y[i] + 1) % (2 if task == "binary" else 3)
+    return y
+
+
+@pytest.mark.parametrize("task", list(Y))
+def test_smooth_score_of_a_training_row_never_saw_its_label(task):
+    i = 7
+    g0, fold = lab.smooth_scores(X, Y[task], CAT, NTR, task, 3, 0, 5, metric=3)
+    g1, _ = lab.smooth_scores(X, _relabel(Y[task], i, task), CAT, NTR, task, 3, 0, 5, metric=3)
+    same = np.r_[fold == fold[i], np.zeros(N - NTR, bool)]
+    assert np.array_equal(g0[:, same], g1[:, same])  # bit for bit: no choice inside the fit saw the row either
+    assert not np.array_equal(g0[:, :NTR][:, ~same[:NTR]], g1[:, :NTR][:, ~same[:NTR]]) and not np.array_equal(g0[:, NTR:], g1[:, NTR:])
+    a, b = (lab.smooth_scores(X, y, CAT, NTR, task, 3, 0, 1)[0] for y in (Y[task], _relabel(Y[task], i, task)))
+    assert a[0, i] != b[0, i]  # the in-sample control does see it
+
+
+def test_smooth_scores_never_read_labels_after_the_training_rows():
+    y = Y["regression"].copy()
+    g0, _ = lab.smooth_scores(X, y, CAT, NTR, "regression", 1, 0, 5)
+    y[NTR:] = 1e6
+    lab._SM_MEMO.clear()  # the memo is keyed on the training labels only
+    assert np.array_equal(g0, lab.smooth_scores(X, y, CAT, NTR, "regression", 1, 0, 5)[0])
+
+
+@pytest.mark.parametrize("task", list(Y))
+def test_smooth_start_and_race_run_and_off_is_off(dll, task):
+    base = run(dll, task, subsample=0.8)
+    off = run(dll, task, subsample=0.8, sm_start=0, sm_race=1, sm_metric=3, sm_edge=1.0)  # sm_start 0 switches all of it off
+    assert np.array_equal(base["raw"], off["raw"]) and off["sm_rounds"] == 0
+    for kw in (dict(sm_start=5), dict(sm_start=5, sm_race=1, sm_metric=3), dict(sm_start=5, sm_race=1, sm_kernel=1)):
+        f = run(dll, task, subsample=0.8, **kw)
+        assert np.isfinite(f["raw"]).all() and f["raw"].shape == base["raw"].shape and 0 <= f["sm_rounds"] <= 1
+    with pytest.raises(ValueError):
+        run(dll, task, sm_start=5, sm_race=1)  # the race needs rows outside the sample
+
+
+def test_smooth_model_with_missing_values_and_without_numeric_columns(dll):
+    Xm = np.where(np.random.default_rng(1).random(X.shape) < 0.2, np.nan, X)
+    Xm[:, 4] = X[:, 4]
+    assert np.isfinite(run(dll, X=Xm, subsample=0.8, sm_start=5, sm_race=1)["raw"]).all()
+    kw = dict(rounds=30, subsample=0.8)
+    a, b = (lab.fit(dll, X[:, 4:], Y["regression"], CAT[4:], NTR, NVA, "regression", **kw, **extra) for extra in ({}, dict(sm_start=5, sm_race=1)))
+    assert np.array_equal(a["raw"], b["raw"])  # nothing numeric: no smooth model, the trainer is untouched
+
+
+def test_race_takes_the_line_for_a_smooth_surface_and_the_tree_for_jumps(dll):
+    r = np.random.default_rng(5)
+    Xs, none = r.normal(size=(900, 6)), np.zeros(6, np.uint8)
+    smooth = Xs[:, 0] * Xs[:, 1] + np.sin(2 * Xs[:, 2]) + 0.1 * r.normal(size=900)
+    jumps = 2.0 * (Xs[:, 0] > 0.2) - 1.5 * (Xs[:, 1] < -0.3) + 0.1 * r.normal(size=900)
+    g, _ = lab.smooth_scores(Xs, smooth, none, 500, "regression", 1, 0, 5)
+    assert np.mean((g[0, :500] - smooth[:500]) ** 2) < 0.35 * smooth.var() and np.mean((g[0, 500:] - smooth[500:]) ** 2) < 0.35 * smooth.var()
+    kw = dict(symmetric=1, max_depth=4, subsample=0.8, rounds=15, patience=15, lr=0.1, sm_start=5, sm_race=1)  # early rounds: later ones fit noise
+    a, b = (lab.fit(dll, Xs, y, none, 500, 200, "regression", **kw) for y in (smooth, jumps))
+    print("share of rounds won by the line: smooth", a["sm_rounds"], "jumps", b["sm_rounds"])
+    assert a["sm_rounds"] > 2 * b["sm_rounds"]
+
+
+def test_a_pair_that_only_lines_use_stays_in_the_pool(dll):
+    """The product of two columns is a straight line in its pair column: the lines take it, no split ever earns it a place."""
+    from arms_e1 import ARMS as E1
+    base = dict({k: v for k, _, v in E1}["S_full_node"], ob_keep=0.8, rounds=300, patience=40)
+    loss = {0.0: [], 0.25: []}
+    for seed in range(3):
+        r = np.random.default_rng(seed)
+        A = r.normal(size=(1400, 12))
+        y = A[:, 0] * A[:, 1] - 0.8 * A[:, 2] * A[:, 3] + 0.7 * r.normal(size=1400)
+        for q in loss:
+            f = lab.fit(dll, A, y, np.zeros(12, np.uint8), 400, 200, "regression", seed=seed, **base, ob_lines=q)
+            loss[q].append(np.sqrt(np.mean((f["raw"][200:, 0] - y[600:]) ** 2)))
+    assert np.mean(loss[0.25]) < 0.95 * np.mean(loss[0.0])
+
+
+def test_the_line_places_change_nothing_when_no_pair_is_a_line(dll):
+    kw = dict(symmetric=1, max_depth=4, ob_num=10, ob_ops=1, ob_keep=0.8, subsample=0.8, glm=5, glm_rank=1, glm_full=1)
+    for task in Y:
+        assert np.array_equal(run(dll, task, **kw)["raw"], run(dll, task, **kw, ob_z=3.0)["raw"])
