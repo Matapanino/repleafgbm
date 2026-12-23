@@ -126,6 +126,13 @@ PARAMS: dict[str, float] = {
     "ob_lines": 0.0, "ob_z": 0.0,
     # a tree in which no column stands out for ``slope_split`` tries one drawn by importance (1 = classes only, 2 = every task)
     "slope_draw": 0,
+    # which categorical columns deserve set splits (needs ``sym_cat`` in symmetric trees). ``cat_trust`` > 0: a column whose level means lower
+    # the error on rows of other folds by that many standard errors, and by more than ranges of its codes do, may use levels of any size;
+    # one without any such gain is cut like a number; the rest keeps ``cat_min_group``. ``cat_freq`` 1: the frequency of a level as a number
+    "cat_trust": 0.0, "cat_freq": 0,
+    # up to ``cross`` pairs or triples of columns, at least one of them categorical, become categorical columns: those whose cells explain, on rows
+    # of other folds, most of what single columns leave over. Numeric columns enter in ``cross_num`` ranges (0 = categories only)
+    "cross": 0, "cross_num": 6,
 }
 GEN_FOLDS = 5
 
@@ -380,6 +387,129 @@ def smooth_start(X, y, cat, n_train, task, n_classes, cfg):
     return np.ascontiguousarray(prior[:, None] + (1.0 if cfg["sm_race"] else cfg["sm_share"]) * b * move), b
 
 
+CAT_FOLDS, CAT_FEW = 5, 8
+
+
+def _codes(x, n_train, most):
+    """Codes 0.. of the ``most`` most frequent training levels, one more code for other and missing values; the number of codes."""
+    v, count = np.unique(x[:n_train][~np.isnan(x[:n_train])], return_counts=True)
+    v = np.sort(v[np.argsort(-count, kind="stable")[:most]])
+    if len(v) == 0:
+        return np.zeros(len(x), np.int64), 1
+    at = np.searchsorted(v, x).clip(0, len(v) - 1)
+    return np.where(v[at] == x, at, len(v)), len(v) + 1
+
+
+def _ranges(x, n_train, parts):
+    """The same for a number: ranges with equal numbers of training rows, one more code for missing values."""
+    seen = x[:n_train][~np.isnan(x[:n_train])]
+    cuts = np.unique(np.quantile(seen, np.arange(1, parts) / parts)) if len(seen) else np.zeros(0)
+    return np.where(np.isnan(x), len(cuts) + 1, np.searchsorted(cuts, x)), len(cuts) + 2
+
+
+def study_categories(X, y, cat, n_train, task, n_classes, seed, most, parts, smooth=10.0, levels=63, bar=1.0):
+    """What the labels say about the categorical columns, judged only on rows whose labels made no part of the estimate.
+
+    Returns per column the number of standard errors by which its level means lower the squared error next to all other columns
+    (-inf where 8 ranges of the codes do better), and up to ``most`` crossed columns ``(n, m)`` with their members. A crossed column is a
+    category: no statistic of the target enters a column, and labels after ``n_train`` are never read.
+    """
+    n, own = n_train, y[:n_train]
+    if task == "regression":
+        T = ((own - own.mean()) / max(own.std(), 1e-300))[:, None]
+    else:
+        T = own[:, None] if task == "binary" else np.eye(n_classes)[own.astype(int)]
+    fold = np.random.default_rng([seed, 29]).permutation(n) % CAT_FOLDS
+    folds = [(np.flatnonzero(fold != q), np.flatnonzero(fold == q)) for q in range(CAT_FOLDS)]
+    z = lambda u: u.sum() / max(np.sqrt(((u - u.mean()) ** 2).sum()), 1e-300)  # noqa: E731
+
+    def means(key, k, R, rows):
+        w = np.bincount(key[rows], minlength=k) + smooth
+        return np.column_stack([np.bincount(key[rows], r[rows], k) / w for r in R.T])
+
+    # an additive fit of all columns without the fold: ``left`` is what it leaves over
+    names = np.flatnonzero(cat)
+    single = [_codes(X[:n, j], n, n) for j in names] + [_ranges(X[:n, j], n, 16) for j in np.flatnonzero(np.asarray(cat) == 0)]
+    blocks = [_ranges(X[:n, j], n, CAT_FEW) for j in names]
+    left, level, coded = [], np.zeros((len(names), n)), np.zeros((len(names), n))
+    for use, held in folds:
+        r, part = T - T[use].mean(axis=0), [0.0] * len(single)
+        for _ in range(3):
+            for i, (key, k) in enumerate(single):
+                step = means(key, k, r, use)
+                part[i] = part[i] + step
+                r = r - step[key]
+        left.append(r)
+        for i in range(len(names)):  # the error without the column less the error with it
+            full = r + part[i][single[i][0]]
+            for out, e in ((level, part[i][single[i][0][held]]), (coded, means(*blocks[i], full, use)[blocks[i][0][held]])):
+                out[i, held] = (e * (2 * full[held] - e)).sum(axis=1)
+    score = np.zeros(X.shape[1])
+    score[names] = [z(u) if u.sum() > v.sum() or k <= CAT_FEW + 1 else -np.inf for u, v, (_, k) in zip(level, coded, single)]
+    cols = [j for j in range(X.shape[1]) if cat[j] or parts > 1] if most else []
+    code = {j: _codes(X[:, j], n, levels) if cat[j] else _ranges(X[:, j], n, parts) for j in cols}
+
+    def gain(key, k):
+        out = np.zeros(n)
+        for r, (use, held) in zip(left, folds):
+            e = means(key, k, r, use)[key[held]]
+            out[held] = (e * (2 * r[held] - e)).sum(axis=1)
+        return out
+
+    def join(members, rows):
+        key = 0
+        for j in members:
+            key = key * code[j][1] + code[j][0][:rows]
+        return key
+
+    pairs = [(a, b) for i, a in enumerate(cols) for b in cols[i + 1:] if cat[a] or cat[b]]
+    found, rest = [], {j: gain(code[j][0][:n], code[j][1]) for j in cols}  # what the additive fit missed of a column is no cross
+    for a, b in pairs:  # the bar grows with the number of pairs that luck can choose from
+        u = gain(join((a, b), n), code[a][1] * code[b][1])
+        one = max(rest[a], rest[b], key=np.sum)
+        if z(u - one * (one.sum() > 0)) > bar + np.sqrt(2 * np.log(len(pairs))):
+            found.append((u.sum(), (a, b)))
+    found = sorted(found, key=lambda t: -t[0])[:int(most)]
+    third = cols if len(cols) <= 40 else sorted({j for _, p in found for j in p})
+    for _, pair in found[:]:  # a pair takes a third column if that explains more still
+        v, key = np.unique(join(pair, n), return_inverse=True)
+        u, best = gain(key, len(v)), None
+        for j in third:
+            if j not in pair:
+                w = gain(key * code[j][1] + code[j][0][:n], len(v) * code[j][1])
+                if z(w - u) > bar + np.sqrt(2 * np.log(len(found) * len(third))) and (best is None or w.sum() > best[0]):
+                    best = (w.sum(), tuple(sorted((*pair, j))))
+        if best and best[1] not in [m for _, m in found]:
+            found.append(best)
+    new = np.full((len(X), len(found)), np.nan)
+    for i, (_, members) in enumerate(found):  # cells seen once are missing, like cells never seen
+        key = join(members, len(X))
+        v, count = np.unique(key[:n], return_counts=True)
+        c, k = _codes(key.astype(float), n, min(250, int((count > 1).sum())))
+        new[:, i] = np.where(c < k - 1, c, np.nan)
+    return score, new, [m for _, m in found]
+
+
+def prepare_categories(X, y, cat, n_train, task, n_classes, cfg):
+    """New columns behind the old ones, and the state of every column: 0 number, 1 category, 2 also with small levels, 3 cut like a number."""
+    score, new, members = study_categories(X, y, cat, n_train, task, n_classes, int(cfg["seed"]), cfg["cross"], int(cfg["cross_num"]))
+    state, add, kind = cat.copy(), [new], [2] * new.shape[1]
+    for j in np.flatnonzero(cat):
+        c, k = _codes(X[:, j], n_train, n_train)
+        good = score[j] >= cfg["cat_trust"] > 0
+        if cfg["cat_trust"] > 0:
+            state[j] = 2 if good else 3 if score[j] <= 0 and k > CAT_FEW + 1 else 1
+        if good and np.nanmax(X[:n_train, j]) >= 250:  # the trainer cuts such a column like a number; its frequent levels join as a category
+            c250, k250 = _codes(X[:, j], n_train, 250)
+            add.append(np.where(c250 < k250 - 1, c250, np.nan)[:, None])
+            kind.append(2)
+        if cfg["cat_freq"] and k > CAT_FEW + 1:
+            count = np.bincount(c[:n_train], minlength=k)
+            add.append(np.where((c < k - 1) & (count[c] > 1), np.log1p(count[c]), 0.0)[:, None])  # seen once = never seen, or the row counts itself
+            kind.append(0)
+    return np.ascontiguousarray(np.column_stack([X, *add])), np.r_[state, np.array(kind, np.uint8)], members
+
+
 def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     """Fit on the first ``n_train`` rows, stop on the next ``n_valid``.
 
@@ -410,6 +540,12 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     n, d = X.shape
     k = n_classes if task == "multiclass" else 1
     init, scale, gen_leaves, copies = None, 0.0, 0.0, 1
+    given, crosses, state = d, [], cat
+    if cat.any() and (cfg["cat_trust"] > 0 or cfg["cat_freq"] or cfg["cross"]):
+        if cfg["gen_start"] or cfg["gen_col"]:
+            raise ValueError("generative scores are not defined together with cat_trust, cat_freq or cross")
+        X, cat, crosses = prepare_categories(X, y, cat, n_train, task, n_classes, cfg)
+        d, state = X.shape[1], cat
     if cfg["gen_start"] or cfg["gen_col"]:
         if cfg["decay"] > 0:
             raise ValueError("decay pulls towards one score per class, not towards a starting score per row")
@@ -450,4 +586,4 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     if copies > 1:
         out = np.concatenate([a.reshape(k, copies, m).mean(axis=1) for a, m in zip(np.split(out, [n_valid], axis=1), shape)], axis=1)
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "slope_lines": info[17], "slope_splits": info[18], "curve_share": info[19], "level_share": info[20], "sm_trust": trust, "sm_rounds": info[21], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "slope_lines": info[17], "slope_splits": info[18], "curve_share": info[19], "level_share": info[20], "sm_trust": trust, "sm_rounds": info[21], "crosses": crosses, "cat_state": state[:given].tolist(), "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}

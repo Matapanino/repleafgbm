@@ -560,7 +560,7 @@ smooth model for classes, and categories.
 
 ## f2: the parts on real tables, written 2026-12-23 18:27 before launch
 
-`arms_f2.py`, 15 arms, 37 dev tables, splits 3 and 4, read by `verdict_f2.py`. Reference: `S_full_node`, in the same run.
+`arms_f2.py`, 19 arms, 37 dev tables, splits 3 and 4, read by `verdict_f2.py`. Reference: `S_full_node`, in the same run.
 
 - **PASS**: the rule of e2 on all tables (interval below 0, both splits below 0, more tables down than up among those that move, also without
   SGEMM_GPU).
@@ -572,4 +572,11 @@ smooth model for classes, and categories.
 - Predictions of the lanes: smooth model -0.5 to -1.0 with kin8nm at -10; curves -0.4; kept pairs with sets -1.0, harm on ozone and qsar_biodeg.
 - Slope cuts: named tables are SGEMM_GPU, visualizing_soil and kin8nm (their lane: no gain there means the explanation does not carry over, drop
   both arms). The drawn column acts on class tables only; regression cells equal `S_fn_slope` and are read as such. Added 18:29, before launch.
+- Categories (lane report 19:10, added 19:16, before launch): `S_fn_cats` lets a column use sets of levels by its evidence on unseen rows and adds
+  crosses chosen on unseen rows; `S_fn_sets` is its control. Its named tables are the nine the lane listed. The lane's own rule: drop the crosses if they do not
+  add 0.3 there, drop all of it if it is not 0.5 better than the control there, or if a table under 2000 rows loses more than 3 on both splits.
+  Lane's guess: -1.2 on the 19 tables with categories. On tables without categories these three arms equal `S_fn_curves`.
+  Orderer's check on seeds 500 to 504, four of the eight worlds new to the lane, 1500 rows, against `S_full_node`: control / candidate
+  cross of two -1 / -28, triple +15 / -22, thirty useless columns +6 / 0, store and weekday -11 / -16, classes by a cross -3 / -17, no cross -4 / -4.
+- `S_fn_all_cats` is everything together, the likely recipe.
 - Bending (`S_auto`, `C_auto`), promised for f2, moves to a later run: it costs five times the time and aims at the same tables as the smooth model.

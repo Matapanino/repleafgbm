@@ -166,8 +166,8 @@ struct Lab {
       double noise = P(RANDOM_STRENGTH) > 0 ? P(RANDOM_STRENGTH) * s2 * rng.normal() : 0;
       if (f >= d) noise -= P(OB_PENALTY) * s2;
       const Cell& ms = q[MISS]; bool has = ms.n > 0;
-      if (fee > 0) { int occ = 0, lv = 0; for (int b = 0; b < k; b++) { occ += q[b].n > 0; lv += q[b].n >= std::max(1.0, P(CAT_MIN_GROUP)); } noise -= fee * chance(occ, 1, iscat[f], lv); }
-      if (iscat[f]) { find_cat(nd, q, f, k, base, noise, best); continue; }
+      if (fee > 0) { int occ = 0, lv = 0; for (int b = 0; b < k; b++) { occ += q[b].n > 0; lv += q[b].n >= min_group(f); } noise -= fee * chance(occ, 1, as_set(f), lv); }
+      if (as_set(f)) { find_cat(nd, q, f, k, base, noise, best); continue; }
       int modes = (P(NAN_LEARN) > 0 && has) ? 2 : 1;
       double Sx = 0, Sxx = 0, Sgx = 0, pbase = base; const double* x = nullptr;
       if (lin && f < (int)ctr.size() && !ctr[f].empty()) {
@@ -219,8 +219,11 @@ struct Lab {
     if (P(HONEST) > 0 && !(P(HONEST_PRUNE) > 0) && nd.s.f >= 0 && !warm) { nask++; if (!(oob_gain(nd, nd.s) > 0)) { nrefused++; nd.s = Split(); } }
     if (P(MIN_EVIDENCE) > 0 && nd.s.f >= 0 && nd.s.gain < P(MIN_EVIDENCE) * node_noise(nd) * std::max(claim((int)cols.size(), nd.len), 1.0)) nd.s = Split();
   }
+  // A category is 1, 2 if levels with few rows may enter a set too, 3 if nothing speaks for its levels and its codes are cut like a number.
+  bool as_set(int f) const { return iscat[f] && iscat[f] != 3; }
+  double min_group(int f) const { return iscat[f] == 2 ? 1.0 : std::max(1.0, P(CAT_MIN_GROUP)); }
   void find_cat(Node& nd, const Cell* q, int f, int k, double base, double noise, double& best) {
-    int pr[NB], m = 0; double mg = std::max(1.0, P(CAT_MIN_GROUP)), cs = P(CAT_SMOOTH), l2 = P(L2) + P(CAT_L2);
+    int pr[NB], m = 0; double mg = min_group(f), cs = P(CAT_SMOOTH), l2 = P(L2) + P(CAT_L2);
     for (int b = 0; b < k; b++) if (q[b].n >= mg) pr[m++] = b;
     if (m < 2) return;
     std::stable_sort(pr, pr + m, [&](int a, int b) { return q[a].g / (q[a].h + cs) < q[b].g / (q[b].h + cs); });
@@ -361,7 +364,7 @@ struct Lab {
   // One category subset for a whole level: categories ordered by their gradient summed over its nodes.
   void sym_find_cat(const vector<int>& lev, size_t c, int f, int k, double base, double noise, double& best, Split& bs) {
     Cell t[NB]; std::memset((void*)t, 0, sizeof t); for (int i : lev) { const Cell* q = &pool[T[i].hist][c * NB]; for (int b = 0; b < k; b++) { t[b].g += q[b].g; t[b].h += q[b].h; t[b].n += q[b].n; } }
-    int pr[NB], m = 0; double mg = std::max(1.0, P(CAT_MIN_GROUP)), cs = P(CAT_SMOOTH), l2 = P(L2) + P(CAT_L2); for (int b = 0; b < k; b++) if (t[b].n >= mg) pr[m++] = b;
+    int pr[NB], m = 0; double mg = min_group(f), cs = P(CAT_SMOOTH), l2 = P(L2) + P(CAT_L2); for (int b = 0; b < k; b++) if (t[b].n >= mg) pr[m++] = b;
     if (m < 1) return;
     std::stable_sort(pr, pr + m, [&](int a, int b) { return t[a].g / (t[a].h + cs) < t[b].g / (t[b].h + cs); });
     for (int dir = 0; dir < 2; dir++) {
@@ -401,8 +404,8 @@ struct Lab {
         int f = cols[c], k = nb[f]; if (k < 2 && !(k == 1)) continue; if (P(COLSAMPLE_NODE) < 1 && rng.u() >= P(COLSAMPLE_NODE)) continue;
         skipc[c] = 0; scanned++;
         double noise = P(RANDOM_STRENGTH) > 0 ? P(RANDOM_STRENGTH) * s2 * rng.normal() : 0; if (f >= d) noise -= P(OB_PENALTY) * s2;
-        if (fee > 0) { int occ = 0, lv = 0; for (int b = 0; b < k; b++) { double t = 0; for (int i : lev) t += pool[T[i].hist][c * NB + b].n; occ += t > 0; lv += t >= std::max(1.0, P(CAT_MIN_GROUP)); } noise -= fee * chance(occ, std::max(busy, 1), scat && iscat[f], lv); }
-        if (scat && iscat[f]) { sym_find_cat(lev, c, f, k, base, noise, best, bs); continue; }
+        if (fee > 0) { int occ = 0, lv = 0; for (int b = 0; b < k; b++) { double t = 0; for (int i : lev) t += pool[T[i].hist][c * NB + b].n; occ += t > 0; lv += t >= min_group(f); } noise -= fee * chance(occ, std::max(busy, 1), scat && as_set(f), lv); }
+        if (scat && as_set(f)) { sym_find_cat(lev, c, f, k, base, noise, best, bs); continue; }
         bool has = false; for (int i : lev) has |= pool[T[i].hist][c * NB + MISS].n > 0;
         for (int md = 0; md < ((has && P(NAN_LEARN) > 0) ? 2 : 1); md++) {
           int last = md ? k : k - 1; std::fill(acc.begin(), acc.end(), 0.0);
@@ -769,7 +772,7 @@ struct Lab {
     bins.assign((size_t)D * N, 0); nb.assign(D, 0); iscat.assign(D, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(M + MC, {}); pgain.assign(M + MC, -1.0); pline.assign(M + MC, 0.0); lvar.assign(M + MC, 0.0); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
     vector<double> v; 
     for (int f = 0; f < d; f++) {
-      if (cat[f]) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); } if (mx + 1 <= 250) { iscat[f] = 1; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }
+      if (cat[f]) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); } if (mx + 1 <= 250) { iscat[f] = (char)cat[f]; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }
       v.clear(); for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) v.push_back(x); }
       std::sort(v.begin(), v.end()); vector<double> u(v); u.erase(std::unique(u.begin(), u.end()), u.end()); vector<double> t;
       if ((int)u.size() <= B) for (size_t i = 0; i + 1 < u.size(); i++) t.push_back((u[i] + u[i + 1]) / 2);

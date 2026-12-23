@@ -11,12 +11,16 @@ POOL = dict(KEEP, ob_lines=0.25, ob_z=2.0)                # with places for pair
 SMOOTH = dict(sm_start=5, sm_race=1, sm_metric=3, sm_edge=1.0)  # a cross-fitted kernel ridge against every tree
 SLOPE = dict(slope_split=1)
 ALL = dict(CURVE, **LEVEL, **POOL, **CAT, **SMOOTH)
+SETS = dict(CURVE, **LEVEL, **CAT)                        # the control of the lane "categories"
+TRUST = dict(cat_trust=2, cat_freq=1)                     # levels enter sets by their evidence on unseen rows; frequencies
+CROSS = dict(cross=20)                                    # crosses chosen on unseen rows become categorical columns
 # arms with the same smooth model stand together: it is fitted once for all of them
 ARMS = [(k, "lab", v) for k, v in {
     "S_full_node": BASE,
     "S_fn_cat": dict(BASE, **CAT), "S_fn_keep": dict(BASE, **KEEP), "S_fn_pool": dict(BASE, **POOL), "S_fn_pool_cat": dict(BASE, **POOL, **CAT),
     "S_fn_curves": dict(BASE, **CURVE), "S_fn_curves_lev": dict(BASE, **CURVE, **LEVEL), "S_fn_slope": dict(BASE, **SLOPE), "S_fn_slope_draw": dict(BASE, **SLOPE, slope_draw=1),
+    "S_fn_sets": dict(BASE, **SETS), "S_fn_cats_nocross": dict(BASE, **SETS, **TRUST), "S_fn_cats": dict(BASE, **SETS, **TRUST, **CROSS),
     "S_fn_smooth_lin": dict(BASE, **{**SMOOTH, "sm_kernel": 1}),
     "S_fn_smooth": dict(BASE, **SMOOTH), "S_fn_smooth_safe": dict(BASE, **{**SMOOTH, "sm_edge": 3.0}),
-    "S_fn_all": dict(BASE, **ALL), "S_fn_all_slope": dict(BASE, **ALL, **SLOPE), "L_fn_all": dict(LEAF, **CURVE, **LEVEL, **SMOOTH),
+    "S_fn_all": dict(BASE, **ALL), "S_fn_all_slope": dict(BASE, **ALL, **SLOPE), "S_fn_all_cats": dict(BASE, **ALL, **SLOPE, slope_draw=1, **TRUST, **CROSS), "L_fn_all": dict(LEAF, **CURVE, **LEVEL, **SMOOTH),
 }.items()]

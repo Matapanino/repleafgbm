@@ -16,12 +16,15 @@ PARTS = {
     "curves": ("S_fn_curves", [], ["colleges", "house_sales", "houses", "california_cls", "us_crime", "qsar_biodeg", "segment"], -0.5),
     "curves and levels": ("S_fn_curves_lev", ["S_fn_curves"], ["Moneyball", "colleges", "eucalyptus", "house_sales", "connect_4"], -0.5),
     "level sets": ("S_fn_cat", [], ["electricity", "connect_4", "churn"], -1.0),
+    "levels by evidence": ("S_fn_cats_nocross", ["S_fn_sets"], ["connect_4", "Moneyball", "colleges", "churn", "SGEMM_GPU", "electricity", "house_sales", "covertype", "Allstate_Claims"], -1.0),
+    "levels by evidence and crosses": ("S_fn_cats", ["S_fn_sets", "S_fn_cats_nocross"], ["connect_4", "Moneyball", "colleges", "churn", "SGEMM_GPU", "electricity", "house_sales", "covertype", "Allstate_Claims"], -1.0),
     "kept pairs": ("S_fn_pool", ["S_fn_keep"], ["covertype", "MagicTelescope", "houses", "sylvine", "california_cls", "eye_movements"], -1.0),
     "kept pairs and sets": ("S_fn_pool_cat", ["S_fn_pool", "S_fn_cat"], ["covertype", "MagicTelescope", "houses", "sylvine", "california_cls", "eye_movements"], -1.0),
     "slope cuts": ("S_fn_slope", [], ["SGEMM_GPU", "visualizing_soil", "kin8nm"], -0.5),
     "slope cuts, drawn column": ("S_fn_slope_draw", ["S_fn_slope"], ["wilt", "phoneme", "sylvine", "segment"], -0.5),
     "all": ("S_fn_all", ["S_fn_smooth", "S_fn_curves_lev", "S_fn_pool_cat"], [], None),
     "all and slope cuts": ("S_fn_all_slope", ["S_fn_all"], [], None),
+    "all, slope cuts, categories": ("S_fn_all_cats", ["S_fn_all_slope", "S_fn_cats"], [], None),
 }
 
 

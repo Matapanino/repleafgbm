@@ -171,6 +171,8 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
         its.append(r["best_round"])
     curve = r["curve"][: r["rounds"]]
     extra = dict(curve=[round(float(c), 6) for c in curve[24::25]], leaves=round(r["leaves"], 1), pair_share=round(r["oblique_share"], 3))
+    if q.get("cat_trust", 0) > 0:
+        extra["cat_state"], extra["crosses"] = r["cat_state"], [list(map(int, m)) for m in r["crosses"]]
     if q.get("dev_price", -1) >= 0:
         extra["own_share"] = round(r["own_share"], 3)
         extra["linear_rounds"], extra["refused"] = int(r["linear_rounds"]), round(r["refused"], 3)
