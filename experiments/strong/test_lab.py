@@ -47,6 +47,7 @@ ARMS = {
     "decay": dict(decay=0.05), "avg": dict(avg=8), "anneal": dict(anneal=0.3, subsample=0.8), "recycle": dict(recycle=2, recycle_lag=5, subsample=0.8),
     "optim": dict(MIX, clip=3, avg=8, recycle=1, recycle_lag=5),
     "line": dict(SYM, glm=5, glm_rank=1, glm_pure=0.85, subsample=0.8), "line_pairs": dict(MIX, glm=5, glm_pairs=1, subsample=0.8),
+    "full_node": dict(SYM, glm=5, glm_full=1, glm_pure=0.85, node_line=1, subsample=0.8), "node_leaf": dict(leaf=2, node_line=2),
     "gen": dict(SYM, gen_start=1, gen_share=0.5, gen_disc=0.5, gen_fade=0.01), "gen_col": dict(gen_col=2, gen_weights=0),
     "soft": dict(soft=0.03), "bend": dict(SYM, soft=0.08, soft_tune=4), "bend_auto": dict(MIX, leaf=0, soft=0.08, soft_tune=4, soft_auto=1),
     "warm": dict(warm_linear=2), "rank": dict(leaf=2, z_rank=1), "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
@@ -443,3 +444,20 @@ def test_new_helpers_refuse_undefined_combinations(dll):
     for bad in (dict(gen_start=1, decay=0.1), dict(glm=5)):
         with pytest.raises(ValueError):
             run(dll, **bad)
+
+
+def test_a_node_finds_the_line_of_its_own_region(dll):
+    r = np.random.default_rng(6)
+    y = np.where(X[:, 2] > 0, 2 + 2 * X[:, 0], -2 * X[:, 0]) + 0.3 * r.normal(size=N)
+    for shape in (dict(symmetric=1, max_depth=3), dict(num_leaves=6)):
+        fit = lambda **k: lab.fit(dll, X, y, NOCAT, NTR, NVA, "regression", rounds=200, patience=40, min_data=5, seed=1, **shape, **k)
+        plain, lines = fit(), fit(node_line=1)
+        assert lines["node_lines"] > 0.1 and lines["valid"] < 0.97 * plain["valid"]
+
+
+def test_no_line_is_taken_from_noise(dll):
+    y = np.random.default_rng(7).normal(size=N)
+    f = lab.fit(dll, X, y, NOCAT, NTR, NVA, "regression", rounds=40, patience=40, symmetric=1, max_depth=3, min_data=5, node_line=1)
+    assert f["node_lines"] < 0.5
+    with pytest.raises(ValueError):
+        run(dll, node_line=1, clip=2.0)

@@ -7,6 +7,7 @@ import analyze as A
 from verdict_c1 import compare, passes
 
 REFS = {"S_line": ["S"], "S_line_raw": ["S"], "S_line_free": ["S", "S_line"], "S_line_pairs": ["S", "S_line"], "L_line": ["L"], "L_line_pairs": ["L"],
+        "S_full": ["S", "S_line"], "S_node": ["S"], "S_full_node": ["S", "S_line_pairs"], "L_full_node": ["L", "L_line_pairs"],
         "S_nb": ["S"], "S_gen": ["S", "S_nb"], "S_gen0": ["S", "S_gen"], "S_nb_col": ["S"], "L_nb": ["L"], "S_line_nb": ["S", "S_line_pairs"]}
 SMALL = 5000  # training rows
 

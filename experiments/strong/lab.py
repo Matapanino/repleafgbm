@@ -76,6 +76,10 @@ PARAMS: dict[str, float] = {
     "glm": 0, "glm_rate": 0.1, "glm_rank": 0, "glm_pairs": 0,
     # share of a column's whole effect that its line must carry before the line is used (0 = no test)
     "glm_pure": 0.0,
+    # grow the tree on what is left after the full lines although only ``glm_rate`` of them is added
+    "glm_full": 0,
+    # lines inside a node, taken out before its split is searched: how many per node, and the share test of ``glm_pure``
+    "node_line": 0, "line_pure": 0.85,
     # generative trees: score each row by how well each class generates its columns, one column after another,
     # with ``gen_depth`` levels of earlier columns (0 = independent columns) and ``gen_orders`` column orders.
     # Boosting starts from the score (gen_start) and/or sees it as a column (gen_col; 2 adds log p(row))
@@ -229,6 +233,9 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     clash = [k for k in ("leaf", "thr_place", "leaf_oob", "leaf_snr", "recycle", "mix", "loo", "path_smooth") if cfg[k] > 0]
     if cfg["soft"] > 0 and clash:
         raise ValueError(f"soft splits are not defined together with {clash}")
+    clash = [k for k in ("soft", "trend", "clip", "honest", "leaf_oob", "recycle", "leaf_snr", "path_smooth", "loo") if cfg[k] > 0]
+    if cfg["node_line"] > 0 and clash:
+        raise ValueError(f"lines inside nodes are not defined together with {clash}")
     if cfg["avg"] > 0 and (cfg["anneal"] > 0 or cfg["momentum"] > 0):
         raise ValueError("avg cannot be combined with anneal or momentum")
     if (cfg["honest"] or cfg["lin_step"] or cfg["soft_auto"] or cfg["glm"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
@@ -263,7 +270,7 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
             d = X.shape[1]
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
-    info = np.zeros(16)
+    info = np.zeros(17)
     imp = np.zeros(d)
     t = time.time()
     dbl = ctypes.c_double
@@ -273,4 +280,4 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     if copies > 1:
         out = np.concatenate([a.reshape(k, copies, m).mean(axis=1) for a, m in zip(np.split(out, [n_valid], axis=1), shape)], axis=1)
     return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
-            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}
+            "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}

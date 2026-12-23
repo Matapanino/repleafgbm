@@ -262,18 +262,41 @@ struct Lab {
     int l = T[i].l, r = T[i].r; int sm = T[l].len <= T[r].len ? l : r, bg = sm == l ? r : l;
     build(T[sm]); subtract(T[bg], T[i], T[sm]); release(T[i]);
   }
+  // A line inside a node: if the best straight effect among the node's columns beats what a search of that size finds in
+  // noise (BIC) and carries LINE_PURE of the column's whole effect there, it is removed from the node's gradients before
+  // the split search, so splits are only spent on what is not straight. All sums come from the node's histogram.
+  struct Line { int f; double b, mu; }; vector<vector<Line>> lines; double nline = 0;
+  double line_x(const Line& a, int r) const { const u8 b = bins[(size_t)a.f * N + r]; return a.b * ((b == MISS ? 0.0 : ctr[a.f][b]) - a.mu); }
+  void take_lines(int i) {
+    if (!(P(NODE_LINE) > 0) || warm) return; if (lines.size() < T.size()) lines.resize(T.size());
+    for (int t = 0; t < (int)P(NODE_LINE); t++) {
+      Node& nd = T[i]; if (nd.len < 20 || !(nd.H > 0)) return; const Cell* H0 = pool[nd.hist].data(); double best = 0; Line a{-1, 0, 0}; int seen = 0, at = 0;
+      for (size_t c = 0; c < cols.size(); c++) { const int f = cols[c]; if (f >= d || iscat[f] || ctr[f].empty() || nb[f] < 3) continue; seen++; const Cell* q = H0 + c * NB; double sx = 0, sxx = 0, r = 0;
+        for (int b = 0; b < nb[f]; b++) { const double x = ctr[f][b]; sx += q[b].h * x; sxx += q[b].h * x * x; r += q[b].g * x; }
+        const double A = sxx - sx * sx / nd.H; r -= nd.G * sx / nd.H; if (!(A > 1e-6 * nd.H)) continue; const double v = r * r / (A + P(L2)); if (v > best) { best = v; a = {f, -r / (A + P(L2)), sx / nd.H}; at = (int)c; } }
+      const double noise = pooled_noise(nd); if (a.f < 0 || !(best > noise * (std::log((double)nd.len) + 2 * std::log((double)seen)))) return;
+      { const Cell* q = H0 + (size_t)at * NB; const int k = nb[a.f], w = std::min(k, 8); double gg[9] = {0}, hh[9] = {0}, all = -nd.G * nd.G / nd.H; int on = 0; for (int b = 0; b < k; b++) { gg[b * w / k] += q[b].g; hh[b * w / k] += q[b].h; } gg[8] = q[MISS].g; hh[8] = q[MISS].h;
+        for (int b = 0; b < 9; b++) if (hh[b] > 1e-9) { all += gg[b] * gg[b] / hh[b]; on++; } if (best - noise < P(LINE_PURE) * (all - (on - 1) * noise)) return; }
+      lines[i].push_back(a); nline++; imp[a.f] += best; nd.G = 0; for (int j = 0; j < nd.len; j++) { const int r = idx[nd.start + j]; g[r] += h[r] * line_x(a, r); nd.G += g[r]; } release(nd); build(nd);
+    }
+  }
+  void add_lines(vector<double>& out, const vector<int>& leaf_of) {
+    if (!(P(NODE_LINE) > 0) || warm) return; vector<vector<Line>> path(T.size()); for (size_t i = 0; i < T.size(); i++) if (T[i].l < 0) for (int j = (int)i; j >= 0; j = T[j].parent) if (j < (int)lines.size()) path[T[i].leaf].insert(path[T[i].leaf].end(), lines[j].begin(), lines[j].end());
+    for (int i = 0; i < N; i++) for (const Line& a : path[leaf_of[i]]) out[i] += line_x(a, i);
+  }
   void grow(int m) {
+    lines.clear();
     T.clear(); T.reserve(2 * (int)P(NUM_LEAVES) + 600); Node R; R.len = m; for (int j = 0; j < m; j++) { R.G += g[idx[j]]; R.H += h[idx[j]]; }
     if (P(HONEST) > 0) R.olen = (int)oidx.size();
     T.push_back(R); build(T[0]);
     if (P(SYMMETRIC) > 0 && !warm) { grow_sym(); return; }
-    find(T[0]); int leaves = 1; int cap = warm ? 1 : (int)P(NUM_LEAVES); vector<int> live(1, 0);
+    take_lines(0); find(T[0]); int leaves = 1; int cap = warm ? 1 : (int)P(NUM_LEAVES); vector<int> live(1, 0);
     while (leaves < cap) {
       int bi = -1; double bg = 0; for (size_t j = 0; j < live.size(); j++) if (T[live[j]].s.gain > bg) { bg = T[live[j]].s.gain; bi = (int)j; }
       if (bi < 0) break;
       int i = live[bi]; refine(vector<int>(1, i), T[i].s); split(i); leaves++; int l = T[i].l, r = T[i].r; live[bi] = l; live.push_back(r);
       if (leaves >= cap) { release(T[i]); break; }
-      child_hists(i); find(T[l]); find(T[r]);
+      child_hists(i); take_lines(l); take_lines(r); find(T[l]); find(T[r]);
     }
     for (auto& nd : T) release(nd);
   }
@@ -308,6 +331,7 @@ struct Lab {
     vector<int> lev(1, 0); int dep = (int)P(MAX_DEPTH); double l2 = P(L2);
     vector<double> acc(NB), own_(NB, 0.0); const bool norm = P(SYM_NORM) > 0, scat = P(SYM_CAT) > 0, own = P(DEV_PRICE) >= 0;
     for (int L = 0; L < dep; L++) {
+      for (int i : lev) take_lines(i);
       skipc.assign(cols.size(), 1); int scanned = 0;
       double fee = 0; int busy = 0; if (P(GAIN_CHARGE) > 0) { double rows = 0; for (int i : lev) { busy += T[i].len > 1; fee += node_noise(T[i]) * T[i].len; rows += T[i].len; } fee *= P(GAIN_CHARGE) / std::max(rows, 1.0); }
       double best = 1e-12; Split bs; double base = 0; lw.assign(lev.size(), 1.0); if (norm) for (size_t j = 0; j < lev.size(); j++) lw[j] = s2 / std::max(pooled_noise(T[lev[j]]), 1e-12);
@@ -538,7 +562,8 @@ struct Lab {
   // column's bin (mean standardised value, or rank score), so trees can take back any part of it. The step is kept only if
   // the full line also lowers the loss on the training rows outside the sample. With GLM_PURE the line must also carry that
   // share of everything the column explains on its own (eight groups of its bins, less what they explain by luck):
-  // a bent or stepped effect is left to the trees.
+  // a bent or stepped effect is left to the trees. With GLM_FULL the tree is grown on what remains after the whole line,
+  // not only after the small step that is added to the model, so it never chases a straight effect.
   vector<float> Zb; double nglm = 0, aglm = 0;
   void glm_basis() {
     const int two = P(GLM_RANK) > 0 ? 2 : 1; Zb.assign((size_t)two * dn * N, 0.f);
@@ -560,7 +585,7 @@ struct Lab {
         for (int i = 0; i < cnt; i++) { const u8 b = B[idx[i]]; const int q = b == MISS ? 8 : b * w / k; gg[q] += g[idx[i]]; hh[q] += h[idx[i]]; } for (int q = 0; q < 9; q++) if (hh[q] > 1e-9) { all += gg[q] * gg[q] / hh[q]; on++; }
         if (best - s2 < P(GLM_PURE) * (all - (on - 1) * s2)) { out[pick] = 1; continue; } }
       double t = 0; for (int q : other) { if (q >= ntr) break; const double e = slope * (cut(z[q]) - mu[pick]); t += g[q] * e + 0.5 * h[q] * e * e; } if (!(t < 0)) { out[pick] = 1; continue; }
-      aglm++; for (int i = 0; i < N; i++) { const double e = rate * slope * (cut(z[i]) - mu[pick]); Fk[i] += e; if (i < ntr) g[i] += h[i] * e; } }
+      aglm++; for (int i = 0; i < N; i++) { const double e = rate * slope * (cut(z[i]) - mu[pick]); Fk[i] += e; if (i < ntr) g[i] += h[i] * (P(GLM_FULL) > 0 ? e / rate : e); } }
   }
   // Pick the tree shape of a round and set its parameters. The first 30 rounds are uniform.
   int draw_shape(int mode, int it, const double* sig, const double* en) {
@@ -666,6 +691,7 @@ struct Lab {
           if (fs.empty() || nd.len < std::max((double)P(MIN_LINEAR), P(LIN_ROWS_PER_COEF) * fs.size() + 2)) { if (P(LOO) > 0) for (int i = 0; i < nd.len; i++) { int q = idx[nd.start + i]; double hh = nd.H - h[q] + P(L2); if (hh > 1e-9) out[q] += P(LOO) * (-(nd.G - g[q]) / hh - out[q]); } continue; }
           static const vector<int> none; fit_leaf_linear(nd, fs, nd.v, out, leaf_of, other, wo > 0 ? extra[nd.leaf] : none, wo);
         }
+        add_lines(out, leaf_of);
         if (P(SOFT) > 0 && !warm) bend_tree(cnt, out, other);
         // Honest credit of this shape: signal and energy of the tree on training rows it did not use.
         if (mix > 0) for (int q : other) { if (q >= ntr) break; sg_[shape] -= g[q] * out[q]; en_[shape] += h[q] * out[q] * out[q]; }
@@ -685,7 +711,7 @@ struct Lab {
       else if (++since >= P(PATIENCE)) { if (!(P(ANNEAL) > 0) || stalls >= (int)P(ANNEAL_TIMES)) break; F = Fb; rate *= P(ANNEAL); stalls++; since = 0; }
       if (avg > 0) Fa.swap(F);
     }
-    info[0] = best; info[1] = bestr; info[2] = rounds; info[3] = nleaves / (rounds * KK); info[4] = nsp > 0 ? nob / nsp : 0; for (int s = 0; s < 3; s++) info[5 + s] = (double)drawn[s] / rounds; info[8] = nlev > 0 ? nown / nlev : 0; info[9] = nlin; info[10] = nask > 0 ? nrefused / nask : 0; info[11] = stalls; info[12] = ntree > 0 ? nsoft / ntree : 0; info[13] = nbend > 0 ? nsharp / nbend : 0; info[14] = nbend > 0 ? ngone / nbend : 0; info[15] = nglm > 0 ? aglm / nglm : 0; for (int f = 0; f < d; f++) imp_out[f] = imp[f]; return 0;
+    info[0] = best; info[1] = bestr; info[2] = rounds; info[3] = nleaves / (rounds * KK); info[4] = nsp > 0 ? nob / nsp : 0; for (int s = 0; s < 3; s++) info[5 + s] = (double)drawn[s] / rounds; info[8] = nlev > 0 ? nown / nlev : 0; info[9] = nlin; info[10] = nask > 0 ? nrefused / nask : 0; info[11] = stalls; info[12] = ntree > 0 ? nsoft / ntree : 0; info[13] = nbend > 0 ? nsharp / nbend : 0; info[14] = nbend > 0 ? ngone / nbend : 0; info[15] = nglm > 0 ? aglm / nglm : 0; info[16] = nline / (rounds * KK); for (int f = 0; f < d; f++) imp_out[f] = imp[f]; return 0;
   }
   // Remove the global ridge trend from the gradients used for growth only.
   void detrend(int cnt) {

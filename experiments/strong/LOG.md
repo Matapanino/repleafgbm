@@ -243,7 +243,7 @@ version of each tree.
 
 ## e1: straight lines and a generative start, written 2026-12-23 before launch
 
-`arms_e1.py`, 16 arms, 37 dev tables, seeds 1 and 2. Two weaknesses of boosted trees are
+`arms_e1.py`, 20 arms, 37 dev tables, seeds 1 and 2. Two weaknesses of boosted trees are
 addressed one at a time.
 
 **Lines.** Trees draw a straight effect as a staircase. Before every tree, up to 20 component-wise
@@ -251,6 +251,12 @@ linear steps are taken as in glmboost: the one column whose line lowers the loss
 rate, kept only if the line also helps on training rows outside the sample. New here: a line is
 used only if it carries at least 85% of everything the column explains on its own, so bent and
 stepped effects stay with the trees. c1 tests a different version (one ridge over all columns).
+
+**Trees only for what is not straight.** `S_full` grows each tree on what is left after the whole
+line, although only a tenth of the line is added to the model, so no split is spent on a straight
+effect. `S_node` does the same inside the tree: a node whose best column is straight (BIC and the
+same 85% test, both read from its histogram) takes that line out before it looks for a split, so a
+slope may differ by region. `_full_node` combines both and lets pair columns compete as lines.
 
 **Generative start.** From the generative trees of the s6e12 work: a tree per column predicts it
 from the columns before it, and a row is scored by how much better each class explains it. There,
@@ -268,7 +274,9 @@ time, as the training rows are; and only half of the score is used as the start.
 - Expectation, to be checked: lines help regression most; the generative start helps tables with
   fewer than 5,000 training rows and does nothing or harm above. These groups are read apart, but
   a pass is decided on all tables.
-- Twelve comparisons with a base are read, so a pass is repeated on new seeds before it counts.
+- `S_full` is also read against `S_line`, and `_full_node` against `_line_pairs`: if the stricter
+  division of labour is not better, the simpler version is kept.
+- Sixteen comparisons with a base are read, so a pass is repeated on new seeds before it counts.
 - On toy data (300 and 1,500 rows, four worlds) the chain of columns was level with independent
   columns in three worlds and clearly worse in the fourth, where only a product of two columns
   matters. It is in the screen because real columns depend on each other in ways the toys do not.
