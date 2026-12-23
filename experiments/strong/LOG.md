@@ -293,7 +293,7 @@ reason. Fits take 5 to 6 times as long. Not recommended as a default.
 
 Seen after the fact, so a hypothesis and not a result: the zero mean hides large effects that
 belong to the table. The same tables gain in all four shapes (rank correlation 0.62 to 0.84; 0.75
-between the two seeds): kin8nm -15, wilt -13, segment -7, Moneyball -5, ozone -5. The same ones
+between the two seeds): kin8nm -14%, wilt -12%, segment -7%, Moneyball -5%, ozone -5% (mean of the four shapes). The same ones
 lose: electricity, houses, phoneme, california_cls, covertype, mostly tables with coordinates or
 time, where the target jumps. The choice per tree inside `_auto` does not prevent those losses. The
 choice per table on the validation rows does:
