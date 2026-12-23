@@ -594,3 +594,9 @@ under 2000 training rows, 16 with 6000 or more). 36 were planned. Six were dropp
 Several of those six look like chance matches of small integers (a survey against `cpu_act`), but the rule was fixed before the build and stays.
 No name and no table value set is shared with the first 91 tables. Runs on it: `push.py --manifest dev2.json --data masayakawamata/repleaf-strong-data-dev2`.
 Rule, as before: what passes f2 is tried here once, unchanged. Nothing is tuned on these tables.
+
+## A slow start-up found in f2, 2026-12-24 02:13
+
+`run.py` imported numpy before `bench.py` limited the threads, so four workers fought with four BLAS threads each. Only arms that compute a smooth score
+suffer: 60 to 300 s instead of a few, on tables of any size, about 40% of the run. Fixed in the template for runs built from now on; f1 (registered before) has no
+such arm. Times of smooth arms in f2 are therefore not to be read.

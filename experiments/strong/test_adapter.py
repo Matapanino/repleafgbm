@@ -86,3 +86,10 @@ def test_run_times_do_not_change_a_unit_when_declared_volatile(tmp_path):
         path.write_text(json.dumps(rec(0, "x", sec=sec)) + "\n")
         hashes.append((adapter.read_units(path, ["x"])[0]["a|0"], adapter.read_units(path, ["x"], ["sec"])[0]["a|0"]))
     assert hashes[0][0] != hashes[1][0] and hashes[0][1] == hashes[1][1]
+
+
+def test_threads_are_limited_before_numpy_is_imported(tmp_path):
+    folder = push.write_kernel(tmp_path / "k", "k", dict(datasets=[], seeds=[0], arms=[], budget=1))
+    lines = (folder / "run.py").read_text().split("\n")
+    code = [i for i, line in enumerate(lines) if line.startswith(("import lab", "import numpy", "import repleafgbm", "    import repleafgbm"))]
+    assert next(i for i, line in enumerate(lines) if "os.environ[v]" in line) < min(code)

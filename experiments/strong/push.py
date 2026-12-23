@@ -18,7 +18,9 @@ DATA_KERNEL = f"{ACCOUNT}/repleaf-strong-data-1222"
 #: All that adapter.py reads; the ledger downloads nothing else from a kernel.
 OUTPUTS = r"^(results\.jsonl|results\.summary\.json|identity\.json)$"
 
-TEMPLATE = '''import json, pathlib, sys
+TEMPLATE = '''import json, os, pathlib, sys
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):  # read once, when numpy is imported; one thread per worker
+    os.environ[v] = "1"
 W = pathlib.Path("/kaggle/working"); SRC = W / "src"; SRC.mkdir(exist_ok=True)
 FILES = {files!r}
 for n, t in FILES.items():
