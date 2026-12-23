@@ -665,3 +665,16 @@ Not registered, nothing of it seen. The smooth model is out, level sets are in (
 depth-wise shapes ask for 10 rows per category, rows per category (1, 10, 30) join the search, `L_old` keeps 100 for comparison with `ours#1`. Drawn once with seed 4.
 The cue for the 100 came from the second table set, so that set can no longer confirm it; the 50 tables kept back can. Rules as written on 02:56; one added:
 `cat_min_group=10` stays for leaf-wise trees if `ours#1` is below `L_old` in the mean over the 19 development tables with categories.
+
+## i2: CatBoost with 20 trials on the unseen tables, read 2026-12-24 07:59
+
+70 of 70 cells, no errors, 35 tables, splits 3 and 4, floor of 1%, `verdict_i1.py i1.jsonl i2.jsonl`. Both lines below were fixed before any fit.
+
+- **One setting against 20: no.** `S_fn_smooth_safe` -0.07 [-2.47, +2.24], better on 51%. It has no level sets and loses 2.5 on the tables with categories.
+- **Four settings against 20: HOLDS.** -4.45 [-8.62, -1.06], both splits, better on 63%, median -0.82; without the 1, 2, 3 largest movers -2.47, -1.35, -0.93
+  (naval_propulsion_plant -53, polish_companies_bankruptcy -33). Chosen: careful with sets 25 of 70, half the rate 16, careful 15, leaf-wise 14.
+- Read afterwards, so a hint: the recipe `S_fn_cat` alone -2.23 [-4.28, -0.38], better on 60%, median -1.11; regression -3.9, 6000 rows or more -4.4,
+  two classes -0.9, under 6000 rows about zero. The recipe with the leaf-wise arm -4.07 [-8.01, -0.91].
+- **The hint about depth-wise trees does not carry over.** On the 8 tables where the recipe loses more than 1%, CatBoost chose depth-wise trees in 5 of 16 cells, no more than elsewhere (33%).
+- What is left: two tables lose more than 10 (auction_verification, wall_robot_navigation); two classes and small tables are even at best.
+- This set has now answered its question. It may show where we are weak; it can no longer confirm anything.
