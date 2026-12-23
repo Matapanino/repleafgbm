@@ -600,3 +600,31 @@ Rule, as before: what passes f2 is tried here once, unchanged. Nothing is tuned 
 `run.py` imported numpy before `bench.py` limited the threads, so four workers fought with four BLAS threads each. Only arms that compute a smooth score
 suffer: 60 to 300 s instead of a few, on tables of any size, about 40% of the run. Fixed in the template for runs built from now on; f1 (registered before) has no
 such arm. Times of smooth arms in f2 are therefore not to be read.
+
+## f2 read by its rules, 2026-12-24 02:52
+
+74 of 74 cells, no errors, `verdict_f2.py` as written before launch. Change against `S_full_node`, percent, 37 tables, splits 3 and 4:
+
+- **PASS**: `S_fn_smooth_safe` -1.12 [-1.80, -0.54], `S_fn_smooth_pick` -1.11, `S_fn_smooth` -1.05. All beat the linear kernel (-0.15), so what helps is the smooth
+  model and not only the skipping of bad trees. `S_fn_smooth_logit` passes the numbers (-0.94) but does not beat `_pick`: dropped by its own rule.
+- **part**: level sets `S_fn_cat` (electricity, connect_4 and churn together -2.74, all tables -0.09).
+- **no**: curves +0.99, curves and levels +0.32, kept pairs +0.03 (named tables -2.81 and -0.88; the second misses the bar), slope cuts +0.30, levels by evidence
+  +0.23, crosses +1.68 (three tables lose 11 to 39), all together +0.22, with slope cuts +0.27, with crosses +3.44.
+- My synthetic worlds promised the crosses -28 and the slope cuts -8; real tables say no to both. Worlds built around a mechanism only show that it runs.
+- One table (visualizing_soil, R2 0.99999) moves whole means by 2 to 4 points. With a floor of 1% of a constant guess's loss the verdicts stay the same.
+
+g1, split 3 only: `S_full_node`, one setting, against the best of 18 CatBoost trials: -1.67 [-3.08, -0.26].
+
+## i1 and i2: the second table set, written 2026-12-24 02:55 before any fit on it
+
+`arms_i1.py` (14 arms) and `arms_i2.py` (CatBoost trials 2 to 19), 35 tables of `dev2.json`, splits 3 and 4, read by `verdict_i1.py`.
+
+- **Measure, fixed now**: mean over tables of log((loss + c) / (reference + c)), c = 1% of the loss of a constant guess (spread of the target; log of the number of
+  classes). Plain ratios are printed too, but the floor decides.
+- **HOLDS**: 90% interval below 0 and both splits below 0. **leans**: both splits below 0. **no**: the rest.
+- `S_fn_smooth_safe` is the first choice (lowest mean and mildest worst table in f2) and carries the claim. If it is "no" against `S_full_node` or against the
+  linear kernel, the smooth model leaves the recipe. Lines leave the recipe if `S_full_node` is "no" against `S`.
+- Level sets are judged on the 21 tables with categories. `S_safe_cat` was not run in f2: it is new, and counts only as a pair of parts that both hold.
+- **Against CatBoost**: `S_fn_smooth_safe` alone against the best of 20 trials by validation loss, then four settings of ours (order in the script) against 20.
+- Nothing is tuned here, whatever comes out. What is dropped here is dropped.
+- My guess: lines -1.0, smooth -0.6, level sets -0.3, one setting against 20 trials -1.0 with classes near zero.
