@@ -271,6 +271,44 @@ version of each tree.
 - On toy data the first version did not gain from learning: leaf values were computed leaf by
   leaf although rows belong to several leaves. Solving them together fixed it.
 
+## d1 result, read 2026-12-23 13:44
+
+74 of 74 cells, no errors; `S` equals its c2 results in every cell. Percent change of the test loss,
+37 tables, 90% interval:
+
+| arm | against | change | better on |
+|---|---|---|---|
+| `S_soft1` / `S_soft3` | `S` | -0.19 / +2.48 | 54% / 35% |
+| `S_tune3` / `S_tune8` | `S` | -0.12 / +2.67 | 51% / 46% |
+| `S_auto` | `S` | +0.14 [-1.18, +1.55] | 49% |
+| `C_soft3` | `C` | -1.55 [-4.55, +0.79] | 57% |
+| `C_auto` | `C` | -1.65 [-3.01, -0.39] | 65% |
+| `sym_auto` | `sym` | +0.42 | 38% |
+| `D4_auto` | `D4` | +0.93 | 49% |
+
+By the rules: **only `C_auto` passes**, and on the weaker of the two bases. On `S`, the shape that
+leads, bending is not better, and it is 0.46% worse on classification. `C_soft3`, one fixed width
+without learning, has nearly the mean of `C_auto`, so learning the cuts is not shown to be the
+reason. Fits take 5 to 6 times as long. Not recommended as a default.
+
+Seen after the fact, so a hypothesis and not a result: the zero mean hides large effects that
+belong to the table. The same tables gain in all four shapes (rank correlation 0.62 to 0.84; 0.75
+between the two seeds): kin8nm -15, wilt -13, segment -7, Moneyball -5, ozone -5. The same ones
+lose: electricity, houses, phoneme, california_cls, covertype, mostly tables with coordinates or
+time, where the target jumps. The choice per tree inside `_auto` does not prevent those losses. The
+choice per table on the validation rows does:
+
+| picked on validation | against `S` |
+|---|---|
+| `S` or `S_auto` | -1.35 [-2.20, -0.59] |
+| `S` or `C_auto` | -1.83 [-2.90, -0.86] |
+| controls with as many choices: `S` or `C` / `D4` / `S_norm` / `sym` | -0.60 / -0.44 / -0.37 / +0.54 |
+| `S`, `L`, `D4`, `S_auto`, `C_auto` against `S`, `L`, `D4` | -0.91 [-1.68, -0.25] |
+
+To be tested on seeds 3 and 4, written now: picking between `S` and `S_auto` on validation beats `S`
+and beats picking between `S` and `D4`, by the rule of c1. If it holds, bending enters the search
+space of the final comparison as an option, not the default.
+
 ## e1: straight lines and a generative start, written 2026-12-23 before launch
 
 `arms_e1.py`, 20 arms, 37 dev tables, seeds 1 and 2. Two weaknesses of boosted trees are
