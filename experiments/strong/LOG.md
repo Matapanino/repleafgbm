@@ -586,3 +586,11 @@ smooth model for classes, and categories.
   `S_fn_smooth_pick` replaces the metric choice in the recipe if it beats `S_fn_smooth`; `S_fn_smooth_logit` is kept only if it beats `S_fn_smooth_pick` on class tables.
 - `S_fn_all_cats` is everything together, the likely recipe (with the metric choice as before, so that it differs from `S_fn_all_slope` in one part).
 - Bending (`S_auto`, `C_auto`), promised for f2, moves to a later run: it costs five times the time and aims at the same tables as the smooth model.
+
+## The second table set is built, 2026-12-23 22:56 (before any fit on it)
+
+`dev2.json`, from the private kernel `repleaf-strong-data-dev2`: 35 tables (14 regression, 15 binary, 6 multiclass; 21 with categorical columns; 12 with
+under 2000 training rows, 16 with 6000 or more). 36 were planned. Six were dropped by the overlap rule and five of them replaced from the reserves.
+Several of those six look like chance matches of small integers (a survey against `cpu_act`), but the rule was fixed before the build and stays.
+No name and no table value set is shared with the first 91 tables. Runs on it: `push.py --manifest dev2.json --data masayakawamata/repleaf-strong-data-dev2`.
+Rule, as before: what passes f2 is tried here once, unchanged. Nothing is tuned on these tables.
