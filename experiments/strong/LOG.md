@@ -521,3 +521,14 @@ although the code changed in between; in e2, on a machine 1.7 times as fast, 6 o
 fall the other way. Size of that noise: `S` -0.01 on average, `L` -0.45 [-0.93, -0.01], 3.1 per cell.
 Comparisons within a run are not affected; comparisons across runs, above all for `L`, are blurred by about
 half a point. From f1 on every x86 machine gets the same instruction set, and the log names the CPU.
+
+## A second set of development tables, 2026-12-23 17:35, not built yet
+
+`data_dev2.py` draws 36 public tables (14 regression, 16 binary, 6 multiclass) and 16 reserves from CC18, CTR23, TabArena
+and the Grinsztajn suites by a hash of their source, without looking at any result. No source is shared with the 91
+tables of the first kernel, held-back ones included; names, ids, row counts and column names were compared
+here, and the script compares the values themselves on Kaggle and drops what shares rows. Rules on size, trivial tables and
+rare classes were written before the draw. Limits: only two binary tables reach the cap of 10,000 rows, and several
+simulated tables are nearly free of noise, so medians are read beside means.
+
+Use: a mechanism that passes on the first set is run once on the second with the same settings. Tuning on it is not allowed.
