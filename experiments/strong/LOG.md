@@ -220,3 +220,23 @@ that both attempts share are equal in every field except the run time. Three cha
 
 b2 is b1 with these changes and with the library fix of aab0a7a. It keeps the 37 finished
 cells of b1 and fits the other 37. The rules written for b1 decide on b2's results.
+
+## d1: trees that bend, written 2026-12-23 before launch
+
+A boosted tree is a staircase, and it never changes after it is grown. In d1 (`arms_d1.py`,
+13 arms, 37 dev tables, seeds 1 and 2) the greedy tree is only the starting point: every
+numeric node routes a row to both sides with share sigmoid((cut - bin) / width), a few damped
+Gauss-Newton steps move the cut and the width of each node, and the overlapping leaves are
+solved together. A narrow width is today's split and a very wide one removes the node. With
+`_auto`, rows outside the sample keep a running score and choose between the hard and the bent
+version of each tree.
+
+- **A variant passes** by the rule of c1 against the same tree without bending.
+- Smooth targets are where it should help, so regression and classification are also read
+  apart; classification must not be more than 0.3% worse on average for the option to be
+  recommended without a condition.
+- If `_soft1` or `_soft3` (one fixed width) does as well as `_tune` and `_auto`, the learning is
+  not the reason and the simple version is kept.
+- Nine comparisons are read, so a pass is repeated on new seeds before it counts.
+- On toy data the first version did not gain from learning: leaf values were computed leaf by
+  leaf although rows belong to several leaves. Solving them together fixed it.

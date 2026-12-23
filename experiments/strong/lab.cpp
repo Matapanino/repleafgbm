@@ -466,6 +466,62 @@ struct Lab {
         for (size_t l = 0; l < G.size(); l++) G[l] = H[l] > 0 ? -lr * G[l] / (H[l] + P(L2)) : 0; for (int i = 0; i < N; i++) F[k][i] += G[lf[i]]; } }
     return (int)P(RECYCLE);
   }
+  // Bend a grown tree. Every numeric node routes a row to the left with share sigmoid((cut - bin) / width); a few damped
+  // Gauss-Newton steps move the cut and the width of each node, leaf values follow in closed form. A width near zero is
+  // today's hard split, a very large one makes the node vanish, so the shape of the tree itself is learned.
+  vector<float> sW, sU, slut; vector<double> sc_, sl_; vector<char> bend; double nbend = 0, nsharp = 0, ngone = 0, nsoft = 0, ntree = 0, crh = 0, crs = 0;
+  void share(int j) {
+    const Split& s = T[j].s; float* q = &slut[(size_t)j * NB]; if (!bend[j]) { for (int b = 0; b < NB; b++) q[b] = go_left(s, (u8)b) ? 1.f : 0.f; return; }
+    const double w = std::exp(-sl_[j]); for (int b = 0; b < NB; b++) q[b] = (float)(1 / (1 + std::exp(-(sc_[j] - b) * w))); q[MISS] = s.nan_left ? 1.f : 0.f;
+  }
+  void spread(const int* rows, int n) {  // weight of every row in every node
+    std::fill(sW.begin(), sW.begin() + n, 1.f);
+    for (size_t j = 0; j < T.size(); j++) if (T[j].l >= 0) { const float *w = &sW[j * n], *q = &slut[j * NB]; float *a = &sW[(size_t)T[j].l * n], *c = &sW[(size_t)T[j].r * n]; const u8* B = &bins[(size_t)T[j].s.f * N];
+      for (int i = 0; i < n; i++) { a[i] = w[i] * q[B[rows ? rows[i] : i]]; c[i] = w[i] - a[i]; } }
+  }
+  // A row belongs to several leaves, so their values are solved together: a few conjugate-gradient steps from the
+  // leaf-wise solution (stopping early also keeps nearly equal leaves from drifting apart).
+  void joint_leaves(int cnt, vector<double>& v, double l2) {
+    const int I = (int)P(SOFT_CG); if (I < 1) return; vector<int> lf; for (int j = 0; j < (int)T.size(); j++) if (T[j].l < 0) lf.push_back(j); const int L = (int)lf.size();
+    vector<double> t(cnt), D(L, l2), r(L), z(L), p_(L), q(L);
+    auto fwd = [&](auto val) { std::fill(t.begin(), t.end(), 0.0); for (int a = 0; a < L; a++) { const float* w = &sW[(size_t)lf[a] * cnt]; const double x = val(a); for (int i = 0; i < cnt; i++) t[i] += w[i] * x; } };
+    fwd([&](int a) { return v[lf[a]]; }); for (int i = 0; i < cnt; i++) t[i] = g[idx[i]] + h[idx[i]] * t[i];
+    double rz = 0; for (int a = 0; a < L; a++) { const float* w = &sW[(size_t)lf[a] * cnt]; double s = 0, d2 = 0; for (int i = 0; i < cnt; i++) { s += w[i] * t[i]; d2 += w[i] * w[i] * h[idx[i]]; } D[a] += d2; r[a] = -s - l2 * v[lf[a]]; p_[a] = z[a] = r[a] / D[a]; rz += r[a] * z[a]; }
+    for (int k = 0; k < I && rz > 1e-14; k++) {
+      fwd([&](int a) { return p_[a]; }); for (int i = 0; i < cnt; i++) t[i] *= h[idx[i]]; double pq = 0;
+      for (int a = 0; a < L; a++) { const float* w = &sW[(size_t)lf[a] * cnt]; double s = 0; for (int i = 0; i < cnt; i++) s += w[i] * t[i]; q[a] = s + l2 * p_[a]; pq += p_[a] * q[a]; }
+      if (!(pq > 0)) break; const double al = rz / pq; double rn = 0; for (int a = 0; a < L; a++) { v[lf[a]] += al * p_[a]; r[a] -= al * q[a]; z[a] = r[a] / D[a]; rn += r[a] * z[a]; }
+      const double be = rn / rz; rz = rn; for (int a = 0; a < L; a++) p_[a] = z[a] + be * p_[a]; }
+  }
+  void bend_tree(int cnt, vector<double>& out, const vector<int>& other) {
+    const int m = (int)T.size(), K_ = (int)P(SOFT_TUNE); if (m < 3) return; const double l2 = P(L2);
+    slut.resize((size_t)m * NB); sc_.assign(m, 0); sl_.assign(m, 0); bend.assign(m, 0); sW.resize((size_t)m * N); sU.resize((size_t)m * cnt); vector<double> v(m, 0.0), o(cnt), start(m, 0.0);
+    for (int j = 0; j < m; j++) if (T[j].l >= 0) { const Split& s = T[j].s; const int k = nb[s.f]; bend[j] = !s.cat && !iscat[s.f] && k >= 8; sc_[j] = s.bin + 0.5; sl_[j] = start[j] = std::log(std::max(P(SOFT) * k, 0.15)); share(j); }
+    for (int t = 0; ; t++) {
+      spread(idx.data(), cnt);
+      for (int j = 0; j < m; j++) if (T[j].l < 0) { const float* w = &sW[(size_t)j * cnt]; double G = 0, H = 0; for (int i = 0; i < cnt; i++) { G += w[i] * g[idx[i]]; H += w[i] * h[idx[i]]; } v[j] = H > 1e-9 ? -G / (H + l2) : 0; }
+      joint_leaves(cnt, v, l2);
+      if (t == K_) break;
+      for (int j = m - 1; j >= 0; j--) { float* u = &sU[(size_t)j * cnt]; if (T[j].l < 0) { std::fill(u, u + cnt, (float)v[j]); continue; }
+        const float *a = &sU[(size_t)T[j].l * cnt], *c = &sU[(size_t)T[j].r * cnt], *q = &slut[(size_t)j * NB]; const u8* B = &bins[(size_t)T[j].s.f * N]; for (int i = 0; i < cnt; i++) u[i] = c[i] + q[B[idx[i]]] * (a[i] - c[i]); }
+      for (int i = 0; i < cnt; i++) o[i] = g[idx[i]] + h[idx[i]] * sU[i];
+      for (int j = 0; j < m; j++) if (T[j].l >= 0 && bend[j]) {
+        double A[NB] = {0}, C[NB] = {0}; const float *a = &sU[(size_t)T[j].l * cnt], *c = &sU[(size_t)T[j].r * cnt], *w = &sW[(size_t)j * cnt]; const u8* B = &bins[(size_t)T[j].s.f * N];
+        for (int i = 0; i < cnt; i++) { const double q = w[i] * (a[i] - c[i]); const u8 b = B[idx[i]]; A[b] += o[i] * q; C[b] += h[idx[i]] * q * q; }
+        const double wd = std::exp(sl_[j]); double g1 = 0, g2 = 0, h11 = 0, h12 = 0, h22 = 0; const int k = nb[T[j].s.f];
+        for (int b = 0; b < k; b++) { const double q = slut[(size_t)j * NB + b], d = q * (1 - q), z = (sc_[j] - b) / wd, d1 = d, d2 = -z * d; g1 += A[b] * d1; g2 += A[b] * d2; h11 += C[b] * d1 * d1; h12 += C[b] * d1 * d2; h22 += C[b] * d2 * d2; }
+        h11 = h11 * 1.1 + l2 * s2 + 1e-12; h22 = h22 * 1.1 + l2 * s2 + 1e-12; g2 += l2 * s2 * (sl_[j] - start[j]);  // the cut moves in units of the width
+        const double det = h11 * h22 - h12 * h12; if (!(det > 0)) continue; const double e1 = -(h22 * g1 - h12 * g2) / det, e2 = -(h11 * g2 - h12 * g1) / det;
+        sc_[j] = std::min(std::max(sc_[j] + 0.5 * wd * std::min(std::max(e1, -2.0), 2.0), 0.0), (double)k); sl_[j] = std::min(std::max(sl_[j] + 0.5 * std::min(std::max(e2, -1.5), 1.5), std::log(0.15)), std::log(2.0 * k)); }
+      for (int j = 0; j < m; j++) if (T[j].l >= 0 && bend[j]) share(j);
+    }
+    spread(nullptr, N); vector<double> soft(N, 0.0); for (int j = 0; j < m; j++) if (T[j].l < 0) { const float* w = &sW[(size_t)j * N]; for (int i = 0; i < N; i++) soft[i] += w[i] * v[j]; }
+    ntree++; bool use = true;
+    if (P(SOFT_AUTO) > 0) {  // the rows outside the sample keep a running score of the hard and the bent version
+      crh *= 0.97; crs *= 0.97; for (int q : other) { if (q >= ntr) break; crh += g[q] * out[q] + 0.5 * h[q] * out[q] * out[q]; crs += g[q] * soft[q] + 0.5 * h[q] * soft[q] * soft[q]; } use = crs < crh; }
+    if (!use) return;
+    nsoft++; out.swap(soft); for (int j = 0; j < m; j++) if (T[j].l >= 0 && bend[j]) { nbend++; nsharp += sl_[j] < std::log(0.5); ngone += sl_[j] > std::log(0.5 * nb[T[j].s.f]); }
+  }
   // Step of a linear round: the share of the fit that lowers the loss most on rows it did not see.
   double linear_step(const vector<vector<double>>& F, int k, const vector<double>& out, const vector<int>& rows, const double* y, double ymu, double ysd) const {
     static const double step[5] = {0, 0.125, 0.25, 0.5, 1}; double best = INF, pick = 1;
@@ -577,6 +633,7 @@ struct Lab {
           if (fs.empty() || nd.len < std::max((double)P(MIN_LINEAR), P(LIN_ROWS_PER_COEF) * fs.size() + 2)) { if (P(LOO) > 0) for (int i = 0; i < nd.len; i++) { int q = idx[nd.start + i]; double hh = nd.H - h[q] + P(L2); if (hh > 1e-9) out[q] += P(LOO) * (-(nd.G - g[q]) / hh - out[q]); } continue; }
           static const vector<int> none; fit_leaf_linear(nd, fs, nd.v, out, leaf_of, other, wo > 0 ? extra[nd.leaf] : none, wo);
         }
+        if (P(SOFT) > 0 && !warm) bend_tree(cnt, out, other);
         // Honest credit of this shape: signal and energy of the tree on training rows it did not use.
         if (mix > 0) for (int q : other) { if (q >= ntr) break; sg_[shape] -= g[q] * out[q]; en_[shape] += h[q] * out[q] * out[q]; }
         double lr = !warm ? rate * P(LR) : it < (int)P(WARM_LINEAR) ? 1.0 : P(LIN_RATE); vector<double>& Fk = F[k]; if (warm && P(LIN_STEP) > 0) lr *= linear_step(F, k, out, other, y, ymu, ysd); if (warm) moved += lr; for (int i = 0; i < N; i++) Fk[i] += lr * out[i];
@@ -594,7 +651,7 @@ struct Lab {
       else if (++since >= P(PATIENCE)) { if (!(P(ANNEAL) > 0) || stalls >= (int)P(ANNEAL_TIMES)) break; F = Fb; rate *= P(ANNEAL); stalls++; since = 0; }
       if (avg > 0) Fa.swap(F);
     }
-    info[0] = best; info[1] = bestr; info[2] = rounds; info[3] = nleaves / (rounds * KK); info[4] = nsp > 0 ? nob / nsp : 0; for (int s = 0; s < 3; s++) info[5 + s] = (double)drawn[s] / rounds; info[8] = nlev > 0 ? nown / nlev : 0; info[9] = nlin; info[10] = nask > 0 ? nrefused / nask : 0; info[11] = stalls; for (int f = 0; f < d; f++) imp_out[f] = imp[f]; return 0;
+    info[0] = best; info[1] = bestr; info[2] = rounds; info[3] = nleaves / (rounds * KK); info[4] = nsp > 0 ? nob / nsp : 0; for (int s = 0; s < 3; s++) info[5 + s] = (double)drawn[s] / rounds; info[8] = nlev > 0 ? nown / nlev : 0; info[9] = nlin; info[10] = nask > 0 ? nrefused / nask : 0; info[11] = stalls; info[12] = ntree > 0 ? nsoft / ntree : 0; info[13] = nbend > 0 ? nsharp / nbend : 0; info[14] = nbend > 0 ? ngone / nbend : 0; for (int f = 0; f < d; f++) imp_out[f] = imp[f]; return 0;
   }
   // Remove the global ridge trend from the gradients used for growth only.
   void detrend(int cnt) {

@@ -46,6 +46,7 @@ ARMS = {
     "clip": dict(clip=3), "snr": dict(leaf_snr=1.0, min_data=3), "norm": dict(SYM, sym_norm=1, sym_cat=1, cat_min_group=5), "mom": dict(momentum=0.7, lr=0.03),
     "decay": dict(decay=0.05), "avg": dict(avg=8), "anneal": dict(anneal=0.3, subsample=0.8), "recycle": dict(recycle=2, recycle_lag=5, subsample=0.8),
     "optim": dict(MIX, clip=3, avg=8, recycle=1, recycle_lag=5),
+    "soft": dict(soft=0.03), "bend": dict(SYM, soft=0.08, soft_tune=4), "bend_auto": dict(MIX, leaf=0, soft=0.08, soft_tune=4, soft_auto=1),
     "warm": dict(warm_linear=2), "rank": dict(leaf=2, z_rank=1), "evolve": dict(ob_num=10, ob_ops=1, ob_keep=0.7),
 }
 
@@ -373,3 +374,38 @@ def test_optimiser_levers_refuse_unclear_combinations(dll):
     for bad in (dict(leaf_snr=1, leaf=2), dict(leaf_snr=1, leaf_oob=1, subsample=0.8), dict(avg=8, momentum=0.5), dict(avg=8, anneal=0.3)):
         with pytest.raises(ValueError):
             run(dll, **bad)
+
+
+NOCAT = np.zeros(5, np.uint8)
+
+
+def test_one_split_bends_into_a_ramp(dll):
+    y = np.tanh(X[:, 0])
+    one = lambda **k: lab.fit(dll, X, y, NOCAT, NTR, NVA, "regression", rounds=1, lr=1.0, symmetric=1, max_depth=1, min_data=1, **k)["valid"]
+    errors = [one(soft=0.03, soft_tune=k) for k in (0, 4, 16)]
+    assert errors[2] < errors[1] < errors[0] < one() and errors[2] < 0.4 * errors[0]
+
+
+def test_one_split_sharpens_on_a_step(dll):
+    y = 1.0 * (X[:, 0] > 0.2)
+    one = lambda k: lab.fit(dll, X, y, NOCAT, NTR, NVA, "regression", rounds=1, lr=1.0, symmetric=1, max_depth=1, min_data=1, soft=0.03, soft_tune=k)["valid"]
+    assert one(16) < 0.6 * one(0)
+
+
+def test_bent_trees_fit_a_smooth_target_better(dll):
+    y = np.sin(2 * X[:, 0]) + X[:, 1] * X[:, 2] + 0.1 * np.random.default_rng(2).normal(size=N)
+    fit = lambda **k: np.mean([lab.fit(dll, X, y, NOCAT, NTR, NVA, "regression", rounds=300, patience=40, symmetric=1, max_depth=4, min_data=1, subsample=0.8, seed=s, **k)["valid"] for s in range(2)])
+    hard, bent, auto = fit(), fit(soft=0.08, soft_tune=4), fit(soft=0.08, soft_tune=4, soft_auto=1)
+    assert bent < 0.95 * hard and auto < 0.95 * hard
+
+
+def test_unseen_rows_can_prefer_the_hard_tree(dll):
+    y = 2.0 * (X[:, 0] > 0.3) * (X[:, 1] > 0) + (X[:, 2] > 1)
+    f = lab.fit(dll, X, y, NOCAT, NTR, NVA, "regression", rounds=60, patience=60, symmetric=1, max_depth=3, min_data=1, subsample=0.8, soft=0.2, soft_auto=1)
+    assert f["bent"] < 0.5
+
+
+def test_soft_splits_refuse_undefined_combinations(dll):
+    for bad in (dict(leaf=2), dict(thr_place=1), dict(recycle=1), dict(soft_auto=1)):
+        with pytest.raises(ValueError):
+            run(dll, soft=0.03, **bad)
