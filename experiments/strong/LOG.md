@@ -221,6 +221,36 @@ that both attempts share are equal in every field except the run time. Three cha
 b2 is b1 with these changes and with the library fix of aab0a7a. It keeps the 37 finished
 cells of b1 and fits the other 37. The rules written for b1 decide on b2's results.
 
+## c2 result, read 2026-12-23 11:10
+
+74 of 74 cells, no errors. **No optimiser rule passes.** Mean change of the test loss in percent
+(37 tables, 90% interval) against the same tree at rate 0.05:
+
+| rule | on `S` | on `L` |
+|---|---|---|
+| rate 0.025 (plain) | -0.55 [-0.91, -0.19] | -1.05 [-1.73, -0.42] |
+| rate 0.10 (plain) | +0.94 | +1.18 |
+| momentum | +0.18 | -0.17 |
+| decay | +6.07 | +1.87 |
+| average of iterates | -0.09 | -0.08 |
+| anneal | -0.20 [-0.29, -0.12] | -0.41 [-0.66, -0.19] |
+| one / three old trees again | +0.75 / +1.98 | +1.41 / +2.69 |
+| clip, 13 regression tables | -0.72 [-1.83, +0.16] | +0.76 |
+| leaf by signal to noise / level by noise | +0.06 / -0.23 | - |
+| clip + average + one old tree | +0.50 | +1.25 |
+
+- Halving the rate beats every rule and costs 1.9 times the trees. It is what rivals gain from
+  as well, so it is a setting for the final comparison and not an advantage.
+- Annealing helps on three tables in four, on both trees, but uses 2.1 times the trees and is
+  behind the plain small rate. Not adopted.
+- Momentum needed as many trees as the plain rule at the same effective rate, so the saving
+  reported for accelerated boosting did not appear here. Not adopted.
+- Fitting old trees again is worse the more it is done: new splits are worth more than better
+  values on old ones. Not adopted; a fully corrective refit is less promising for it.
+- Decay is ruined by tables whose target is nearly noise-free (`visualizing_soil`, `SGEMM_GPU`).
+  On `L` it is better on 68% of tables with a median of -0.8. That was seen after the fact and is
+  no result.
+
 ## d1: trees that bend, written 2026-12-23 before launch
 
 A boosted tree is a staircase, and it never changes after it is grown. In d1 (`arms_d1.py`,
