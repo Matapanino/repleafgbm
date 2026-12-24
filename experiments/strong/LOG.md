@@ -834,3 +834,20 @@ q1 = the 19 development tables with categories, q2 = the 21 of the second set, s
 - **The claim of i2 survives by its rule**: below 0 with the 90% interval, and the mean lost 14% of its size, not half. At 95% it contains 0, before and after.
 - The limit still binds in 26 of our 90 fits and 90 of the 360 CatBoost fits, about the same share, on fps_benchmark, video_transcoding, naval_propulsion_plant and sarcos. Which side more rounds would help is not known.
 - For the final comparison this fixes the limit at 10000 rounds and patience 5 / rate for both sides.
+
+## q1 and q2 read by their rules, 2026-12-24 17:43: the guard stays
+
+80 of 80 cells, no errors, 40 tables, read once. Recomputed from the raw rows without the floor: same signs, same p values to the second digit.
+
+| shipped settings, against the guard of today | mean | median | signed-rank p | better on | small tables | large tables |
+|---|---|---|---|---|---|---|
+| `min_data_per_group=10` | -5.63 | -0.14 | 0.073 | 52% | -13.96 | -0.82 |
+| LightGBM's rule | -4.44 | 0.00 | 0.55 | 45% | -12.11 | -0.04 |
+
+- **Neither passes** (p < 0.025 was asked). The mean is made by two tables, auction_verification (-82% without the floor) and kr_vs_kp (-46%); the development tables show -0.30.
+  On most tables the guard does not matter. The worst with 10 rows is eucalyptus, +4.1%.
+- **My explanation of the gap was half right.** The guard is what loses auction_verification and kr_vs_kp, the two tables that made the +18.8%. It is not a general weakness on small tables with categories; I guessed -5 for all of them.
+- With constant leaves 10 rows give p = 0.024 and better on 60%. That was not the comparison that decides.
+- LightGBM's rule is not better than the plain number (+1.26, better on 22%), so there is no reason to port it.
+- Twice today a test and a few huge wins did not get along: the t interval (m1) and the signed-rank test (here) fail for opposite reasons. Changing the ruler a third time would be choosing the answer.
+  What users get instead: the docs say what the guard does and that 10 is worth a try on small tables with categories.
