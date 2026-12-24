@@ -6,6 +6,7 @@ processes with one thread each; each finished cell is appended to a JSONL file.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -123,11 +124,16 @@ def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
 
     df = _frame(X, cat)
     cls = RepLeafRegressor if task == "regression" else RepLeafClassifier
+    rule, p = contextlib.nullcontext, dict(p)
+    if p.pop("lgb_rule", False):  # LightGBM's rule for categories exists for the NumPy scan only
+        from cat_rule import lightgbm_rule as rule
+        p["split_backend"] = "numpy"
     if cat.all():  # linear leaves need a numeric column, so a user would pick constant leaves here
         p = {**p, "leaf_model": "constant"}
     m = cls(**{"n_estimators": ROUNDS, "learning_rate": 0.05, "early_stopping_rounds": PATIENCE, "random_state": seed, **p})
     yy = y if task == "regression" else y.astype(np.int64)
-    m.fit(df.iloc[:ntr], yy[:ntr], eval_set=[(df.iloc[ntr:ntr + nva], yy[ntr:ntr + nva])])
+    with rule():
+        m.fit(df.iloc[:ntr], yy[:ntr], eval_set=[(df.iloc[ntr:ntr + nva], yy[ntr:ntr + nva])])
     return np.asarray(m._predict_raw(df.iloc[ntr:])).reshape(len(X) - ntr, -1), m.best_iteration_
 
 

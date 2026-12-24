@@ -79,7 +79,7 @@ def write_kernel(folder: Path, slug: str, cfg: dict, parents=(), lib: bytes = b"
     folder.mkdir(parents=True, exist_ok=True)
     if lib:
         (folder / "lib.zip").write_bytes(lib)
-    files = {n: (HERE / n).read_text() for n in ("lab.cpp", "lab.py", "bench.py")}
+    files = {n: (HERE / n).read_text() for n in ("lab.cpp", "lab.py", "bench.py", "cat_rule.py")}
     (folder / "run.py").write_text(TEMPLATE.format(files=files, lib=base64.b64encode(lib).decode(), cfg=json.dumps(cfg), cfg_sha=config_sha(cfg),
                                                    records=base64.b64encode(gzip.compress(records, mtime=0)).decode() if records else ""))
     (folder / "config.json").write_text(json.dumps(cfg))

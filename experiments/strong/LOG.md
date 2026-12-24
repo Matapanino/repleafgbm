@@ -789,3 +789,34 @@ symmetric trees have no minimum number of rows per leaf at all, while `symmetric
 - The arms with the default guard of 100 rows per category are read for the documentation: does the feature do anything out of the box?
 - The tables are the ones that confirmed the idea; only the splits and the code are new. A pass says that the port works, not that the effect is larger than i1 said.
 - My guesses: symmetric -2, oblivious -3, with 100 rows about half of it.
+
+## m1 read by its rules, 2026-12-24 15:31: neither feature goes to main
+
+70 of 70 cells, no errors, 35 tables, floor 1%, 95% t interval. The numbers were recomputed from the raw rows.
+
+- **split_pairs: no.** On shared-split trees -0.77 [-3.57, +2.11], better on 54%; without its three best tables +0.78. On leaf-wise trees -1.01 [-3.12, +1.14].
+  It costs much on three tables whose training still improves at round 3000: fps_benchmark (+34, both tree shapes), auction_verification (+18), video_transcoding (+4). The cause is not known.
+- **oblivious: no.** Against symmetric -12.6 [-26.2, +3.4], better on 77%. The rule asked for an interval below 0 and it is not.
+  Read after the fact, so it decides nothing: the interval is wide because of the size of the wins (fps_benchmark -96%, auction_verification -70%), the worst table is +4.8%,
+  and a signed-rank test gives p = 0.0003 here and p = 0.003 on the 34 other tables of b1. **A t interval on log ratios punishes a change for winning by very different amounts.** From q1 on the rule uses the signed-rank test.
+- I wrote that oblivious would leave `src/` if it failed. I am not doing that yet: p1 is built on it, and the recipe needs these trees. It does not go to main on this evidence. Decide after p1.
+- Against the best of 20 CatBoost trials: the shipped library **+10.6** [+0.2, +22.1], better on 17%; oblivious with pairs +1.5 [-2.0, +5.1]. The research recipe was at -2.2. So the library as published is far behind, and the gain is all in the prototype.
+
+### Where the published library loses: small tables with categories
+
+Leaf-wise trees with constant leaves against LightGBM (lgb_td, second set): -3 to -6% in three of four groups, **+18.8% on small tables with categories (8 of 9 lost)**.
+The guard explains it. The docs say "LightGBM semantics and defaults" and that is wrong. LightGBM lets a category in with `cat_smooth` = 10 rows in the node and applies `min_data_per_group` = 100 to the *group* added since the last cut;
+features with at most 3 categories are split one against the rest with no such guard. The library asks for 100 rows in **every single category**, so a node with 150 rows cannot use most categorical columns at all.
+The 100 was checked once (Phase 8b), on three tables of 15,000 rows. Sources: feature_histogram.cpp read today; `cat_rule.py` reproduces the first split of LightGBM 4.6.0 in 175 of 175 random tables without very rare categories
+(with them 5 of 150 differ, because LightGBM drops the rarest 1% of the rows when it bins a column).
+
+## q1 and q2: which guard should the library have? Written 2026-12-24 15:31 before launch
+
+`arms_q1.py`, 7 arms: shipped settings and constant leaves, each with the guard as it is, with `min_data_per_group=10` (a default to change, no code) and with LightGBM's rule (`cat_rule.py`, NumPy only); lgb_td for scale.
+q1 = the 19 development tables with categories, q2 = the 21 of the second set, splits 5 and 6 of both. `verdict_q1.py q1.jsonl q2.jsonl`, floor 1%, one table one vote, 40 tables together, read once.
+
+- **A guard passes** if, for the shipped settings: signed-rank p < 0.025 (two candidates), median below 0, mean below 0 in both table sets, and on tables with at least 8000 rows the mean is not above +0.5%.
+- If both pass, the 10 rows win unless LightGBM's rule beats them by the same test: a number is cheaper than a new kernel in Rust and NumPy.
+- A pass is a proposal to change a default, with this report. The tables are the ones on which I found the gap, on new splits, so the size of the gain is not an independent estimate.
+- An error in any cell stops the reading until it is fixed.
+- My guesses: on small tables -5, on large ones 0, and the two candidates close to each other.
