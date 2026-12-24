@@ -66,7 +66,7 @@ class BoosterParams:
     min_samples_leaf: int = 20
     l2_leaf: float = 1.0
     max_bins: int = 256
-    #: Categorical subset-split guards (LightGBM semantics/defaults).
+    #: Categorical subset-split guards (see docs/categorical_features.md).
     cat_smooth: float = 10.0
     min_data_per_group: int = 100
     max_cat_threshold: int = 32
