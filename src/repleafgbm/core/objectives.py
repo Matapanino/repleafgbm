@@ -32,6 +32,14 @@ class BaseObjective(ABC):
     def grad_hess(self, y: np.ndarray, raw_pred: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Per-row gradient and Hessian of the loss w.r.t. raw_pred."""
 
+    def weighted_grad_hess(
+        self, y: np.ndarray, raw_pred: np.ndarray, weight: np.ndarray | None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Gradient and Hessian of the weighted loss. A loss that couples rows overrides
+        this, because there a weight does more than scale its own row."""
+        grad, hess = self.grad_hess(y, raw_pred)
+        return (grad, hess) if weight is None else (grad * weight, hess * weight)
+
     @abstractmethod
     def transform(self, raw_pred: np.ndarray) -> np.ndarray:
         """Map raw scores to output space (identity / probability)."""
