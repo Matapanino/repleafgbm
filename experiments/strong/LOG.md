@@ -851,3 +851,16 @@ q1 = the 19 development tables with categories, q2 = the 21 of the second set, s
 - LightGBM's rule is not better than the plain number (+1.26, better on 22%), so there is no reason to port it.
 - Twice today a test and a few huge wins did not get along: the t interval (m1) and the signed-rank test (here) fail for opposite reasons. Changing the ruler a third time would be choosing the answer.
   What users get instead: the docs say what the guard does and that 10 is worth a try on small tables with categories.
+
+## p1 read by its rules, 2026-12-24 21:26: level_cat_subsets stays on the branch
+
+42 of 42 cells, no errors, the 21 tables with categories of the second set, splits 5 and 6, floor 1%, 95% t interval.
+
+- Symmetric trees: -15.1 [-36.2, +12.9], median -0.06, better on 57%; without the three best tables -0.67. **Does not hold.**
+- Oblivious trees: -2.72 [-6.00, +0.68], median +0.04, better on 38%; without the three best -0.12. **Does not hold.** With pairs as well: -3.47 [-7.94, +1.22].
+- The gain is three tables: fps_benchmark, video_transcoding and auction_verification. The -3.95 of i1 came from the same ones, so the port reproduces the effect; it was never a gain on the typical table.
+- With the default guard of 100 rows the option does great harm on small tables (auction_verification +465%, kr_vs_kp +112% on oblivious trees). If it ever ships, it needs its own guard.
+
+**The pattern of today.** Pairs, oblivious growth, the guard of 10 rows and the category sets all fail for the same reason: a very large gain on 2 to 4 low-noise tables with strong interactions, and about nothing on the median table.
+None of these four moves the median table by more than 0.7% (pairs on leaf-wise trees -0.66, oblivious -0.59, the other two -0.14 or less in size). So single parts will not pass a rule that asks for the typical table, and the lead over CatBoost rests on the same few tables.
+Next: stop shipping parts one by one. Read n1 and n2, freeze the recipe, and judge it as a whole in the final comparison.
