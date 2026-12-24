@@ -820,3 +820,17 @@ q1 = the 19 development tables with categories, q2 = the 21 of the second set, s
 - A pass is a proposal to change a default, with this report. The tables are the ones on which I found the gap, on new splits, so the size of the gain is not an independent estimate.
 - An error in any cell stops the reading until it is fixed.
 - My guesses: on small tables -5, on large ones 0, and the two candidates close to each other.
+
+## l1 read by its rules, 2026-12-24 16:47: the round limit did not make the win
+
+18 of 18 cells, no errors. The 9 tables were fitted again with 10000 rounds and longer patience on both sides; the other 26 keep their rows.
+
+| against the best of 20 CatBoost trials | limit 3000 | limit 10000 | 95% at 10000 |
+|---|---|---|---|
+| four settings, one chosen by validation | -4.45 | **-3.83**, 90% [-7.74, -0.68] | [-8.22, +0.76] |
+| the recipe alone (`S_fn_cat`, read afterwards) | -2.23 | -1.82, 90% [-3.79, -0.09] | [-4.13, +0.55] |
+| the one setting fixed beforehand (`S_fn_smooth_safe`) | -0.07 | -0.05, 90% [-2.54, +2.25] | [-3.03, +3.02] |
+
+- **The claim of i2 survives by its rule**: below 0 with the 90% interval, and the mean lost 14% of its size, not half. At 95% it contains 0, before and after.
+- The limit still binds in 26 of our 90 fits and 90 of the 360 CatBoost fits, about the same share, on fps_benchmark, video_transcoding, naval_propulsion_plant and sarcos. Which side more rounds would help is not known.
+- For the final comparison this fixes the limit at 10000 rounds and patience 5 / rate for both sides.
