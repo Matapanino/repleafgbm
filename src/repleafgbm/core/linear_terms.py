@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from repleafgbm.backends import make_split_backend
+from repleafgbm.backends.base import BaseSplitBackend, _as_host
+from repleafgbm.backends.numpy_backend import NumPySplitBackend
 from repleafgbm.core.histogram import bin_features, compute_bin_thresholds
 
 if TYPE_CHECKING:
@@ -108,8 +111,8 @@ class LinearTerms:
 class LinearSteps:
     """Takes the line steps of a fit. ``features`` are the numerical raw columns.
 
-    All sums are taken here in NumPy, whatever the split backend, so every backend
-    gets the same lines.
+    ``backend`` only adds up histograms, which NumPy and Rust do bit for bit alike;
+    everything else is computed here, so both give the same lines.
     """
 
     def __init__(
@@ -120,14 +123,17 @@ class LinearSteps:
         rate: float,
         l2: float,
         max_bins: int = 256,
+        backend: BaseSplitBackend | None = None,
     ) -> None:
         self.features = np.asarray(features, dtype=np.int64)
         self.n_steps, self.rate, self.l2 = n_steps, rate, l2
+        self._backend = backend or NumPySplitBackend()
         self._thresholds = compute_bin_thresholds(X_raw[:, self.features], max_bins=max_bins)
         #: Bins per feature, not counting the one of missing values.
         self._n_bins = [len(t) + 1 for t in self._thresholds]
         self._width = max(self._n_bins, default=0) + 1
         self._codes = self.codes(X_raw)
+        self._binned = np.ascontiguousarray(self._codes.T)
         m = len(self.features)
         #: Scores of all candidates, (2 * m, width): values first, then ranks.
         self._scores = np.zeros((2 * m, self._width), dtype=np.float64)
@@ -138,7 +144,7 @@ class LinearSteps:
 
     def codes(self, X_raw: np.ndarray) -> np.ndarray:
         """Bin of every row, one line of the result per feature."""
-        return bin_features(X_raw[:, self.features], self._thresholds).T.astype(np.intp)
+        return np.ascontiguousarray(bin_features(X_raw[:, self.features], self._thresholds).T)
 
     def move(self, terms: LinearTerms, round_: int, codes: np.ndarray) -> np.ndarray:
         """What the steps of one round add to the scores of the rows behind ``codes``."""
@@ -158,27 +164,25 @@ class LinearSteps:
         m, n = len(self.features), len(grad)
         inside = np.zeros(n, dtype=bool)
         inside[rows] = True
-        outside = np.flatnonzero(~inside)
-        h_in = np.where(inside, hess, 0.0)
-        h_sum = float(h_in.sum())
+        h_sum = float(hess[rows].sum())
         if m == 0 or not h_sum > 0:
             return np.zeros(n, dtype=np.float64)
-        grad = grad.astype(np.float64, copy=True)
+        g_sum = float(grad[rows].sum())
         used = hess > 0
         noise = float(np.mean(grad[used] ** 2 / hess[used]))
+        g_in, h_in = self._sums(rows, grad, hess)
+        g_out, h_out = self._sums(np.flatnonzero(~inside), grad, hess)
 
         # Weighted mean and spread of every candidate, and its product with the gradient.
         S = self._scores
-        g_in = np.where(inside, grad, 0.0)
-        g_sum = float(g_in.sum())
-        h_bins = np.tile(self._sums(range(m), h_in), (2, 1))
-        g_bins = np.tile(self._sums(range(m), g_in), (2, 1))
-        center = (h_bins * S).sum(1) / h_sum
-        spread = (h_bins * S * S).sum(1) - center * center * h_sum
-        product = (g_bins * S).sum(1) - g_sum * center
+        g_twice, h_twice = np.tile(g_in, (2, 1)), np.tile(h_in, (2, 1))
+        center = (h_twice * S).sum(1) / h_sum
+        spread = (h_twice * S * S).sum(1) - center * center * h_sum
+        product = (g_twice * S).sum(1) - g_sum * center
         alive = spread > 1e-6 * h_sum
         live = np.arange(2 * m)
         cross: dict[int, np.ndarray] = {}
+        h_moved: np.ndarray | None = None  # what the steps so far added to the gradient
 
         for s in range(self.n_steps):
             size = np.where(alive[live], spread[live] + self.l2, 1.0)
@@ -191,12 +195,18 @@ class LinearSteps:
                 break
             c = int(live[best])
             j = c % m
-            line = S[c][self._codes[j]] - center[c]
+            g_j, g_j_out = g_in[j], g_out[j]
+            if h_moved is not None:
+                sums = np.bincount(
+                    self._codes[j] + self._width * inside.astype(np.intp),
+                    weights=h_moved,
+                    minlength=2 * self._width,
+                )
+                g_j_out, g_j = g_j_out + sums[: self._width], g_j + sums[self._width :]
             slope = -product[c] / (spread[c] + self.l2)
-            g_in = np.where(inside, grad, 0.0)
-            explained, n_groups = self._explained(j, g_in, h_in, g_sum, h_sum)
-            whole = slope * line[outside]
-            change = float(grad[outside] @ whole + 0.5 * (hess[outside] @ (whole * whole)))
+            effect = slope * (S[c] - center[c])
+            change = float((g_j_out * effect + 0.5 * h_out[j] * effect * effect).sum())
+            explained, n_groups = _explained(g_j, h_in[j], self._n_bins[j], g_sum, h_sum)
             beyond_luck = explained - (n_groups - 1) * noise
             straight = gain[best] - noise >= MIN_STRAIGHT_SHARE * beyond_luck
             if not straight or not change < 0:
@@ -208,31 +218,38 @@ class LinearSteps:
                 terms.scores[f] = S[[j, m + j], : self._n_bins[j] + 1].copy()
             slope *= self.rate
             terms.add(round_, f, c // m, slope, float(center[c]))
-            grad += hess * (slope * line)
+            h_line = hess * (S[c] - center[c])[self._codes[j]]
+            h_moved = slope * h_line if h_moved is None else h_moved + slope * h_line
             # The Hessian is held during a round, so the products move by known amounts.
             if c not in cross:
-                sums = self._sums((live % m).tolist(), h_in * line)
-                cross[c] = (sums * S[live]).sum(1)
+                weights = np.where(inside, h_line, 0.0)
+                cross[c] = np.zeros(len(live))
+                for q, other in enumerate(live):
+                    sums = np.bincount(
+                        self._codes[other % m], weights=weights, minlength=self._width
+                    )
+                    cross[c][q] = (sums * S[other]).sum()
             product[live] += slope * cross[c]
         return self.move(terms, round_, self._codes)
 
-    def _sums(self, columns, weights: np.ndarray) -> np.ndarray:
-        """Sum of ``weights`` per bin, one line per entry of ``columns``."""
-        return np.stack(
-            [np.bincount(self._codes[j], weights=weights, minlength=self._width) for j in columns]
-        )
+    def _sums(
+        self, rows: np.ndarray, grad: np.ndarray, hess: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Gradient and Hessian sums per feature and bin over ``rows``."""
+        hist = _as_host(self._backend.build_histograms(self._binned, rows, grad, hess, self._width))
+        return hist[:, :, 0], hist[:, :, 1]
 
-    def _explained(
-        self, j: int, g_in: np.ndarray, h_in: np.ndarray, g_sum: float, h_sum: float
-    ) -> tuple[float, int]:
-        """Gain of cutting column ``j`` into a few groups of bins, and how many hold rows."""
-        k = self._n_bins[j]
-        width = min(k, _GROUPS)
-        group = np.append(np.arange(k) * width // k, _GROUPS)  # missing values: their own group
-        bins = (np.bincount(self._codes[j], weights=w, minlength=k + 1) for w in (g_in, h_in))
-        g, h = (np.bincount(group, weights=b, minlength=_GROUPS + 1) for b in bins)
-        held = h > 1e-9
-        return float((g[held] ** 2 / h[held]).sum() - g_sum * g_sum / h_sum), int(held.sum())
+
+def _explained(
+    g_bins: np.ndarray, h_bins: np.ndarray, n_bins: int, g_sum: float, h_sum: float
+) -> tuple[float, int]:
+    """Gain of cutting a column into a few groups of bins, and how many groups hold rows."""
+    width = min(n_bins, _GROUPS)
+    # Missing values, in the bin after the last one, are a group of their own.
+    group = np.append(np.arange(n_bins) * width // n_bins, _GROUPS)
+    g, h = (np.bincount(group, b[: n_bins + 1], _GROUPS + 1) for b in (g_bins, h_bins))
+    held = h > 1e-9
+    return float((g[held] ** 2 / h[held]).sum() - g_sum * g_sum / h_sum), int(held.sum())
 
 
 def _bin_scores(
@@ -280,6 +297,8 @@ def make_linear_steps(dataset: RepLeafDataset, params: BoosterParams) -> LinearS
         rate=STEP_RATE,
         l2=params.l2_leaf,
         max_bins=params.max_bins,
+        # An instance of its own: a backend caches the binned matrix it saw last.
+        backend=make_split_backend("numpy" if params.split_backend == "numpy" else "auto"),
     )
 
 

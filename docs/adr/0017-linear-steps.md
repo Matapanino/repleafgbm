@@ -38,9 +38,12 @@ little for classification, and one table with almost no noise (visualizing_soil)
   explain, less what they explain by luck; otherwise the effect is bent or stepped and is
   left to the trees. And the whole line must lower the loss on the training rows
   outside the round's sample. `linear_steps` therefore requires row sampling.
-- All sums are taken in one NumPy function, whatever the split backend, so NumPy and
-  Rust give the same lines. The Hessian is held within a round, so each further step costs a few
-  vector operations. The added time was 14% in one case (8,000 rows, 50 columns).
+- The sums per bin come from the histogram kernel of the split backend, which NumPy and
+  Rust compute bit for bit alike; everything after them is one NumPy function. Both
+  backends therefore give the same lines. The Hessian is held within a round, so each
+  further step costs a few vector operations. In three trials the added time per round
+  was 7% (5,000 rows, 500 columns), 19% (100,000 rows, 30 columns), and 24% (8,000 rows,
+  50 columns).
 - Regression with one target and binary classification only. Other fits raise
   `NotImplementedError`.
 - Models with lines write format v11 and `linear_terms.npz`. All others keep their format.
