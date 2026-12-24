@@ -980,3 +980,16 @@ n1 74 of 74 cells, n2 70 of 70, no errors, read together once. `N_base` equals `
 - Choosing with the validation rows whether to use the pair columns (`race`) does not carry over from the library to the prototype: -0.15 [-0.37, +0.06], better on 8 of 37. Leaving the pairs out costs +1.82 [+0.67, +2.98]. The pairs stay, always on.
 - Level on these tables, which the recipe was built on, against one CatBoost setting with the same treatment: -3.99 as they are, -3.23 `bag4`, -3.21 `turn4`, -4.26 [-6.26, -2.21] `refit`. Not a result for tables we have not used.
 - What follows: `refit` belongs in the recipe and in the final comparison, **for both sides**. It has to be confirmed on the second table set together with half the rate.
+
+## u1: the refit and half the rate meet the second table set, for both sides. Rules, 2026-12-25 02:08, before launch
+
+35 tables of `dev2.json`, splits 3 and 4 (the cells of i1/i2, so that the best of 20 CatBoost trials is known without fitting them again; `chosen_catboost.json`).
+No refit has been fitted on these tables. The recipe was not built on them, but `slow` was confirmed here (n2) and the category sets were seen to work here (i1): they are *second*, not untouched.
+
+- Arms: recipe `E_base`, `E_refit`, `E_slow`, `E_slow_refit`; CatBoost's best trial `C_tuned` with the same three treatments (half its own rate, 6000 rounds, patience 200); the library with its defaults `L_shipped`, `L_shipped_refit`.
+- `refit` trains one model on training + validation rows for 1.2 times the rounds the plain model stopped at, as in s1. 1.2 is not tuned.
+- **Refit enters the recipe** if `E_slow_refit` against `E_slow` has signed-rank p < 0.05, mean and median < 0 and both splits < 0.
+- **The comparison that counts**: `E_slow_refit` against `C_tuned_slow_refit`. A win = the same four conditions. Everything else is read as description.
+  Ours is one setting against the best of 20, with equal rounds and equal rows. A win here is still not the final one (50 tables kept back).
+- **Refit goes to the library** as an option of its own (small pull request, off by default) if `L_shipped_refit` against `L_shipped` meets the four conditions.
+- Checks: `C_tuned` must repeat i1/i2 and `E_base` must repeat `S_fn_cat` of i1, cell by cell; no refit may keep less than 95% of its rounds.

@@ -178,7 +178,7 @@ def test_soft_label_arms_run(tmp_path, monkeypatch, task):
     test_every_arm_runs(tmp_path, monkeypatch, task, arms_t1)
 
 
-@pytest.mark.parametrize("family", ["lab", "catboost"])
+@pytest.mark.parametrize("family", ["lab", "catboost", "repleaf"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_a_refit_keeps_its_last_rounds_with_the_real_trainers(tmp_path, monkeypatch, family, task):
     r = np.random.default_rng(2)
@@ -220,3 +220,23 @@ def test_a_dying_worker_costs_one_cell_and_records_resume(tmp_path, monkeypatch)
     assert sorted(r["dataset"] for r in rows) == sorted(names)
     assert [r["dataset"] for r in rows if "error" in r] == ["bad"]
     assert next(r for r in rows if r["dataset"] == "t0")["test"] == 0.5
+
+
+def test_a_cell_gets_its_own_settings_and_its_refit_reuses_the_fit(tmp_path, monkeypatch):
+    r = np.random.default_rng(0)
+    X = r.normal(size=(500, 3))
+    seen = []
+
+    def fake(X, y, cat, ntr, nva, task, k, seed, p):
+        seen.append((len(y), p["depth"]))
+        return np.zeros((len(y) - ntr, 1)) + p["depth"], 10
+
+    monkeypatch.setitem(bench.RIVALS, "catboost", fake)
+    monkeypatch.setattr(bench, "load", lambda name: (X, X[:, 0], np.zeros(3, bool)))
+    own = ["catboost", {"@cells": {"a/1": {"depth": 4}, "a/2": {"depth": 7}}}]
+    arms = [("C", *own), ("C_refit", "refit", {"member": own, "stretch": 1.2})]
+    for seed, depth in ((1, 4), (2, 7)):
+        seen.clear()
+        out = bench.cell(("a", "regression", seed, arms))
+        assert not [o for o in out if "error" in o] and out[1]["asked"] == 12
+        assert seen == [(500, depth), (600, depth)]  # the plain fit once, then training + validation rows with copies to stop on

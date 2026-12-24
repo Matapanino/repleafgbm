@@ -275,7 +275,8 @@ def fit_refit(X, y, cat, ntr, nva, task, k, seed, p):
     first, it = member_fit(X, y, cat, ntr, nva, task, k, seed, p["member"])
     family, params = p["member"]
     rounds = max(int(round(p["stretch"] * it)), 1)
-    stop = {"iterations": rounds, "od_wait": rounds + 1} if family == "catboost" else {"rounds": rounds, "patience": rounds + 1}
+    names = {"catboost": ("iterations", "od_wait"), "repleaf": ("n_estimators", "early_stopping_rounds")}.get(family, ("rounds", "patience"))
+    stop = dict(zip(names, (rounds, rounds + 1)))
     # The rows to stop on are copies of training rows: their loss falls until the end, so the last round is kept.
     ix = np.concatenate([np.arange(ntr + nva), np.arange(ntr, len(y))])
     raw, last = member_fit(X[ix], y[ix], cat, ntr + nva, nva, task, k, seed, [family, {**params, **stop}], "refit")
@@ -314,6 +315,13 @@ def resolve(params, task):
     return p
 
 
+def of_cell(x, key):
+    """Replace every ``{"@cells": {...}}`` by its entry for this cell (dataset/seed)."""
+    if isinstance(x, dict):
+        return x["@cells"][key] if "@cells" in x else {a: of_cell(b, key) for a, b in x.items()}
+    return [of_cell(v, key) for v in x] if isinstance(x, list) else x
+
+
 def touches(params, task, X, cat, ntr):
     """Whether an arm can differ from the first arm of its screen on this table: ``@only`` names what its switch needs."""
     need = params.get("@only")
@@ -337,7 +345,7 @@ def cell(job):
     except Exception:
         return [dict(dataset=name, seed=seed, arm="*", error=traceback.format_exc()[-400:])]
     for arm, family, params in arms:
-        t = time.time()
+        t, params = time.time(), of_cell(params, f"{name}/{seed}")
         rec = dict(dataset=name, task=task, seed=seed, arm=arm, n=ntr, d=X.shape[1])
         if out and "test" in out[0] and not touches(params, task, X, cat, ntr):  # the same model as the first arm: copy its numbers
             out.append({**out[0], "arm": arm, "sec": 0.0, "copied": True})
