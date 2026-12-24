@@ -143,11 +143,13 @@ class BaseRepLeafModel(BaseEstimator):
         l2_leaf: Ridge penalty for leaf models and the split gain denominator.
         max_bins: Histogram bins per feature for split search.
         cat_smooth / min_data_per_group / max_cat_threshold: Categorical
-            subset-split guards with LightGBM semantics and defaults:
+            subset-split guards with LightGBM's default values:
             Hessian smoothing of the category sort ratio, minimum node rows
             for a category to be eligible for the left subset, and the cap
             on left-subset size (scanned from both ends of the sorted
-            order). See docs/categorical_features.md.
+            order). ``min_data_per_group`` applies to every single category,
+            which is stricter than in LightGBM; on a small table with
+            categorical columns try 10. See docs/categorical_features.md.
         subsample: Fraction of training rows used by each sampled tree, in
             ``(0, 1]``. Row sampling is active only when
             ``subsample_freq > 0``.

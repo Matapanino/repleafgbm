@@ -7,6 +7,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+### Documentation
+
+- `min_data_per_group` was described as having LightGBM's semantics. It is
+  stricter: every single category needs that many rows in the node. The docs now
+  say so and suggest `min_data_per_group=10` for small tables with categorical
+  columns. No behaviour changes.
+
 ## [1.14.1] - 2026-12-24
 
 Bug-fix release. Public API, defaults, and model format v9 are unchanged. The

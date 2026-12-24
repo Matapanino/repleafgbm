@@ -30,8 +30,7 @@ class Splitter:
             of ordered thresholds. Features with more than ``max_bins``
             categories silently fall back to the ordered treatment.
         cat_smooth / min_data_per_group / max_cat_threshold: Categorical
-            overfitting guards (LightGBM semantics and defaults); see
-            ``BaseSplitBackend.find_best_split``.
+            overfitting guards; see ``BaseSplitBackend.find_best_split``.
     """
 
     def __init__(
