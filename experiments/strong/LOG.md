@@ -728,3 +728,17 @@ The 9 of the 35 new tables where the chosen CatBoost trial or one of our five se
 - **The claim of i2 survives** if four settings against 20 stay below 0 with the 90% interval; if the mean falls by more than half, I say that the limit made it.
 - The patience of slow trials on the other 26 tables stays 100. That favours us a little and is not measured here.
 - My guess: four settings from -4.5 to -3.5.
+
+## j1 read by its rules, 2026-12-24 11:58
+
+37 of 37 cells, no errors, development tables, split 3. `ours#0` equals `S_fn_cat` of f2 in 37 of 37 cells.
+
+- **20 against 20: not good.** -1.48, 90% [-3.80, +1.35], median -1.18, better on 76%. The first setting against 20: -0.78 [-2.14, +0.73], median -0.63, better on 65%.
+  k against k: 1 -3.45, 2 -1.94, 4 -2.09, 8 -1.80.
+- One table makes the interval: visualizing_soil (+53), solved almost perfectly by both; 19 of our 20 settings end at the round limit there, and validation picked our worst kind of tree.
+  With the 1% floor of `verdict_i1.py` 20 against 20 reads -2.19 with a 95% interval of [-4.21, -0.12]. That is not the reading fixed beforehand, so it does not turn the verdict.
+- **Search does not clearly pay**: 20 of ours against our first -0.71 [-2.05, +0.94]. Every drawn setting is worse in the mean than the recipe (+0.2 to +9.3), so the recipe sits well in its space.
+- **The depth-wise guess fails**: `ours#2` beats `ours#0` on 3 of the 5 tables (segment -9.0, eye_movements -2.9, phoneme -0.9; connect_4 +3.0, electricity +1.3).
+  The kill rule of the second idea of the review (a duel of shapes) asked for 1.5% on validation and test on 2 of electricity, eye_movements, churn: only churn does. Not built.
+- `cat_min_group=10` stays for leaf-wise trees by the rule (mean -0.18 on 19 tables), but it is better on 7 only: no real effect here.
+- For the final comparison: a floor, a round limit that nobody touches, and 95% intervals, all fixed beforehand.
