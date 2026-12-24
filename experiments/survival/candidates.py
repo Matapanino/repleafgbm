@@ -196,7 +196,7 @@ def two_head_risk(train_y, train_raw, raw, model: TwoHeads):
     return out
 
 
-__all__ = ["AFT", "CoxMM", "Frailty", "LogLeaf", "Offset", "TwoHeads", "cox_deviance", "two_head_risk"]
+__all__ = ["AFT", "CoxMM", "Cure", "Frailty", "LogLeaf", "Offset", "TwoHeads", "cox_deviance", "expected_rank", "two_head_curves", "two_head_risk"]
 
 
 class Frailty(CoxMM):
@@ -275,3 +275,77 @@ class Offset(BaseObjective):
 
     def transform(self, raw):
         return raw
+
+
+def expected_rank(curves, times, everyone):
+    """Risk of a row from its whole curve: the mean share of rows that outlive it. Rows without an event by the last time
+    share the last places. ``everyone`` is the mean curve of the training rows at the same times."""
+    step = -np.diff(np.c_[np.ones(len(curves)), curves], axis=1)
+    alive = np.r_[1.0, everyone]
+    return step @ (0.5 * (alive[1:] + alive[:-1])) + curves[:, -1] * everyone[-1] / 2
+
+
+class Cure:
+    """Whether and when in one likelihood: S(t|x) = 1 - p(x) + p(x) exp(-L0(t) exp(G(x))), logit p = F.
+
+    Events add log(p f(t)), censored rows log(1 - p + p S(t)). ``q`` is the chance that a row will have the event, given
+    what was seen; with it both parts have simple gradients (EM). After the last event a row is taken to be safe."""
+
+    name, integer_labels, n_classes = "cure", False, 2
+
+    def init_score(self, y, weight=None):
+        t, g = np.unique(np.abs(y), return_inverse=True)
+        n = np.cumsum(np.bincount(g)[::-1])[::-1]
+        never = float(np.prod(1 - np.bincount(g[y > 0], minlength=len(t)) / n))
+        p = np.clip(1 - never, 0.02, 0.98)
+        return np.array([np.log(p / (1 - p)), 0.0])
+
+    def latent(self, y, raw, steps=50):
+        times, group = np.unique(np.abs(y), return_inverse=True)
+        event = y > 0
+        d = np.bincount(group[event], minlength=len(times)).astype(float)
+        after = np.abs(y) >= np.abs(y[event]).max()
+        p = 0.5 * (1 + np.tanh(0.5 * raw[:, 0]))
+        shift = raw[:, 1].max()
+        risk = np.exp(np.maximum(raw[:, 1] - shift, -300))
+        q = np.where(event, 1.0, np.where(after, 0.0, p))
+        for _ in range(steps):
+            at = np.cumsum(np.bincount(group, risk * q, len(times))[::-1])[::-1]
+            jump = np.divide(d, at, out=np.zeros(len(times)), where=d > 0)
+            own = np.cumsum(jump)[group] * risk
+            s = np.exp(-own)
+            new = np.where(event, 1.0, np.where(after, 0.0, p * s / (1 - p + p * s)))
+            done = np.abs(new - q).max() < 1e-6
+            q = new
+            if done:
+                break
+        value = np.log(p[event] * jump[group][event] * risk[event]).sum() - own[event].sum()
+        rest = ~event
+        value += np.log(1 - p[rest] + p[rest] * np.where(after[rest], 0.0, s[rest])).sum()
+        return p, q, own, float(value), times, np.cumsum(jump), shift
+
+    def grad_hess(self, y, raw):
+        p, q, own, *_ = self.latent(y, raw)
+        e = q * own
+        return np.column_stack([p - q, e - (y > 0)]), np.column_stack([np.maximum(p * (1 - p), 1e-12), np.maximum(e, 1e-12)])
+
+    def loss(self, y, raw):
+        return -self.latent(y, raw, 300)[3]
+
+    def curves(self, y, train_raw, raw, times):
+        *_, at, cumulative, shift = self.latent(y, train_raw, 300)
+        own = np.r_[0.0, cumulative][np.searchsorted(at, times, side="right")][None, :] * np.exp(raw[:, 1] - shift)[:, None]
+        p = 0.5 * (1 + np.tanh(0.5 * raw[:, 0]))[:, None]
+        return 1 - p + p * np.exp(-own) * (times < np.abs(y[y > 0]).max())
+
+    def transform(self, raw):
+        return raw
+
+
+def two_head_curves(y, train_raw, raw, model: TwoHeads, times):
+    out = np.zeros((len(raw), len(times)))
+    at = model.prepare(y)[0]
+    where = np.searchsorted(at, times, side="right")
+    for ab, _, jumps, _, _, shift in model._hazards(y, train_raw):
+        out += np.exp(np.clip(raw[:, 0] - shift + ab * raw[:, 1], -300, 300))[:, None] * np.r_[0.0, np.cumsum(jumps)][where][None, :]
+    return np.exp(-out)

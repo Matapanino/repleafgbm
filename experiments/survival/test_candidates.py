@@ -112,3 +112,40 @@ def test_frailty_gradient_is_the_slope_of_its_likelihood_and_zero_is_cox():
         up, down = (m.hazard(y, f + k * d, 0.8, steps=3000)[2] for k in (1, -1))
         assert g[i] == pytest.approx(-(up - down) / 2e-4, abs=2e-2)
     np.testing.assert_allclose(Frailty(0.0).grad_hess(y, f)[0], CoxPH().grad_hess(y, f)[0], atol=1e-9)
+
+
+def test_cure_gradient_is_the_slope_of_its_likelihood():
+    from candidates import Cure
+
+    y, r = data(6, ties=False)
+    raw, m = r.normal(size=(60, 2)), Cure()
+    p, q, own, *_ = m.latent(y, raw, 3000)
+    g = np.column_stack([p - q, q * own - (y > 0)])
+    for i in range(0, 60, 11):
+        for k in (0, 1):
+            d = np.zeros((60, 2))
+            d[i, k] = 1e-4
+            slope = -(m.latent(y, raw + d, 3000)[3] - m.latent(y, raw - d, 3000)[3]) / 2e-4
+            assert g[i, k] == pytest.approx(slope, abs=2e-2)
+
+
+def test_expected_rank_agrees_with_the_order_of_one_dimensional_scores():
+    from candidates import expected_rank
+
+    f, base = np.linspace(-2, 2, 30), np.linspace(0.05, 2, 25)
+    c = np.exp(-base[None, :] * np.exp(f)[:, None])
+    assert (np.diff(expected_rank(c, base, c.mean(0))) > 0).all()
+
+
+def test_two_head_curves_fall_and_equal_cox_without_the_second_head():
+    from candidates import two_head_curves
+
+    from repleafgbm.core.survival import baseline_hazard
+
+    y, r = data(7, ties=False)
+    raw, at = r.normal(size=(60, 2)), np.quantile(np.abs(y), np.linspace(0.1, 0.9, 7))
+    c = two_head_curves(y, raw, raw, TwoHeads(0.8, 8), at)
+    assert (np.diff(c, axis=1) <= 1e-12).all()
+    t, h = baseline_hazard(y, raw[:, 0])
+    cox = np.exp(-np.r_[0.0, h][np.searchsorted(t, at, side="right")][None, :] * np.exp(raw[:, 0])[:, None])
+    np.testing.assert_allclose(two_head_curves(y, raw, raw, TwoHeads(0.0), at), cox, atol=1e-10)

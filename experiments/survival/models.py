@@ -6,7 +6,7 @@ import contextlib
 import numpy as np
 import pandas as pd
 import scoring as S
-from candidates import AFT, CoxMM, Frailty, LogLeaf, Offset, TwoHeads, two_head_risk
+from candidates import AFT, CoxMM, Cure, Frailty, LogLeaf, Offset, TwoHeads, expected_rank, two_head_curves
 
 import repleafgbm.core.booster as booster_module
 import repleafgbm.core.multiclass as multiclass_module
@@ -93,7 +93,8 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
 
 def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     p = {**TREE, **p}
-    model, leaf = TwoHeads(p.pop("s", 0.5)), (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.pop("l2_leaf", 1.0))
+    model = Cure() if p.pop("loss", None) == "cure" else TwoHeads(p.pop("s", 0.5))
+    leaf = (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.pop("l2_leaf", 1.0))
     p.pop("leaf_model")
     F = frame(X, cat)
     train = RepLeafDataset(F.iloc[:ntr], y[:ntr])
@@ -192,7 +193,9 @@ def run(family, p, X, cat, y, ntr, nva, seed):
     tr, va, te = slice(0, ntr), slice(ntr, ntr + nva), slice(ntr + nva, None)
     times = S.horizons(y[tr])
     if family == "two_heads":
-        risk, curves = two_head_risk(y[tr], raw[tr], raw[te], info["model"]), {}
+        m = info["model"]
+        own = [m.curves(y[tr], raw[tr], raw[r], times) if isinstance(m, Cure) else two_head_curves(y[tr], raw[tr], raw[r], m, times) for r in (tr, te)]
+        risk, curves = expected_rank(own[1], times, own[0].mean(0)), dict(own=own[1])
     else:
         risk = raw[te]
         curves = {} if "theta" not in info else dict(frailty=info["objective"].curves(y[tr], raw[tr], raw[te], times))

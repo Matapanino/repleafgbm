@@ -9,7 +9,7 @@ ARMS = dict(
     ridge=("ridge", {}), cox=("repleaf", dict(loss="cox")), mm_log=("repleaf", dict(loss="coxmm", log_leaf=True)),
     mm_log_events=("repleaf", dict(loss="coxmm", log_leaf=True, min_events=5)), power=("repleaf", dict(loss="coxmm", log_leaf=True, power=0.5)),
     aft=("repleaf", dict(loss="aft", noise="normal")), aft_extreme=("repleaf", dict(loss="aft", noise="extreme")),
-    lines=("repleaf", dict(loss="coxmm", log_leaf=True, linear_steps=20)), two=("two_heads", dict(s=0.5, log_leaf=True)),
+    lines=("repleaf", dict(loss="coxmm", log_leaf=True, linear_steps=20)), two=("two_heads", dict(s=0.5, log_leaf=True)), cure=("two_heads", dict(loss="cure")),
     frailty=("repleaf", dict(loss="frailty", log_leaf=True)), start=("repleaf", dict(loss="coxmm", log_leaf=True, start="ridge")),
     start_frailty=("repleaf", dict(loss="frailty", log_leaf=True, start="ridge")),
     xgb_cox=("xgboost", dict(objective="survival:cox")), xgb_aft=("xgboost", dict(objective="survival:aft", aft_loss_distribution="normal", aft_loss_distribution_scale=1.0)),
