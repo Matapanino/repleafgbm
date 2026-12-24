@@ -22,6 +22,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   ([ADR 0016](docs/adr/0016-level-category-sets.md)). Off by default; the model
   format is unchanged.
 
+## [1.14.1] - 2026-12-24
+
+Bug-fix release. Public API, defaults, and model format v9 are unchanged. The
+optional `repleafgbm-native` extension stays at 0.4.0.
+
 ### Fixed
 
 - A numerical feature with no value at all in the training data made every
