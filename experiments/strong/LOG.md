@@ -947,3 +947,19 @@ n1 74 of 74 cells, n2 70 of 70, no errors, read together once. `N_base` equals `
 - What repeats on all four splits is the same three tables: fps_benchmark (-27 to -34), video_transcoding (-11 to -13), auction_verification (-7 to -14). Over the four splits, 21 tables: mean -5.55, median -0.64; without those three -1.23, better on 15 of 21.
 - The sets stay in the recipe: large where categories matter, about nothing elsewhere, no table much worse (worst coil2000_insurance_policies +1.5).
 - **For the claim against CatBoost** this means: the lead of -2.2 on the new tables rests on the sets, and the sets rest on three tables.
+
+## t1 read by its rules, 2026-12-25 01:59: soft labels do not help
+
+36 of 36 cells, no errors, 18 tables where the recipe stops early.
+
+| against the recipe | mean, 95% | median | better on | worst |
+|---|---|---|---|---|
+| half label, half prediction | +0.29 [-1.08, +1.68] | -0.11 | 12 of 18 | sylvine +10.6 |
+| prediction alone | +2.24 [-0.63, +5.19] | +0.29 | 7 of 18 | sylvine +25.6 |
+| mean of the five teachers | -0.10 [-1.12, +0.93] | -0.08 | 13 of 18 | sylvine +5.7 |
+| half the rate | -0.23 [-0.67, +0.22] | -0.06 | 13 of 18 | wilt +1.3 |
+
+- **Neither share passes.** On sylvine and churn the student copies the errors of teachers that saw a fifth less data.
+- *Rows matter there more than anything done to the target*: on sylvine and churn even the mean of five models with 80% of the rows is worse than one with all of them (+6, +2 without the floor). That speaks for using the validation rows (s1), not for more regularisation.
+- *Many of these tables are at their floor*: on heloc, albert, default_credit, numerai28, delays_zurich and Allstate_Claims the half share, the teachers and half the rate all stay within 0.4%.
+  The Fable run had proposed soft labels for exactly these tables. Whatever a single GBDT does to its variance, they do not move.
