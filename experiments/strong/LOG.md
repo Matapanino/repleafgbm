@@ -755,3 +755,25 @@ Read once by `verdict_m1.py m1.jsonl i1.jsonl i2.jsonl`: floor of 1%, one table 
 - An error in any cell stops both until it is fixed. No default changes either way.
 - Against CatBoost: reported, decides nothing.
 - b1 said -2.3 (pairs) and -5.2 (oblivious), carried by a few tables. My guess here: -1.5 and -1.5, and the second may miss the interval.
+
+## k1 read by its rules, 2026-12-24 14:27
+
+74 of 74 cells, no errors, `K_base` equals `S_fn_cat` of f2 in 74 of 74.
+
+- **The corrections do not raise accuracy.** On the tables they touch: exact +0.41, exact2 +0.24, nan -0.10, sets2 +0.14, edges -0.01 (stay: no harm by the rule); mc +0.71 and many +0.58 (dropped).
+  All together (`fixes`) +0.19 [-0.28, +0.67]. I had expected -0.4 on classes from the exact gradient after the line; the wrong sign in the tail is real on toy data and does not matter on these tables.
+- **PASS, two** (a column with two levels becomes a number, so lines and pairs can use it): -0.87 [-1.49, -0.29] on 15 tables, both splits, better on 67%. Carried by SGEMM_GPU, covertype and churn.
+- **PASS, slow** (half the rate, patience 200, 6000 rounds): -0.34 [-0.58, -0.11], both splits, better on 73%; -0.36 without the table at the old limit. CatBoost can do this too, so it is no edge over it.
+- No: charge, sets2_charge, price, imp, noise, flat, clip, d8. price (+0.55) and flat (+0.85) are worse than the recipe beyond their intervals.
+- So the reviews found real errors and none of them explains the gap in two-class tables.
+
+## n1 and n2: do two and slow repeat? Written 2026-12-24 14:27 before launch
+
+`arms_n1.py`: base, two, slow, both, the four harmless corrections (keep), keep with both. n1: 37 development tables on splits 5 and 6, never used. n2: the 35 tables of the second set, splits 3 and 4.
+`verdict_n1.py n1.jsonl n2.jsonl i1.jsonl i2.jsonl`, floor of 1%, read once.
+
+- **two and slow each enter the recipe** if on n1 the 90% interval and both splits are below 0 and more than half of the touched tables improve, and the mean on n2 is below 0.
+  NATICUSdroid does not count for two (it gave the idea). For slow n2 is not untouched: i1 had shown half the rate at the old limit.
+- **The corrections enter only if their mean is below 0 on both table sets.** This is stricter than the rule of k1 (stay unless harmful): what brings nothing should not be carried into the library.
+- `N_base` must equal `S_fn_cat` of i1 on n2. Against CatBoost: reported, not a claim, those tables were read before.
+- My guesses: two -0.6 and -0.5, slow -0.3 and -0.6, keep +0.1.
