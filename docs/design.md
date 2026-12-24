@@ -194,6 +194,14 @@ the finished tree keeps the definitions it uses, so `Tree.apply` can rebuild
 them from raw features. Leaf models and encoders never see these columns. See
 [ADR 0014](adr/0014-split-pairs.md).
 
+## Straight-line steps (experimental)
+
+`linear_steps > 0` lets the booster take small straight-line steps on single raw
+numerical columns before each tree (`core/linear_terms.py`). They change the scores and
+hence the gradients the tree sees; the tree, the splitter, and the leaf models are
+unchanged. Prediction adds one bin lookup per column that has a line. See
+[ADR 0017](adr/0017-linear-steps.md).
+
 ## Multiclass training
 
 Targets with three or more classes use softmax boosting with one tree per

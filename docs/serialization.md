@@ -109,7 +109,10 @@ inside prediction, with the offending file named in the error:
   config. v9 adds leaf-only metadata and the recursive expert bundle. v10 adds
   an optional per-tree `split_pairs` entry (operation, two raw feature indices,
   and weights for each derived split column; covered by
-  tests/test_pair_growth.py). Models using none of these retain their older
+  tests/test_pair_growth.py). v11 adds `linear_terms.npz`, the lines fitted before
+  the trees (round, column, kind of score, slope, and center of every step, and the bin
+  thresholds and scores of the columns they use; covered by
+  tests/test_linear_steps.py). Models using none of these retain their older
   written version.
 - Custom (callable) eval metrics are stored by name only; a reloaded model
   must be handed the metric object again before refitting with eval sets.

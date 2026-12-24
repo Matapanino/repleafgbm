@@ -129,6 +129,8 @@ def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
     if p.pop("lgb_rule", False):  # LightGBM's rule for categories exists for the NumPy scan only
         from cat_rule import lightgbm_rule as rule
         p["split_backend"] = "numpy"
+    if task == "multiclass":
+        p.pop("linear_steps", None)  # the library has no lines for several classes
     if cat.all():  # linear leaves need a numeric column, so a user would pick constant leaves here
         p = {**p, "leaf_model": "constant"}
     m = cls(**{"n_estimators": ROUNDS, "learning_rate": 0.05, "early_stopping_rounds": PATIENCE, "random_state": seed, **p})

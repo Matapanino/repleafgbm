@@ -60,7 +60,8 @@ at 1.0.0.
 
 - The experimental `split_pairs` and `split_pair_keep` parameters (ADR 0014) and
   `grow_policy="oblivious"` (ADR 0015).
-- The experimental `level_cat_subsets` parameter (ADR 0016).
+- The experimental `level_cat_subsets` parameter (ADR 0016) and `linear_steps`
+  parameter (ADR 0017).
 - The experimental MatGBM composition APIs: `leaf_only_features`,
   `leaf_experts`, and the `target_encoding` encoder. (The experimental
   `leaf_model="select"` was removed in 1.14.0 under this rule; ADR 0012.

@@ -312,3 +312,22 @@ def test_the_arms_of_the_final_comparison_run(tmp_path, monkeypatch, task):
     r = {x["arm"]: x for x in rows}
     assert len({x["guess"] for x in rows}) == 1 and rows[0]["guess"] > 0
     assert r["C_best"]["trial"] == r["C_half_refit"]["trial"] and r["C_best"]["test"] != r["C_half_refit"]["test"] and r["E_slow_refit"]["valid"] == r["E_slow"]["valid"]
+
+
+@pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
+def test_the_arms_of_the_library_acceptance_run(tmp_path, monkeypatch, task):
+    import arms_w1
+
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(400, 4))
+    X[:, 3] = rng.integers(0, 4, 400)
+    s = 2 * X[:, 0] + X[:, 1] * X[:, 2] + (X[:, 3] == 1)
+    y = {"regression": s, "binary": (s > 0).astype(float), "multiclass": np.digitize(s, [-0.5, 0.7]).astype(float)}[task]
+    np.savez(tmp_path / "toy.npz", X=X, y=y, cat=np.array([0, 0, 0, 1], bool))
+    monkeypatch.setattr(bench, "DATA", tmp_path)
+    monkeypatch.setattr(bench, "ROUNDS", 25)
+    monkeypatch.setattr(bench, "_DLL", lab.build(tmp_path / "build"))
+    rows = bench.cell(("toy", task, 0, json.loads(json.dumps(arms_w1.ARMS))))
+    assert [r["arm"] for r in rows] == [a for a, *_ in arms_w1.ARMS] and not [r["error"] for r in rows if r.get("error")]
+    r = {x["arm"]: x["test"] for x in rows}
+    assert r["N_nopairs"] != r["N_full"] != r["N_nosets"] and (r["N_nolines"] == r["N_full"]) == (task == "multiclass")

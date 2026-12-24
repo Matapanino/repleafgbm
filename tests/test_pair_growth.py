@@ -117,7 +117,7 @@ def test_save_load_and_pickle_keep_predictions(tmp_path, kind):
     for again in (type(model).load_model(tmp_path / "m"), pickle.loads(pickle.dumps(model))):
         np.testing.assert_array_equal(getattr(again, call)(X), want)
     version = json.loads((tmp_path / "m" / "model_config.json").read_text())["format_version"]
-    assert version == FORMAT_VERSION == 10
+    assert version == 10 < FORMAT_VERSION
 
 
 def test_models_without_pairs_keep_their_format(tmp_path):

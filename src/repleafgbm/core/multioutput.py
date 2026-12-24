@@ -25,6 +25,7 @@ from repleafgbm.backends import make_split_backend
 from repleafgbm.backends.base import BaseSplitBackend
 from repleafgbm.core.booster import BoosterParams, weight_grad_hess
 from repleafgbm.core.leaf_models import BaseLeafModel, LeafValues, _loo_leverages
+from repleafgbm.core.linear_terms import check_linear_steps
 from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.objectives import MultiOutputObjective
 from repleafgbm.core.pair_growth import with_split_pairs
@@ -278,6 +279,7 @@ class MultiOutputBooster:
             Z = None
 
         p = self.params
+        check_linear_steps(p.linear_steps, supported=False)
         if p.early_stopping_rounds is not None and not eval_sets:
             raise ValueError(
                 "early_stopping_rounds requires at least one eval_set to monitor"

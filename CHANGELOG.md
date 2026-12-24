@@ -21,6 +21,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   by all its nodes, instead of cutting the category codes in order
   ([ADR 0016](docs/adr/0016-level-category-sets.md)). Off by default; the model
   format is unchanged.
+- Experimental `linear_steps`: small straight-line steps on single numerical columns
+  before each tree, so that trees need not build straight effects out of splits
+  ([ADR 0017](docs/adr/0017-linear-steps.md)). Off by default. Regression with one
+  target and binary classification only; needs row sampling. Models that use it are
+  saved in format v11; all other models keep their format.
 
 ### Documentation
 

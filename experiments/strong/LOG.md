@@ -1080,3 +1080,32 @@ After b1 to v2, additions to the recipe stop paying: the last arm that passed on
 - *Described, not judged*: both sides without the treatments; our single model against the average of CatBoost's five best trials; by task, size and categories; the plain recipe against the best of 20 LightGBM and XGBoost settings of h1 (split 0).
 
 `arms_final.py`, `verdict_final.py`; two kernels of 25 tables each.
+
+### The library's pairs are not broken (2026-12-25 08:08; from finished runs, nothing new was fitted)
+
+Earlier this file said that pair columns ruin fps_benchmark "in the library only" (+69 / +55%) because the prototype lost only 1-2% there. That compared unlike things: the prototype's arm also had lines. Like with like, on the 21 tables and the two splits that p1 and r1 share:
+
+- `rl_obl_pairs` against the prototype's `S` (pairs, no lines, no category sets): mean +0.11% [-0.67, +0.91]. With category sets in both (`rl_obl_pairs_sets` against `S_cat`): -0.08% [-1.13, +0.98]. **The two implementations agree.**
+- Pairs themselves do the harm on two low-noise tables (fps_benchmark, auction_verification), in both implementations. Lines hide it on fps: with lines the prototype ends at the same place with and without pairs, and worse than the library's plain oblivious trees with category sets (0.23-0.26 against 0.35-0.37).
+
+Where the released version loses to tuned CatBoost, step by step (35 tables, splits 3 and 4, 3000 rounds, no refit on either side; descriptive):
+
+| model | mean | median | better on |
+|---|---|---|---|
+| released defaults | +12.4 | +2.5 | 6 |
+| oblivious trees | +3.5 | +1.0 | 10 |
+| oblivious trees and pairs | +3.0 | -0.25 | 19 |
+| the recipe of the prototype (adds lines and category sets) | -2.6 | -1.1 | 21 |
+
+So the library lacks one part: the lines. Category sets, pairs and oblivious trees are on the research branch.
+
+### w1 and w2: the library with all parts, written 2026-12-25 08:15 before launch
+
+The library now has the missing part: `linear_steps` (ADR 0017), the simplest version of the lines (single columns, before each tree; no lines inside nodes or on pairs). On made-up data it does what the prototype does (regression 0.353 against 0.346-0.349, two classes 0.463 against 0.464, same number of rounds). A first version tied the step to the learning rate and lost most of the gain; the prototype's step is a flat 0.1.
+
+w1: the second table set (35), splits 9 and 10. w2: the development tables (37), splits 11 and 12. Eight arms, 3000 rounds, rate 0.05, no refit. `python3 verdict_w1.py w1.jsonl w2.jsonl`, read once, after both.
+
+- **Question**: `N_full` (oblivious trees, pairs, category sets with 10 rows per category, lines) against `N_shipped` (the released defaults), 72 tables. It pays if the signed-rank test gives p < 0.05 and mean, median and both splits are below zero. Then the bundle goes to main as an opt-in setting with a documented recipe; defaults do not change.
+- **Parts**: each is left out once. A part belongs to the bundle if leaving it out is worse on average and on both splits (lines: tables without multiclass; category sets: tables with categories). This is a choice, not a test, and is reported as such.
+- **Port**: `N_full` equals the prototype (`P_line`) if the mean difference is within 1% and the 95% interval within 2%. Otherwise the difference is looked for before anything goes to main.
+- Every part was chosen on these tables in the prototype, so the size of the gain is optimistic. The unbiased number for the prototype is the final comparison; the library has none yet.

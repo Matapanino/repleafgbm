@@ -180,6 +180,14 @@ class BaseRepLeafModel(BaseEstimator):
             supported by the CUDA split backend.
         split_pair_keep: Share of the pair columns, best split gain first, that
             survives into the next tree's candidates, in ``[0, 1]``.
+        linear_steps: Experimental. Number of straight-line steps taken before
+            each tree (0 = off, the default; 20 is the value that was studied).
+            Each step moves the prediction a little along one raw numerical
+            column, so that trees need not build straight effects out of
+            splits. A line must also lower the loss on the rows the round left
+            out, so ``subsample < 1`` and ``subsample_freq >= 1`` are required.
+            Lines do not appear in feature importances. Regression with one
+            target and binary classification only.
         split_backend: Split kernel implementation: "auto" (compiled Rust
             kernels when the optional ``repleafgbm_native`` extension is
             installed, NumPy otherwise), "numpy", "rust", or "cuda"
@@ -322,6 +330,7 @@ class BaseRepLeafModel(BaseEstimator):
         level_cat_subsets: bool = False,
         split_pairs: float = 0.0,
         split_pair_keep: float = 0.0,
+        linear_steps: int = 0,
     ) -> None:
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
@@ -351,6 +360,7 @@ class BaseRepLeafModel(BaseEstimator):
         self.colsample_bytree = colsample_bytree
         self.split_pairs = split_pairs
         self.split_pair_keep = split_pair_keep
+        self.linear_steps = linear_steps
         self.split_backend = split_backend
         self.early_stopping_rounds = early_stopping_rounds
         self.eval_metric = eval_metric
@@ -452,6 +462,7 @@ class BaseRepLeafModel(BaseEstimator):
             colsample_bytree=self.colsample_bytree,
             split_pairs=self.split_pairs,
             split_pair_keep=self.split_pair_keep,
+            linear_steps=self.linear_steps,
             random_state=self.random_state,
             split_backend=split_backend,
             early_stopping_rounds=self.early_stopping_rounds,
