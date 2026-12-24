@@ -893,7 +893,7 @@ Isolated, read-only, no view of each other: four Opus 5.6 (port of the category 
 - [R] *The final comparison would pass with a chance of about 0.65* (signed-rank, 50 tables, two splits) if the truth is what the new tables show, and with far less if it is -1.2. More tables help, more splits hardly.
 - *A perfect choice among our own settings moves the median table by 0.3%.* Both advisers on the typical table say independently: no room left for one more switch on a single model with 60% of the rows. Room may be in averages, in the validation rows (a quarter of all labels, used for one integer), and in models trained across tables.
 - [R] *Pairs: with or without, chosen by validation*: library, oblivious -0.77 -> -2.18 (p = 0.001), leaf-wise -1.01 -> -2.03. Validation sees the harm of the pairs. It costs two fits.
-- The docstring of `Tree.left_categories` says that unseen categories go right, ADR 0016 says left. To be checked and corrected.
+- The docstring of `Tree.left_categories` says that unseen categories go right, ADR 0016 says left. Checked on a small table: they go where missing values go, so the ADR is right. The docstring is corrected here and goes to main with the next documentation change.
 
 **Not taken up**: a pretrained in-context model as a starting point (both name it as the largest reserve). The gain would belong to that model, not to a GBDT. A charge per splittable node for pair columns: waits for s1.
 
