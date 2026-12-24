@@ -14,13 +14,15 @@ import arms_f1
 import arms_f2
 import arms_i1
 import arms_j1
+import arms_s1
+import arms_t1
 import bench
 import lab
 import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1, arms_c2, arms_d1, arms_e1, arms_e2, arms_f1, arms_f2, arms_i1, arms_j1], ids=["w1", "w2", "w3", "b1", "c1", "c2", "d1", "e1", "e2", "f1", "f2", "i1", "j1"])
+@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1, arms_c2, arms_d1, arms_e1, arms_e2, arms_f1, arms_f2, arms_i1, arms_j1, arms_s1], ids=["w1", "w2", "w3", "b1", "c1", "c2", "d1", "e1", "e2", "f1", "f2", "i1", "j1", "s1"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     rng = np.random.default_rng(1)
@@ -94,6 +96,101 @@ def test_team_arms_reuse_fits_and_choose_on_validation_only(monkeypatch):
     y2[ntr + nva:] = 1e6
     raw, _, extra = bench.fit_team(None, y2, *args[1:], dict(members=members, how="weights"))
     assert extra["weights"] == out["weights"][1]
+
+
+def _spy(monkeypatch, best=9):
+    """A trainer that records the rows it was given (column 0 is the row number) and predicts the mean training label."""
+    calls = []
+
+    def fake(X, y, cat, a, b, task, k, seed, p):
+        calls.append(dict(train=X[:a, 0].astype(int), stop=X[a:a + b, 0].astype(int), rest=X[a + b:, 0].astype(int), y=y.copy(), seed=seed, p=p))
+        return np.full((len(X) - a, 1), y[:a].mean()) + X[a:, :1] * 1e-6, p.get("rounds", best)
+
+    monkeypatch.setattr(bench, "fit_lab", fake)
+    bench._FITS.clear()
+    return calls
+
+
+def _rows(n=100, task="regression"):
+    r = np.random.default_rng(0)
+    y = r.normal(size=n) if task == "regression" else (r.random(n) < 0.2).astype(float)
+    return np.column_stack([np.arange(n), r.normal(size=n)]), y
+
+
+def test_a_plain_bag_changes_only_the_seed(monkeypatch):
+    calls = _spy(monkeypatch)
+    X, y = _rows()
+    raw, _, extra = bench.fit_bag(X, y, None, 60, 20, "regression", 1, 3, dict(members=[["lab", {}]], k=3))
+    assert [c["seed"] for c in calls] == [3, 103, 203] and extra["member_rounds"] == [9, 9, 9]
+    assert all((c["train"] == np.arange(60)).all() for c in calls) and raw.shape == (40, 1)
+    bench.fit_bag(X, y, None, 60, 20, "regression", 1, 3, dict(members=[["lab", {}]], k=2))
+    assert len(calls) == 3  # the smaller bag is part of the larger one
+
+
+@pytest.mark.parametrize("task", ["regression", "binary"])
+def test_a_rotated_bag_uses_every_labelled_row_and_no_test_row(monkeypatch, task):
+    calls = _spy(monkeypatch)
+    X, y = _rows(task=task)
+    y[80:] = np.nan  # a test label that reached a fit would show in the prediction
+    raw, *_ = bench.fit_bag(X, y, None, 60, 20, task, 1, 3, dict(members=[["lab", {}]], k=4, rotate=1))
+    assert (calls[0]["train"] == np.arange(60)).all() and (calls[0]["stop"] == np.arange(60, 80)).all()
+    assert sorted(np.concatenate([c["stop"] for c in calls])) == list(range(80))
+    for c in calls:
+        assert len(c["train"]) == 60 and not set(c["train"]) & set(c["stop"]) and (c["rest"] == np.arange(80, 100)).all()
+    if task == "binary":
+        assert np.ptp([y[c["stop"]].sum() for c in calls[1:]]) <= 1
+    assert np.isfinite(raw).all() and np.allclose(raw[:20, 0], y[:60].mean() + np.arange(60, 80) * 1e-6)
+    assert np.allclose(raw[20:, 0], np.mean([y[c["train"]].mean() for c in calls]) + np.arange(80, 100) * 1e-6)
+
+
+def test_a_refit_sees_the_validation_rows_and_reports_the_first_model_on_them(monkeypatch):
+    calls = _spy(monkeypatch)
+    X, y = _rows()
+    y[80:] = np.nan
+    raw, last, extra = bench.fit_refit(X, y, None, 60, 20, "regression", 1, 3, dict(member=["lab", {}], stretch=1.2))
+    assert (calls[1]["train"] == np.arange(80)).all() and calls[1]["p"] == dict(rounds=11, patience=12) and extra["asked"] == last == 11
+    assert np.allclose(raw[:20, 0], y[:60].mean() + np.arange(60, 80) * 1e-6) and np.allclose(raw[20:, 0], y[:80].mean() + np.arange(80, 100) * 1e-6)
+
+
+@pytest.mark.parametrize("task", ["regression", "binary"])
+def test_a_student_never_learns_from_its_own_label_through_the_teacher(monkeypatch, task):
+    X, y = _rows(task=task)
+    y[80:] = np.nan
+    arm = dict(member=["lab", {}], folds=5, share=0.5)
+    seen = []
+    for flip in (False, True):
+        calls = _spy(monkeypatch)
+        z = y.copy()
+        z[7] = z[7] + 5 if flip and task == "regression" else 1 - z[7] if flip else z[7]
+        blocks = bench.parts(np.arange(60), y, task, 5, 3)
+        monkeypatch.setattr(bench, "parts", lambda *a, **k: blocks)
+        bench.fit_student(X, z, None, 60, 20, task, 1, 3, arm)
+        monkeypatch.undo()
+        assert len(calls) == 6 and all(not set(c["train"]) & set(b) for c, b in zip(calls, blocks))
+        assert all(np.isnan(c["y"][len(c["train"]) + 20:]).all() for c in calls[:5])
+        assert np.array_equal(calls[5]["y"][60:80], y[60:80])  # validation labels stay as they are
+        seen.append(calls[5]["y"][7] - 0.5 * z[7])
+    assert seen[0] == pytest.approx(seen[1], rel=1e-9)
+
+
+@pytest.mark.parametrize("task", ["regression", "binary"])
+def test_soft_label_arms_run(tmp_path, monkeypatch, task):
+    test_every_arm_runs(tmp_path, monkeypatch, task, arms_t1)
+
+
+@pytest.mark.parametrize("family", ["lab", "catboost"])
+@pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
+def test_a_refit_keeps_its_last_rounds_with_the_real_trainers(tmp_path, monkeypatch, family, task):
+    r = np.random.default_rng(2)
+    X = r.normal(size=(400, 4))
+    s = X[:, 0] + X[:, 1] * X[:, 2] + 0.5 * r.normal(size=400)
+    y = {"regression": s, "binary": (s > 0).astype(float), "multiclass": np.digitize(s, [-0.5, 0.7]).astype(float)}[task]
+    monkeypatch.setattr(bench, "WORK", tmp_path)
+    monkeypatch.setattr(bench, "ROUNDS", 60)
+    monkeypatch.setattr(bench, "_DLL", lab.build(tmp_path / "build"))
+    bench._FITS.clear()
+    raw, last, extra = bench.fit_refit(X, y, np.zeros(4, bool), 240, 80, task, 3 if task == "multiclass" else 1, 0, dict(member=[family, dict(arms_s1.BASE if family == "lab" else {})], stretch=1.2))
+    assert last >= 0.9 * extra["asked"] and np.isfinite(raw).all() and len(raw) == 160
 
 
 def _fragile_cell(job):

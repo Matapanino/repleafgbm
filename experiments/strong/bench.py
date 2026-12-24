@@ -226,6 +226,87 @@ def fit_team(X, y, cat, ntr, nva, task, k, seed, p):
     return sum(a * r for a, r in zip(w, raws)), int(np.dot(w, its)), dict(weights=[round(float(a), 3) for a in w])
 
 
+def member_fit(X, y, cat, ntr, nva, task, k, seed, member, tag=None):
+    """Fit ``[family, params]``; a model fitted before in this cell comes from the store. ``tag`` names rows or labels that differ from the cell's own."""
+    key = json.dumps([member, seed] + ([tag] if tag else []), sort_keys=True)
+    if key not in _FITS:
+        family, params = member
+        raw, it, *_ = RIVALS.get(family, fit_lab)(X, y, cat, ntr, nva, task, k, seed, resolve(params, task))
+        _FITS[key] = raw, it
+    return _FITS[key]
+
+
+def parts(rows, y, task, n_parts, seed):
+    """Split row numbers into ``n_parts`` blocks of equal size, stratified for classes."""
+    r = np.random.default_rng(seed + 31)
+    rows = r.permutation(rows)
+    if task != "regression":
+        rows = rows[np.argsort(y[rows], kind="stable")]
+    return [np.sort(rows[q::n_parts]) for q in range(n_parts)]
+
+
+def fit_bag(X, y, cat, ntr, nva, task, k, seed, p):
+    """Average ``k`` models with seeds ``seed + 100 b``; member b uses ``members[b % len]``.
+
+    ``rotate``: member 0 is the plain model. Every other member holds out one block of the training rows, stops on it, and trains on the rest and on
+    the validation rows, so all labelled rows are used and every member still trains on about as many rows as before.
+    """
+    n, bags, members = len(y), int(p["k"]), p["members"]
+    blocks = parts(np.arange(ntr), y, task, bags - 1, seed) if p.get("rotate") else []
+    tests, its = [], []
+    for b in range(bags):
+        member, s = members[b % len(members)], seed + 100 * b
+        if b and blocks:
+            held = blocks[b - 1]
+            ix = np.concatenate([np.setdiff1d(np.arange(ntr + nva), held), held, np.arange(ntr + nva, n)])
+            raw, it = member_fit(X[ix], y[ix], cat, ntr + nva - len(held), len(held), task, k, s, member, f"block {b} of {bags - 1}, {seed}")
+            raw = np.vstack([np.full((nva, raw.shape[1]), np.nan), raw[len(held):]])
+        else:
+            raw, it = member_fit(X, y, cat, ntr, nva, task, k, s, member)
+        tests.append(raw)
+        its.append(it)
+    # Validation rows are training rows for the rotated members, so only the plain model may be scored on them.
+    valid = tests[0][:nva] if blocks else np.mean([r[:nva] for r in tests], 0)
+    return np.vstack([valid, np.mean([r[nva:] for r in tests], 0)]), int(np.mean(its)), dict(member_rounds=[int(i) for i in its])
+
+
+def fit_refit(X, y, cat, ntr, nva, task, k, seed, p):
+    """One model on training and validation rows together, ``stretch`` times the rounds the plain model stopped at."""
+    first, it = member_fit(X, y, cat, ntr, nva, task, k, seed, p["member"])
+    family, params = p["member"]
+    rounds = max(int(round(p["stretch"] * it)), 1)
+    stop = {"iterations": rounds, "od_wait": rounds + 1} if family == "catboost" else {"rounds": rounds, "patience": rounds + 1}
+    # The rows to stop on are copies of training rows: their loss falls until the end, so the last round is kept.
+    ix = np.concatenate([np.arange(ntr + nva), np.arange(ntr, len(y))])
+    raw, last = member_fit(X[ix], y[ix], cat, ntr + nva, nva, task, k, seed, [family, {**params, **stop}], "refit")
+    return np.vstack([first[:nva], raw[nva:]]), last, dict(asked=rounds)
+
+
+def fit_student(X, y, cat, ntr, nva, task, k, seed, p):
+    """Train on ``(1 - share) y + share t``, t = the prediction of a model that did not see the row. ``share=None`` returns the mean of those teachers."""
+    if task == "multiclass":
+        raise ValueError("soft labels are not defined for several classes")
+    n, folds, inv = len(y), int(p["folds"]), (lambda r: r) if task == "regression" else (lambda r: 1 / (1 + np.exp(-r)))
+    soft, teachers = np.array(y, dtype=np.float64), []
+    for q, held in enumerate(parts(np.arange(ntr), y, task, folds, seed)):
+        keep = np.setdiff1d(np.arange(ntr), held)
+        ix = np.concatenate([keep, np.arange(ntr, ntr + nva), held, np.arange(ntr + nva, n)])
+        hidden = y[ix].copy()
+        hidden[len(keep) + nva:] = np.nan
+        raw, _ = member_fit(X[ix], hidden, cat, len(keep), nva, task, k, seed, p["member"], f"teacher {q} of {folds}")
+        soft[held] = inv(raw[nva:nva + len(held), 0])
+        teachers.append(np.vstack([raw[:nva], raw[nva + len(held):]]))
+    if p["share"] is None:
+        return np.mean(teachers, 0), 0, {}
+    target = y.astype(np.float64).copy()
+    target[:ntr] = (1 - p["share"]) * target[:ntr] + p["share"] * soft[:ntr]
+    raw, it = member_fit(X, target, cat, ntr, nva, task, k, seed, p["member"], f"student {p['share']} of {folds}")
+    return raw, it, {}
+
+
+WRAPPERS = {"team": fit_team, "bag": fit_bag, "refit": fit_refit, "student": fit_student}
+
+
 def resolve(params, task):
     """Arm parameters may hold per-task overrides under ``@regression`` / ``@class``."""
     p = {a: b for a, b in params.items() if not a.startswith("@")}
@@ -262,7 +343,7 @@ def cell(job):
             out.append({**out[0], "arm": arm, "sec": 0.0, "copied": True})
             continue
         try:
-            fn = fit_team if family == "team" else RIVALS.get(family, fit_lab)
+            fn = WRAPPERS.get(family) or RIVALS.get(family, fit_lab)
             raw, it, *extra = fn(X, y, cat, ntr, nva, task, k, seed, resolve(params, task))
             _FITS[json.dumps([[family, params], seed], sort_keys=True)] = raw, it
             v, _ = score(task, y[ntr:ntr + nva], raw[:nva])

@@ -863,7 +863,8 @@ q1 = the 19 development tables with categories, q2 = the 21 of the second set, s
   The port has a median of about 0. The difference sits on small tables: credit_approval (-7.8 in the prototype, +1.3 in the port on oblivious trees), Marketing_Campaign (-4.1, +0.2), splice (-4.7, +0.1), kr_vs_kp (-4.1, -1.1). r1 asks why.
 - With the default guard of 100 rows the option does great harm on small tables (auction_verification +465%, kr_vs_kp +112% on oblivious trees). If it ever ships, it needs its own guard.
 
-**The pattern of today.** Pairs, oblivious growth, the guard of 10 rows and the category sets as ported all fail in the same way: a very large gain on 2 to 4 low-noise tables with strong interactions, and about nothing on the median table.
+**The pattern of today.** Pairs, oblivious growth, the guard of 10 rows and the category sets as ported all fail in the same way: a very large gain on 2 to 4 tables, and about nothing on the median table.
+(Corrected later the same evening: I had written that these are always the same low-noise tables. For the pairs they are others: naval, polish and SDSS17 win, while fps, auction and video lose.)
 None of these four moves the median table by more than 0.7% (pairs on leaf-wise trees -0.66, oblivious -0.59, the other two -0.14 or less in size). So single parts will not pass a rule that asks for the typical table, and the lead over CatBoost rests on the same few tables.
 Next: stop shipping parts one by one. Read n1 and n2, freeze the recipe, and judge it as a whole in the final comparison.
 
@@ -876,3 +877,43 @@ A diagnosis, not a test for adoption. i1 measured the prototype with lines on sp
 - Only `S_fn_cat` against `S_full_node` broad: the sets need the lines. Then the port waits for the lines.
 - Neither broad: the gain of i1 on small tables was luck of the splits, and the size I gave for the sets is too large.
 - My guess: the third, in part. Four of the five small tables have fewer than 3200 rows.
+
+## Five `claude -p` runs on the points where I was stuck, 2026-12-24 22:14 to 22:45
+
+Isolated, read-only, no view of each other: four Opus 5.6 (port of the category sets, harm of pairs, typical table, final comparison) and one Fable 5.2 (typical table, the same question). The 50 kept-back tables and n1 were not in the material. What I recomputed from the raw rows is marked [R].
+
+**Errors in my own summary that they had to work around**
+- "Bagging over folds" and "averaging two shapes" stood on the list of things that lost on real tables. **Both were measured on toy data only**, and the fold bag never used the validation rows for training. Averages of separately trained models have never been measured on a real table.
+- fps, auction and video lose with pairs, they do not win.
+
+**What holds**
+- [R] *The whole lead over CatBoost on the 35 new tables comes from the category sets*: without them +0.17, with them -2.23. On the development tables the same sets do nothing: 13 tables change, mean -0.28, median +0.03, better on 6.
+  Development and new tables together (72, the first with one split): recipe against 20 trials -1.62, 95% [-2.97, -0.26], median -0.74, better on 45. The -2.2 was read on the tables that made me add the sets, so -1 to -1.6 is the honest size.
+- [R] So "the port loses the gain" has a simpler reading: the gain on small tables may never have been there. r1 decides. One real difference in the code: the prototype may put all eligible categories against the rare rest, the port may not (`limit = present.size - 1`).
+- [R] *The final comparison would pass with a chance of about 0.65* (signed-rank, 50 tables, two splits) if the truth is what the new tables show, and with far less if it is -1.2. More tables help, more splits hardly.
+- *A perfect choice among our own settings moves the median table by 0.3%.* Both advisers on the typical table say independently: no room left for one more switch on a single model with 60% of the rows. Room may be in averages, in the validation rows (a quarter of all labels, used for one integer), and in models trained across tables.
+- [R] *Pairs: with or without, chosen by validation*: library, oblivious -0.77 -> -2.18 (p = 0.001), leaf-wise -1.01 -> -2.03. Validation sees the harm of the pairs. It costs two fits.
+- The docstring of `Tree.left_categories` says that unseen categories go right, ADR 0016 says left. To be checked and corrected.
+
+**Not taken up**: a pretrained in-context model as a starting point (both name it as the largest reserve). The gain would belong to that model, not to a GBDT. A charge per splittable node for pair columns: waits for s1.
+
+## s1: averages, all labelled rows, and the choice about pairs, with the same for CatBoost. Written 2026-12-24 22:50 before launch
+
+`arms_s1.py`, 37 development tables, splits 7 and 8 (new). Every bag has four members and costs four fits. `turn` = member 0 is the plain model; the other three each hold out a third of the training rows to stop on and train on everything else, validation rows included, so each sees about as many rows as before.
+`mix` = recipe, recipe without pairs, leaf-wise trees with linear leaves, recipe. `refit` = one model on training and validation rows with 1.2 times the rounds (1.2 is a guess, the same for both sides). CatBoost = its tuned defaults (`cat_td`), which are as good as its defaults on validation.
+`verdict_s1.py s1.jsonl t1.jsonl`, floor 1%, one table one vote.
+
+- **A step pays** if the signed-rank p is below 0.05, mean and median are below 0, and both splits are below 0.
+- bag4 against base: do averages pay at all? mix4 and turn4 against bag4: does variety, or do the additional rows, pay beyond seeds at equal cost? race against bag2: is choosing about the pairs worth more than averaging the same number of fits?
+- **It is a lead only if we gain more than CatBoost from the same step** (difference of the two gains, same test). Otherwise it raises the level of both, and may become a convenience of the library, but never a claim against a CatBoost that was not given the same.
+- If neither mix4 nor turn4 beats bag4 and bag4 gives less than 0.3 in the median, the road of combining models is closed.
+- My guesses (median): bag4 -0.5, mix -0.2 beyond that, turn -0.4 beyond that, refit -0.6, race 0.0 (mean -1), and CatBoost gains about the same.
+
+## t1: soft labels. Written 2026-12-24 22:50 before launch
+
+Idea of the Fable run, the only one that stays a single model under the old protocol. `arms_t1.py` on the 18 development tables (`splits_early.json`) with two classes or regression where the recipe stopped before round 400 in k1; splits 7 and 8.
+Five models, each blind to a fifth of the training rows, predict that fifth. The student trains on half label, half prediction (`half`) or on the prediction alone (`full`). Validation labels stay as they are.
+
+- **A share passes** if its signed-rank p is below 0.025 (two candidates), mean, median and both splits are below 0, and it beats `D_slow` in the mean: otherwise it is one more way to buy what half the rate gives.
+- `D_teachers`, the mean of the five teachers, is read beside it: if it is better than the student, averaging does the work and the student only compresses it.
+- My guess: half -0.2, not enough to pass.
