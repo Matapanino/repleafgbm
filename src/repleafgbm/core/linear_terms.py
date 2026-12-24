@@ -20,6 +20,7 @@ from repleafgbm.backends import make_split_backend
 from repleafgbm.backends.base import BaseSplitBackend, _as_host
 from repleafgbm.backends.numpy_backend import NumPySplitBackend
 from repleafgbm.core.histogram import bin_features, compute_bin_thresholds
+from repleafgbm.core.objectives import BaseObjective, Quantile
 
 if TYPE_CHECKING:
     from repleafgbm.core.booster import BoosterParams
@@ -137,7 +138,12 @@ class LinearSteps:
         m = len(self.features)
         #: Scores of all candidates, (2 * m, width): values first, then ranks.
         self._scores = np.zeros((2 * m, self._width), dtype=np.float64)
+        #: Group of every bin for the test of straightness; missing values have their own.
+        self._groups = np.full((m, self._width), _GROUPS, dtype=np.int64)
         for j in range(m):
+            count = np.bincount(self._codes[j], minlength=self._n_bins[j] + 1)[: self._n_bins[j]]
+            middle = (np.cumsum(count) - count / 2) / max(count.sum(), 1)
+            self._groups[j, : self._n_bins[j]] = np.minimum(_GROUPS * middle, _GROUPS - 1)
             value, rank = _bin_scores(X_raw[:, self.features[j]], self._codes[j], self._n_bins[j])
             self._scores[j, : len(value)] = value
             self._scores[m + j, : len(rank)] = rank
@@ -169,7 +175,7 @@ class LinearSteps:
             return np.zeros(n, dtype=np.float64)
         g_sum = float(grad[rows].sum())
         used = hess > 0
-        noise = float(np.mean(grad[used] ** 2 / hess[used]))
+        noise = float((grad[used] ** 2).sum() / hess[used].sum())
         g_in, h_in = self._sums(rows, grad, hess)
         g_out, h_out = self._sums(np.flatnonzero(~inside), grad, hess)
 
@@ -184,12 +190,14 @@ class LinearSteps:
         cross: dict[int, np.ndarray] = {}
         h_moved: np.ndarray | None = None  # what the steps so far added to the gradient
 
-        for s in range(self.n_steps):
+        first, taken = True, 0
+        while taken < self.n_steps:
             size = np.where(alive[live], spread[live] + self.l2, 1.0)
             gain = np.where(alive[live], product[live] ** 2 / size, 0.0)
-            if s == 0 and len(live) > MAX_LIVE:
+            if first and len(live) > MAX_LIVE:
                 order = np.argsort(-gain, kind="stable")[:MAX_LIVE]
                 live, gain = live[order], gain[order]
+            first = False
             best = int(np.argmax(gain))
             if not gain[best] > 0:
                 break
@@ -206,12 +214,13 @@ class LinearSteps:
             slope = -product[c] / (spread[c] + self.l2)
             effect = slope * (S[c] - center[c])
             change = float((g_j_out * effect + 0.5 * h_out[j] * effect * effect).sum())
-            explained, n_groups = _explained(g_j, h_in[j], self._n_bins[j], g_sum, h_sum)
+            explained, n_groups = _explained(g_j, h_in[j], self._groups[j], g_sum, h_sum)
             beyond_luck = explained - (n_groups - 1) * noise
             straight = gain[best] - noise >= MIN_STRAIGHT_SHARE * beyond_luck
             if not straight or not change < 0:
                 alive[c] = False
                 continue
+            taken += 1
             f = int(self.features[j])
             if f not in terms.thresholds:
                 terms.thresholds[f] = self._thresholds[j]
@@ -223,12 +232,11 @@ class LinearSteps:
             # The Hessian is held during a round, so the products move by known amounts.
             if c not in cross:
                 weights = np.where(inside, h_line, 0.0)
-                cross[c] = np.zeros(len(live))
-                for q, other in enumerate(live):
-                    sums = np.bincount(
-                        self._codes[other % m], weights=weights, minlength=self._width
-                    )
-                    cross[c][q] = (sums * S[other]).sum()
+                columns, column = np.unique(live % m, return_inverse=True)
+                per_bin = np.stack(
+                    [np.bincount(self._codes[q], weights, self._width) for q in columns]
+                )
+                cross[c] = (per_bin[column] * S[live]).sum(1)
             product[live] += slope * cross[c]
         return self.move(terms, round_, self._codes)
 
@@ -241,13 +249,10 @@ class LinearSteps:
 
 
 def _explained(
-    g_bins: np.ndarray, h_bins: np.ndarray, n_bins: int, g_sum: float, h_sum: float
+    g_bins: np.ndarray, h_bins: np.ndarray, group: np.ndarray, g_sum: float, h_sum: float
 ) -> tuple[float, int]:
-    """Gain of cutting a column into a few groups of bins, and how many groups hold rows."""
-    width = min(n_bins, _GROUPS)
-    # Missing values, in the bin after the last one, are a group of their own.
-    group = np.append(np.arange(n_bins) * width // n_bins, _GROUPS)
-    g, h = (np.bincount(group, b[: n_bins + 1], _GROUPS + 1) for b in (g_bins, h_bins))
+    """Gain of cutting a column into groups of about equally many rows, and the groups in use."""
+    g, h = (np.bincount(group, b, _GROUPS + 1) for b in (g_bins, h_bins))
     held = h > 1e-9
     return float((g[held] ** 2 / h[held]).sum() - g_sum * g_sum / h_sum), int(held.sum())
 
@@ -278,11 +283,17 @@ def _bin_scores(
     return value, rank
 
 
-def make_linear_steps(dataset: RepLeafDataset, params: BoosterParams) -> LinearSteps | None:
+def make_linear_steps(
+    dataset: RepLeafDataset, params: BoosterParams, objective: BaseObjective
+) -> LinearSteps | None:
     """The line steps of a single-output fit, or None when ``linear_steps`` is 0."""
     check_linear_steps(params.linear_steps)
     if params.linear_steps == 0:
         return None
+    if isinstance(objective, Quantile):
+        # Its Hessian of 1 is a convention, so neither the size of a step nor the check
+        # on the rows left out says anything about the pinball loss.
+        raise NotImplementedError("linear_steps does not support the quantile loss")
     if not (params.subsample < 1.0 and params.subsample_freq > 0):
         raise ValueError(
             "linear_steps checks every line on the rows a round leaves out; "

@@ -34,10 +34,13 @@ little for classification, and one table with almost no noise (visualizing_soil)
   of the bin (cut at 5), or the normal score of its rank. It reads nothing that a split
   could not read. Trees can undo any part of it, values beyond the training range get
   the effect of the last bin, and a missing value counts as an average row.
-- Two checks refuse a line. It must carry 85% of what eight groups of the column's bins
-  explain, less what they explain by luck; otherwise the effect is bent or stepped and is
-  left to the trees. And the whole line must lower the loss on the training rows
-  outside the round's sample. `linear_steps` therefore requires row sampling.
+- Two checks refuse a line. It must carry 85% of what eight groups of about equally many
+  rows of the column explain, less what they explain by luck; otherwise the effect is bent
+  or stepped and is left to the trees. And the whole line must lower the loss, as the
+  round's gradients and Hessians describe it, on the training rows outside the round's
+  sample. `linear_steps` therefore requires row sampling. Refused lines do not count
+  towards `k`.
+- Lines ignore `colsample_bytree`: every numerical column is a candidate in every round.
 - The sums per bin come from the histogram kernel of the split backend, which NumPy and
   Rust compute bit for bit alike; everything after them is one NumPy function. Both
   backends therefore give the same lines. The Hessian is held within a round, so each
@@ -45,7 +48,9 @@ little for classification, and one table with almost no noise (visualizing_soil)
   was 7% (5,000 rows, 500 columns), 19% (100,000 rows, 30 columns), and 24% (8,000 rows,
   50 columns).
 - Regression with one target and binary classification only. Other fits raise
-  `NotImplementedError`.
+  `NotImplementedError`, and so does the quantile loss: its Hessian is a convention, so the
+  size of a step and the check on the other rows would mean nothing. In a review, lines
+  under that loss raised it on those rows in half of the rounds.
 - Models with lines write format v11 and `linear_terms.npz`. All others keep their format.
   `linear_steps=0` is bit-for-bit the previous behaviour.
 

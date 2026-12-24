@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pickle
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -259,3 +260,167 @@ def test_unsupported_settings_say_so():
         RepLeafClassifier(**KW, **ROWS, linear_steps=5).fit(X, np.arange(200) % 3)
     with pytest.raises(NotImplementedError, match="linear_steps"):
         RepLeafRegressor(**KW, **ROWS, linear_steps=5).fit(X, np.column_stack([y, -y]))
+
+
+# ------------------------------------------------------------------ found by review
+
+
+def _skewed(n=4000, seed=0):
+    rng = np.random.default_rng(seed)
+    X = np.floor(4 * rng.lognormal(size=(n, 4)))  # three quarters of the rows in a few of the bins
+    truth = (X > np.median(X, axis=0)).sum(1).astype(float)
+    return X, truth, truth + 0.3 * rng.normal(size=n)
+
+
+def test_a_step_inside_the_crowded_bins_of_a_skewed_column_is_left_to_the_trees():
+    X, _, y = _skewed()
+    terms = LinearTerms()
+    _steps(X, n_steps=20, rate=0.1, l2=1.0).step(0, -y, np.ones(4000), np.arange(3200), terms)
+    assert terms.n_terms == 0
+
+
+@pytest.mark.parametrize("sigma", [1.0, 2.0])
+def test_uneven_weights_do_not_hide_a_line(sigma):
+    taken = 0
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        X, w = rng.normal(size=(1000, 1)), rng.lognormal(0.0, sigma, 1000)
+        y = 0.3 * X[:, 0] + rng.normal(size=1000)
+        terms = LinearTerms()
+        _steps(X, l2=1.0).step(0, -w * y, w, np.arange(800), terms)
+        taken += terms.n_terms
+    assert taken >= (28 if sigma == 1.0 else 14)
+
+
+def test_refused_columns_do_not_use_up_the_steps():
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(3000, 13))
+    y = 1.5 * np.abs(X[:, :12] + 0.5).sum(1) + 0.4 * X[:, 12] + 0.1 * rng.normal(size=3000)
+    terms = LinearTerms()
+    _steps(X, l2=1.0).step(0, -y, np.ones(3000), np.arange(2400), terms)
+    assert terms.n_terms == 1  # several bent columns promise more and are refused first
+
+
+def test_quantile_loss_is_refused():
+    X, y = _data()
+    with pytest.raises(NotImplementedError, match="quantile"):
+        RepLeafRegressor(objective="quantile", linear_steps=5, **ROWS, **KW).fit(X, y)
+
+
+def _reference(X, y, h, inside, n_steps, rate, l2):
+    """The whole round written out row by row, with nothing kept between two steps."""
+    n, m = X.shape
+    X_bin = np.column_stack([np.unique(X[:, j], return_inverse=True)[1] for j in range(m)])
+    lines = []
+    for j in range(m):
+        z = np.clip((X[:, j] - X[:, j].mean()) / X[:, j].std(), -5, 5)
+        count = np.bincount(X_bin[:, j])
+        share = (np.cumsum(count) - count / 2) / n
+        lines.append((j, 0, z))
+        lines.append((j, 1, np.array([NormalDist().inv_cdf(p) for p in share])[X_bin[:, j]]))
+    lines.sort(key=lambda line: line[1])
+    F, noise, dead, first = np.zeros(n), None, set(), None
+    w = h * inside
+    path = []
+    while len(path) < n_steps:
+        g = h * (F - y)
+        noise = (g**2).sum() / h.sum() if noise is None else noise
+        found = []
+        for key, (j, _, s) in enumerate(lines):
+            c = s - (w @ s) / w.sum()
+            product, size = (g * inside) @ c, w @ c**2 + l2
+            found.append((product**2 / size, -key, -product / size, c, j))
+        if first is None:
+            first = {-f[1] for f in sorted(found, key=lambda f: (-f[0], -f[1]))[:32]}
+        alive = [f for f in found if -f[1] in first - dead]
+        if not alive:
+            break
+        gain, key, slope, c, j = max(alive, key=lambda f: (f[0], f[1]))
+        d = slope * c
+        out = ~inside
+        count = np.bincount(X_bin[:, j])
+        group = np.floor(8 * (np.cumsum(count) - count / 2) / n)[X_bin[:, j]]
+        parts = [group == k for k in np.unique(group[inside])]
+        explained = sum((g * inside)[p].sum() ** 2 / w[p].sum() for p in parts)
+        explained -= (g * inside).sum() ** 2 / w.sum() + (len(parts) - 1) * noise
+        if gain - noise < 0.85 * explained or (g[out] @ d[out] + 0.5 * h[out] @ d[out] ** 2) >= 0:
+            dead.add(-key)
+            continue
+        F = F + rate * d
+        path.append((j, -key >= m))
+    return F, path
+
+
+@pytest.mark.parametrize("l2, column", [(0.0, 0), (50.0, 1)])
+def test_the_penalty_counts_when_columns_are_compared(l2, column):
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(1250, 2))
+    X[rng.permutation(1250)[62:], 0] = np.nan  # a strong line that few rows speak for
+    y = 1.6 * np.nan_to_num(X[:, 0]) + 0.3 * X[:, 1]
+    terms = LinearTerms()
+    _steps(X, l2=l2).step(0, -y, np.ones(1250), np.arange(1000), terms)
+    assert terms.feature == [column]
+
+
+@pytest.mark.parametrize("seed, l2", [(0, 4.0), (1, 0.0), (2, 12.0), (3, 30.0)])
+def test_a_round_equals_the_written_out_reference(seed, l2):
+    rng = np.random.default_rng(seed)
+    n, m = 400, 24  # 48 candidates, more than the 32 that are kept
+    X = np.round(rng.normal(size=(n, m)), 1)
+    X[:, 3] = np.floor(3 * rng.lognormal(size=n))
+    y = X[:, :8] @ rng.normal(size=8) + np.abs(X[:, 9]) + 0.3 * rng.normal(size=n)
+    h = rng.uniform(0.2, 2.0, n)
+    inside = rng.permutation(n) < 320
+    F, path = _reference(X, y, h, inside, 12, 0.3, l2)
+    terms = LinearTerms()
+    rows = np.flatnonzero(inside)
+    move = _steps(X, n_steps=12, rate=0.3, l2=l2).step(0, -h * y, h, rows, terms)
+    assert len(path) > 3 and terms.feature == [j for j, _ in path]
+    assert [bool(k) for k in terms.kind] == [k for _, k in path]
+    np.testing.assert_allclose(move, F, atol=1e-9)
+
+
+def test_the_tree_is_grown_on_what_the_lines_left():
+    """Tree and lines must not explain the same thing twice, and both must see the weights."""
+    X, y = _data()
+    w = np.random.default_rng(1).uniform(0.1, 3.0, len(y))
+    m = RepLeafRegressor(linear_steps=20, **ROWS, **{**KW, "n_estimators": 1}, learning_rate=1.0)
+    m.fit(X, y, sample_weight=w)
+    line = m.booster_.linear_terms_.predict(X, 1)
+    residual = y - np.average(y, weights=w) - line
+    tree = m.predict(X) - np.average(y, weights=w) - line
+    # Newton leaves: in every leaf the tree step is the shrunken weighted mean residual.
+    from repleafgbm.core.sampling import TreeSampler
+
+    rows = TreeSampler(len(y), 4, 0.8, 1, 1.0, 42).rows(0)
+    for value in np.unique(np.round(tree, 9)):
+        leaf = np.intersect1d(np.flatnonzero(np.abs(tree - value) < 1e-8), rows)
+        assert value == pytest.approx(w[leaf] @ residual[leaf] / (w[leaf].sum() + 1.0), abs=1e-8)
+
+
+def test_leaf_only_and_categorical_columns_get_no_line_and_the_right_columns_do():
+    X, y = _data()
+    frame = pd.DataFrame(X, columns=list("abcd"))
+    frame.insert(0, "only_leaf", X[:, 0] + X[:, 1])
+    frame.insert(1, "kind", np.where(X[:, 3] > 0, "u", "v"))
+    kw = {**KW, **ROWS, "leaf_model": "embedded_linear"}
+    m = RepLeafRegressor(linear_steps=20, leaf_only_features=["only_leaf"], **kw).fit(frame, y)
+    names = np.asarray(m.routing_feature_names_)
+    used = {str(names[f]) for f in m.booster_.linear_terms_.feature}
+    assert {"a", "b"} <= used <= {"a", "b", "c", "d"}
+
+
+def test_settings_survive_loading_and_max_bins_is_used(tmp_path):
+    X, y = _data()
+    m = RepLeafRegressor(linear_steps=7, max_bins=16, **ROWS, **KW).fit(X, y)
+    assert max(len(t) for t in m.booster_.linear_terms_.thresholds.values()) == 15
+    m.save_model(tmp_path / "m")
+    assert RepLeafRegressor.load_model(tmp_path / "m").linear_steps == 7
+
+
+def test_a_booster_pickled_before_lines_existed_still_predicts():
+    X, y = _data()
+    m = RepLeafRegressor(**KW).fit(X, y)
+    expected = m.predict(X)
+    del m.booster_.__dict__["linear_terms_"]
+    np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict(X), expected)

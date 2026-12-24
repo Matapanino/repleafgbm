@@ -107,6 +107,9 @@ class Booster:
     already-fitted (frozen) encoder, a leaf model, and an objective.
     """
 
+    #: Lines fitted before the trees; None without ``linear_steps`` and in older pickles.
+    linear_terms_: LinearTerms | None = None
+
     def __init__(self, params: BoosterParams, objective: BaseObjective) -> None:
         self.params = params
         self.objective = objective
@@ -199,7 +202,7 @@ class Booster:
                 eval_sets=eval_sets,
                 eval_metric=eval_metric,
                 profiler=profiler,
-                lines=make_linear_steps(dataset, p),
+                lines=make_linear_steps(dataset, p, self.objective),
             )
         finally:
             leaf_model.fit_backend = None

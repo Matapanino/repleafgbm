@@ -186,8 +186,9 @@ class BaseRepLeafModel(BaseEstimator):
             column, so that trees need not build straight effects out of
             splits. A line must also lower the loss on the rows the round left
             out, so ``subsample < 1`` and ``subsample_freq >= 1`` are required.
-            Lines do not appear in feature importances. Regression with one
-            target and binary classification only.
+            Lines do not appear in feature importances, and ``colsample_bytree``
+            does not apply to them. Regression with one target (any loss but
+            quantile) and binary classification only.
         split_backend: Split kernel implementation: "auto" (compiled Rust
             kernels when the optional ``repleafgbm_native`` extension is
             installed, NumPy otherwise), "numpy", "rust", or "cuda"
