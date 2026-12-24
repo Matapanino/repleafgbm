@@ -1037,3 +1037,28 @@ The log link counts as ours only as far as CatBoost gains less from it. If `V_no
   Regression -7.2, two classes -2.6, several classes +5.4 (wall_robot_navigation alone: +62% of a loss close to zero). The final comparison on the 50 tables kept back is still the one that decides.
 - *Refit is no edge*: ours minus CatBoost's gain is -0.8 [-2.3, +0.7], median 0.0.
 - The recipe is now `S_fn_cat` + half the rate + refit. v1 and v2 (pairs that do not hurt, lines in leaves, log link, names) are the open part.
+
+## v1 and v2 read together by their rules, 2026-12-25 08:00: one pass, no gain over CatBoost from it; the recipe is at the end of this line
+
+70 and 74 cells, no errors. Against `V_base`, 1% floor, one table one vote. Only `V_log` meets its rule; everything else fails.
+
+| arm | mean, 95% | median | better on | verdict |
+|---|---|---|---|---|
+| `V_nopair` | +1.8 [+0.3, +3.4] | +0.39 | 19 of 72 | control: pairs carry the recipe |
+| `V_charge` | +1.2 [+0.3, +2.1] | -0.04 | 38 | fails |
+| `V_honest` (per level) | +0.05 [-0.6, +0.6] | 0.00 | 32 | fails |
+| `V_run` (running sum) | -0.2 [-1.2, +0.8] | +0.12 | 23 | fails |
+| `V_leaf` | -0.1 [-0.5, +0.3] | 0.00 | 33 | fails (naval -2 / -3, sarcos 0) |
+| `V_clip` | 0.0 [-0.3, +0.4] | -0.04 | 39 | no effect |
+| `V_line` / `V_nonode` | +0.6 / +0.5 [0.0, +1.1] | +0.13 / +0.05 | 25 / 24 | **lines inside nodes stay** (soil +16, fps) |
+| `V_two` | -0.4 [-1.0, +0.2] | -0.25 | 20 of 30 | fails (2 of 5 named, 4 asked) |
+| `V_two_sums` against `V_two` | | | 2 of 6 tables | counting columns are not built |
+| `V_names` | +3.5 [+1.1, +5.9] | +1.19 | 12 of 48 | fails, harmful (sylvine +39) |
+| `V_log` | -4.5 [-10.7, +2.1] | -0.26 | 9 of 16 | passes by its named tables: video -28 / -23, fps -17 / -19 |
+
+- **My premise about pairs was wrong for the recipe.** The harm of pair columns on fps_benchmark was measured in the *library* (+69 / +55%); in the prototype leaving them out changes fps by -1 / -2%. Only auction_verification is hurt in both (-16 / -39%). Checking the pair split on unsampled rows recovers half to all of that one table and nothing else.
+- **The log link is no edge.** Chosen by validation loss on the 16 tables with a positive target: ours -5.4 [-11.2, +0.7], CatBoost -6.3 [-15.4, +3.8], difference +0.9. auction_verification swings between +60 and -69 with the split. Worth a line in the documentation, not a feature.
+- Choosing any of these parts by validation loss gains at most 0.7% besides the log link.
+- Side reading, not a test of the goal: the recipe against one CatBoost setting (`C_td`, no search) -5.1 [-7.1, -3.2], better on 62 of 72; new tables -5.7, development tables -4.7. The harder comparison is the one in u1 (best of 20, both refitted): -3.0.
+
+After b1 to v2, additions to the recipe stop paying: the last arm that passed on accuracy and is not shared with CatBoost was the category sets. **The recipe is frozen here**: `S_fn_cat` + half the rate + refit. Next: the port to the library and the final comparison on the tables kept back.
