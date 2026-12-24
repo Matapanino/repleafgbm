@@ -1020,3 +1020,20 @@ Rules. An arm passes if (a) signed-rank p < 0.05, mean < 0, median < 0 and every
 fps_benchmark and auction_verification by 15% (all four pair arms); naval_propulsion_plant and sarcos by 3% (`V_leaf`); two of video_transcoding, auction_verification, SGEMM_GPU by 3% (`V_names`); two of video_transcoding, auction_verification, fps_benchmark by 10% (`V_log`); four of the five tables above by 2% (`V_two`).
 `V_nopair` cannot pass alone (pairs carry other tables): it is the control that says how much there is to save. A pair arm must also stay within 3% of the base on naval_propulsion_plant, polish_companies_bankruptcy and SDSS17.
 The log link counts as ours only as far as CatBoost gains less from it. If `V_nonode` is not worse than the base (mean below +0.3, 95% interval below +1), lines inside nodes are not ported to the library. If `V_two_sums` beats `V_two` by 2% on both splits of three of six tables, counting columns (m of n) are built; otherwise not.
+
+## u1 read by its rules, 2026-12-25 04:54: refit passes everywhere, and the recipe beats the tuned CatBoost on equal terms
+
+70 of 70 cells, no errors. Both checks hold: `C_tuned` repeats i1/i2 and `E_base` repeats `S_fn_cat` in 70 of 70 cells. No refit lost rounds.
+
+| comparison (35 tables, splits 3 and 4) | mean, 95% | median | p | better on | verdict |
+|---|---|---|---|---|---|
+| recipe with half the rate: refit against not | **-5.41 [-8.15, -2.59]** | -2.86 | < 0.0001 | 31 | **enters the recipe** |
+| **ours against the best of 20 CatBoost trials, both with half the rate and refit** | **-3.03 [-5.98, +0.00]** | -0.96 | 0.011 | 22 | **a win by the rule** |
+| library with its defaults: refit against not | **-5.28 [-8.13, -2.34]** | -1.97 | < 0.0001 | 30 | **goes to the library** |
+| CatBoost's best trial: refit against not | -4.43 [-6.58, -2.24] | -2.20 | < 0.0001 | 29 | |
+| library with refit against CatBoost with refit | +9.63 [-1.14, +21.58] | +2.12 | 0.0007 | 7 | the gap of the library stays |
+
+- *What the win is worth*: one setting of ours against the best of 20, equal rows and rounds. The 95% interval ends at 0.00, 13 of 35 tables go the other way, and these tables had a part in two choices (category sets, half the rate). Without the floor -3.2; without the three best and three worst tables -2.1.
+  Regression -7.2, two classes -2.6, several classes +5.4 (wall_robot_navigation alone: +62% of a loss close to zero). The final comparison on the 50 tables kept back is still the one that decides.
+- *Refit is no edge*: ours minus CatBoost's gain is -0.8 [-2.3, +0.7], median 0.0.
+- The recipe is now `S_fn_cat` + half the rate + refit. v1 and v2 (pairs that do not hurt, lines in leaves, log link, names) are the open part.
