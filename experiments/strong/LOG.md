@@ -963,3 +963,20 @@ n1 74 of 74 cells, n2 70 of 70, no errors, read together once. `N_base` equals `
 - *Rows matter there more than anything done to the target*: on sylvine and churn even the mean of five models with 80% of the rows is worse than one with all of them (+6, +2 without the floor). That speaks for using the validation rows (s1), not for more regularisation.
 - *Many of these tables are at their floor*: on heloc, albert, default_credit, numerai28, delays_zurich and Allstate_Claims the half share, the teachers and half the rate all stay within 0.4%.
   The Fable run had proposed soft labels for exactly these tables. Whatever a single GBDT does to its variance, they do not move.
+
+## s1 read by its rules, 2026-12-25 02:06: refitting on all rows is the largest broad gain so far, and CatBoost gains as much
+
+74 of 74 cells, no errors, 37 development tables, splits 7 and 8. Recomputed from the raw rows without the floor: same signs.
+
+| treatment | ours: mean, 95% | median | better on | CatBoost: mean | median | ours minus CatBoost's |
+|---|---|---|---|---|---|---|
+| mean of 4 models (`bag4`) | -0.68 [-0.99, -0.36] | -0.44 | 33 of 37 | -1.46 | -1.05 | **+0.79 [+0.28, +1.32]** |
+| 4 models that take turns with the validation rows (`turn4`), against `bag4` | -1.61 [-2.20, -1.03] | -1.16 | 32 of 37 | -1.63 | -1.06 | +0.81 [+0.31, +1.32] (against one model) |
+| one model refitted on training + validation rows (`refit`) | **-2.62 [-3.59, -1.63]** | -1.62 | 33 of 37 | -2.35 | -1.95 | -0.27 [-1.11, +0.57] |
+
+- **By the rule there is no lead in any of them.** CatBoost gains more than we do from averaging and the same from the rows.
+- **`refit` is the one to keep**: against `turn4` the difference is -0.46 without the floor, median +0.07, at two fits instead of four. The rows give the gain, not the averaging.
+- `mix4` (four different settings) does not beat `bag4` by the rule (mean +0.14, visualizing_soil +16.4). `mixturn4` neither beats `turn4`.
+- Choosing with the validation rows whether to use the pair columns (`race`) does not carry over from the library to the prototype: -0.15 [-0.37, +0.06], better on 8 of 37. Leaving the pairs out costs +1.82 [+0.67, +2.98]. The pairs stay, always on.
+- Level on these tables, which the recipe was built on, against one CatBoost setting with the same treatment: -3.99 as they are, -3.23 `bag4`, -3.21 `turn4`, -4.26 [-6.26, -2.21] `refit`. Not a result for tables we have not used.
+- What follows: `refit` belongs in the recipe and in the final comparison, **for both sides**. It has to be confirmed on the second table set together with half the rate.
