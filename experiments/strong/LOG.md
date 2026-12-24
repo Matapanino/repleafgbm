@@ -742,3 +742,16 @@ The 9 of the 35 new tables where the chosen CatBoost trial or one of our five se
   The kill rule of the second idea of the review (a duel of shapes) asked for 1.5% on validation and test on 2 of electricity, eye_movements, churn: only churn does. Not built.
 - `cat_min_group=10` stays for leaf-wise trees by the rule (mean -0.18 on 19 tables), but it is better on 7 only: no real effect here.
 - For the final comparison: a floor, a round limit that nobody touches, and 95% intervals, all fixed beforehand.
+
+## m1: may the two library features go to main? Written 2026-12-24 13:40 before launch
+
+What is on this branch in `src/` (`split_pairs`, `grow_policy="oblivious"`) was measured with the library's own code only in b1: the development tables, nearly all on one split.
+`arms_m1.py` runs that code on the 35 tables of the second set, splits 3 and 4. No library arm has ever been fitted there. Six arms, no CatBoost: i1 and i2 hold its 20 trials.
+Read once by `verdict_m1.py m1.jsonl i1.jsonl i2.jsonl`: floor of 1%, one table one vote, **95% t interval**.
+
+- A comparison **holds** if the interval is below 0, the mean is below 0 on both splits, and more than half of the tables improve.
+- **`split_pairs` goes to main** (opt-in, default off) if `rl_obl_pairs` against `rl_obl` holds and `rl_const_pairs` against `rl_const` is below 0 in the mean.
+- **`oblivious` goes to main** (opt-in) if `rl_obl` against `rl_sym` holds. If not, it leaves `src/` and stays in the research trainer.
+- An error in any cell stops both until it is fixed. No default changes either way.
+- Against CatBoost: reported, decides nothing.
+- b1 said -2.3 (pairs) and -5.2 (oblivious), carried by a few tables. My guess here: -1.5 and -1.5, and the second may miss the interval.
