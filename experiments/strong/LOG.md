@@ -777,3 +777,15 @@ Read once by `verdict_m1.py m1.jsonl i1.jsonl i2.jsonl`: floor of 1%, one table 
 - **The corrections enter only if their mean is below 0 on both table sets.** This is stricter than the rule of k1 (stay unless harmful): what brings nothing should not be carried into the library.
 - `N_base` must equal `S_fn_cat` of i1 on n2. Against CatBoost: reported, not a claim, those tables were read before.
 - My guesses: two -0.6 and -0.5, slow -0.3 and -0.6, keep +0.1.
+
+## p1: may level_cat_subsets go to main? Written 2026-12-24 14:42 before launch
+
+The level sets are now in the library (branch feat/level-category-sets, ADR 0016, merged here). The port differs from the prototype in one thing that may matter: the prototype's
+symmetric trees have no minimum number of rows per leaf at all, while `symmetric` in the library lets one node veto a set. So the -3.95 of i1 was measured on trees that main does not have.
+`arms_p1.py`: 8 arms on the 21 tables of the second set with categories (`dev2_cat.json`), splits 5 and 6, never fitted by anything. `verdict_p1.py p1.jsonl`, floor of 1%, 95% t interval, read once.
+
+- **It goes to main for `symmetric`** if `rl_sym_sets` against `rl_sym` holds: interval below 0, both splits below 0, more than half of the tables better.
+- If only `rl_obl_sets` against `rl_obl` holds, it goes in together with `oblivious`, provided m1 lets that in. If neither holds, it stays on the branch.
+- The arms with the default guard of 100 rows per category are read for the documentation: does the feature do anything out of the box?
+- The tables are the ones that confirmed the idea; only the splits and the code are new. A pass says that the port works, not that the effect is larger than i1 said.
+- My guesses: symmetric -2, oblivious -3, with 100 rows about half of it.

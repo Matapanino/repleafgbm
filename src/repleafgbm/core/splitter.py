@@ -32,6 +32,8 @@ class Splitter:
         cat_smooth / min_data_per_group / max_cat_threshold: Categorical
             overfitting guards (LightGBM semantics and defaults); see
             ``BaseSplitBackend.find_best_split``.
+        level_cat_subsets: Let :meth:`find_best_level_split` choose category sets
+            too. Off, it cuts the codes of categorical features in order.
     """
 
     def __init__(
@@ -45,6 +47,7 @@ class Splitter:
         cat_smooth: float = 10.0,
         min_data_per_group: int = 100,
         max_cat_threshold: int = 32,
+        level_cat_subsets: bool = False,
         profiler: PhaseProfiler | None = None,
     ) -> None:
         self.min_samples_leaf = min_samples_leaf
@@ -52,6 +55,7 @@ class Splitter:
         self.cat_smooth = cat_smooth
         self.min_data_per_group = min_data_per_group
         self.max_cat_threshold = max_cat_threshold
+        self.level_cat_subsets = level_cat_subsets
         self.backend = backend or NumPySplitBackend()
         #: Optional per-phase profiler (None disables timing; see core.profiling).
         self._profiler = profiler
@@ -198,8 +202,8 @@ class Splitter:
 
     def find_best_level_split(
         self, hists: list[np.ndarray], require_all: bool = True
-    ) -> tuple[int, int] | None:
-        """Shared ``(feature, bin)`` for one symmetric-tree level (host-side).
+    ) -> tuple[int, int | np.ndarray] | None:
+        """Shared ``(feature, cut)`` for one symmetric-tree level (host-side).
 
         Maximizes the summed per-node gain across ``hists`` (one histogram per
         node at the level); see
@@ -220,21 +224,27 @@ class Splitter:
                 self.min_samples_leaf,
                 self.l2,
                 require_all,
+                categorical_mask=(
+                    self.is_categorical[features] if self.level_cat_subsets else None
+                ),
+                cat_smooth=self.cat_smooth,
+                min_data_per_group=self.min_data_per_group,
+                max_cat_threshold=self.max_cat_threshold,
             )
             if choice is None or self._all_features_active():
                 return choice
             return int(features[choice[0]]), choice[1]
 
     def split_at(
-        self, hist: np.ndarray, feature: int, bin_: int
+        self, hist: np.ndarray, feature: int, cut: int | np.ndarray
     ) -> SplitCandidate:
-        """Per-node SplitCandidate at a fixed numeric ``(feature, bin)``.
+        """Per-node SplitCandidate at a fixed ``(feature, cut)``.
 
         Symmetric growth applies a level's shared rule to every node; see
         :func:`~repleafgbm.backends.numpy_backend.split_at`.
         """
         return _nb.split_at(
-            _as_host(hist), feature, bin_, self.n_bins_per_feature, self.l2
+            _as_host(hist), feature, cut, self.n_bins_per_feature, self.l2
         )
 
     def threshold_value(self, split: SplitCandidate) -> float:

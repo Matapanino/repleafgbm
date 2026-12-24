@@ -16,6 +16,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 - Experimental `grow_policy="oblivious"`: one shared split per level, like
   `"symmetric"`, but a node that cannot take the split skips the level instead of
   vetoing it ([ADR 0015](docs/adr/0015-oblivious-growth.md)).
+- Experimental `level_cat_subsets` for `grow_policy="symmetric"`: a level may
+  split a categorical feature into two sets of categories, chosen once and shared
+  by all its nodes, instead of cutting the category codes in order
+  ([ADR 0016](docs/adr/0016-level-category-sets.md)). Off by default; the model
+  format is unchanged.
 
 ### Fixed
 

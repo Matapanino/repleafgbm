@@ -42,6 +42,13 @@ and where it is going.
   ineligible for the left subset and implicitly go right), and
   `max_cat_threshold=32` (left-subset size cap; the bidirectional scan lets
   the small side sit on either end of the sorted order).
+- **Symmetric trees** (`grow_policy="symmetric"`) cut the codes in order by
+  default. `level_cat_subsets=True` (experimental,
+  [ADR 0016](adr/0016-level-category-sets.md)) gives each level one subset split
+  shared by all its nodes. The guards above then count the rows of the whole
+  level. A column with fewer than two categories of `min_data_per_group` rows is
+  not split at all, although an ordered cut would have been possible, so lower
+  the guard on small tables. The other growth policies ignore the option.
 - **Missing values and unseen categories → NaN**, and NaN always routes left
   in native training (subset splits included: missing joins the left subset
   during search). Categories seen at fit time but not in a node's left

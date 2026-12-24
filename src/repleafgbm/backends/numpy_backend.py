@@ -287,56 +287,127 @@ def find_best_level_split(
     min_samples_leaf: int,
     l2: float,
     require_all: bool = True,
-) -> tuple[int, int] | None:
-    """Single ``(feature, bin)`` for one level of a symmetric (oblivious) tree.
+    categorical_mask: np.ndarray | None = None,
+    cat_smooth: float = 10.0,
+    min_data_per_group: int = 100,
+    max_cat_threshold: int = 32,
+) -> tuple[int, int | np.ndarray] | None:
+    """Single ``(feature, cut)`` for one level of a symmetric (oblivious) tree.
 
     Every node at the level must split on the *same* rule, so the chosen
-    ``(feature, bin)`` maximizes the **sum** of per-node Newton gains across all
+    ``(feature, cut)`` maximizes the **sum** of per-node Newton gains across all
     ``hists`` — gain is nonlinear (``G^2 / (H + l2)``), so histograms cannot be
     summed but gains can. A candidate counts only where it is valid
     (``min_samples_leaf`` satisfied) at *every* node: each node's ``gain`` is -inf
     at its invalid candidates, so summing propagates -inf to any candidate invalid
     anywhere, keeping the tree complete (all level nodes split on one rule, or none
-    do). Returns ``(feature, bin)`` of the max summed gain, or None if none has
+    do). Returns the ``(feature, cut)`` of the max summed gain, or None if none has
     positive summed gain. Tie-break: lowest feature then lowest bin (row-major
     argmax), matching :meth:`NumPySplitBackend.find_best_split`.
 
+    ``cut`` is a bin index: bins up to it go left. Features in ``categorical_mask``
+    get a category set instead (:func:`_best_level_set`), and ``cut`` is then the
+    sorted array of codes that go left. Without a mask the codes of a categorical
+    feature are cut in order like any other bins.
+
     With ``require_all=False`` a node where the candidate is invalid adds zero
     instead: it will sit this level out (``grow_policy="oblivious"``).
-
-    Numeric/ordered-threshold scan only: categorical features are scanned as
-    ordered thresholds here (no gradient-sorted subset splits) in v0.
     """
     summed: np.ndarray | None = None
+    totals: list[tuple[float, float, float, float]] = []
     for hist in hists:
-        gain, _, _, _ = _numeric_split_table(
+        gain, _, _, node_totals = _numeric_split_table(
             hist, n_bins_per_feature, min_samples_leaf, l2
         )
         if not require_all:
             gain = np.where(np.isneginf(gain), 0.0, gain)
         summed = gain.copy() if summed is None else summed + gain
+        totals.append(node_totals)
     if summed is None:
         return None
+    if categorical_mask is not None:
+        summed[categorical_mask] = -np.inf
     best_flat = int(np.argmax(summed))
-    if float(summed.flat[best_flat]) <= 1e-12:
+    best_gain = float(summed.flat[best_flat])
+    best: tuple[int, int | np.ndarray] | None = None
+    if best_gain > 1e-12:
+        f, c = divmod(best_flat, summed.shape[1])
+        best = int(f), int(c)
+    if categorical_mask is not None:
+        for f in np.flatnonzero(categorical_mask):
+            found = _best_level_set(
+                hists, int(f), int(n_bins_per_feature[f]), totals, min_samples_leaf, l2,
+                cat_smooth, min_data_per_group, max_cat_threshold, require_all,
+            )
+            if found is not None and (best is None or found[0] > best_gain):
+                best_gain, best = found[0], (int(f), found[1])
+    return best
+
+
+def _best_level_set(
+    hists: list[np.ndarray],
+    feature: int,
+    n_bins: int,
+    totals: list[tuple[float, float, float, float]],
+    min_samples_leaf: int,
+    l2: float,
+    cat_smooth: float,
+    min_data_per_group: int,
+    max_cat_threshold: int,
+    require_all: bool = True,
+) -> tuple[float, np.ndarray] | None:
+    """Best set of categories for a whole level: ``(summed gain, sorted codes)``.
+
+    The level version of :meth:`NumPySplitBackend._best_categorical_split`, with the
+    same limits and the same missing-left rule; for a level of one node both choose
+    the same set. Categories are ordered (and counted against
+    ``min_data_per_group``) by their statistics summed over the nodes, while each
+    prefix of that order is scored by the sum of the nodes' own gains.
+    """
+    cells = np.stack([hist[feature, : n_bins + 1] for hist in hists])  # (nodes, bins, 3)
+    pooled = cells[:, :n_bins].sum(axis=0)
+    present = np.flatnonzero(pooled[:, 2] >= max(min_data_per_group, 1))
+    limit = min(present.size - 1, max_cat_threshold)
+    if limit < 1:
         return None
-    f, c = divmod(best_flat, summed.shape[1])
-    return int(f), int(c)
+    ratio = pooled[present, 0] / (pooled[present, 1] + cat_smooth)
+    order = present[np.argsort(ratio, kind="stable")]
+    g_total, h_total, n_total, parent_score = np.array(totals).T[:, :, None]  # (nodes, 1) each
+
+    best: tuple[float, np.ndarray] | None = None
+    for direction in (order, order[::-1]):
+        left = np.cumsum(cells[:, direction[:limit]], axis=1) + cells[:, n_bins:]
+        left_g, left_h, left_n = left[:, :, 0], left[:, :, 1], left[:, :, 2]
+        valid = (left_n >= min_samples_leaf) & (n_total - left_n >= min_samples_leaf)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            gain = (
+                _leaf_score(left_g, left_h, l2)
+                + _leaf_score(g_total - left_g, h_total - left_h, l2)
+                - parent_score
+            )
+        # -inf at one node keeps its -inf in the sum: the level drops that prefix.
+        # Without require_all that node adds zero and sits the level out.
+        invalid = -np.inf if require_all else 0.0
+        summed = np.where(valid & np.isfinite(gain), gain, invalid).sum(axis=0)
+        c = int(np.argmax(summed))
+        if summed[c] > 1e-12 and (best is None or summed[c] > best[0]):
+            best = float(summed[c]), np.sort(direction[: c + 1]).astype(np.int64)
+    return best
 
 
 def split_at(
     hist: np.ndarray,
     feature: int,
-    bin_: int,
+    cut: int | np.ndarray,
     n_bins_per_feature: np.ndarray,
     l2: float,
 ) -> SplitCandidate:
-    """SplitCandidate for a fixed numeric ``(feature, bin)`` on one node.
+    """SplitCandidate for a fixed ``(feature, cut)`` on one node.
 
-    Symmetric growth applies the level's shared ``(feature, bin)`` to every node;
+    Symmetric growth applies the level's shared ``(feature, cut)`` to every node;
     this recovers that node's own child counts and gain (the latter stored for
-    feature importance). Bins ``0..bin_`` plus the missing bin go left, matching
-    the cumulative-sum convention in :func:`_numeric_split_table` and the v0
+    feature importance). Bins ``0..cut`` (or the codes in ``cut`` when it is a
+    category set) plus the missing bin go left, matching the scans and the v0
     missing-left rule. Validity (``min_samples_leaf``) was already decided for the
     whole level by :func:`find_best_level_split`; the gain here is descriptive
     only (it may be <= 0 for an individual node), except that -inf marks a side
@@ -347,10 +418,11 @@ def split_at(
     g_total = float(g[feature].sum())
     h_total = float(h[feature].sum())
     n_total = float(n[feature].sum())
-    left_g = float(g[feature, : bin_ + 1].sum()) + float(g[feature, nb])
-    left_h = float(h[feature, : bin_ + 1].sum()) + float(h[feature, nb])
-    left_n = float(n[feature, : bin_ + 1].sum()) + float(n[feature, nb])
-
+    is_set = isinstance(cut, np.ndarray)
+    left = cut if is_set else slice(cut + 1)
+    left_g = float(g[feature, left].sum()) + float(g[feature, nb])
+    left_h = float(h[feature, left].sum()) + float(h[feature, nb])
+    left_n = float(n[feature, left].sum()) + float(n[feature, nb])
     right_h = h_total - left_h
     if min(left_h, right_h) + l2 > 0:
         gain = (
@@ -362,8 +434,9 @@ def split_at(
         gain = -np.inf
     return SplitCandidate(
         feature=int(feature),
-        bin=int(bin_),
+        bin=-1 if is_set else int(cut),
         gain=float(gain),
         n_left=int(left_n),
         n_right=int(n_total - left_n),
+        left_categories=cut if is_set else None,
     )

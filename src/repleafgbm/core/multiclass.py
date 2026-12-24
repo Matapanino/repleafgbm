@@ -117,6 +117,7 @@ class MulticlassBooster:
             cat_smooth=p.cat_smooth,
             min_data_per_group=p.min_data_per_group,
             max_cat_threshold=p.max_cat_threshold,
+            level_cat_subsets=p.level_cat_subsets,
             profiler=profiler,
         )
         self.split_backend_ = splitter.backend

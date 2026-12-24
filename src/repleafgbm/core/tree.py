@@ -275,8 +275,9 @@ class TreeGrower:
     * ``"symmetric"``: CatBoost-style oblivious trees — every node at a level
       shares one ``(feature, threshold)`` chosen to maximize the *summed*
       per-node gain, giving a complete tree with up to ``2**max_depth`` leaves
-      and strong implicit regularization. Numeric/ordered splits and scalar
-      targets only in v0 (see :meth:`_grow_symmetric`).
+      and strong implicit regularization. Scalar targets only; categorical codes
+      are cut in order unless the splitter's ``level_cat_subsets`` lets a level
+      share a category set instead (see :meth:`_grow_symmetric`).
     * ``"oblivious"`` (experimental): like ``symmetric``, but a node that the
       shared split would leave with fewer than ``min_samples_leaf`` rows on a
       side skips that level instead of vetoing the split for every node.
@@ -487,15 +488,14 @@ class TreeGrower:
     ) -> tuple[Tree, list[np.ndarray]]:
         """CatBoost-style oblivious growth: one shared split per level.
 
-        Each level picks the single ``(feature, bin)`` maximizing the summed
+        Each level picks the single ``(feature, cut)`` maximizing the summed
         per-node gain (host-side :meth:`Splitter.find_best_level_split`) and
         applies it to *every* node, doubling the level. A candidate must be valid
         at all nodes, so growth is all-or-none per level and the tree stays
-        complete (up to ``2**max_depth`` leaves). Under ``"oblivious"`` a node
-        where the shared split is invalid is carried to the next level unsplit,
-        and a node too small to split at all stays a leaf. v0 limitations: scalar targets
-        only (multi-output raises), and numeric/ordered-threshold splits only
-        (categorical features route as ordered thresholds, no subset splits).
+        complete (up to ``2**max_depth`` leaves). v0 limitations: scalar targets
+        only (multi-output raises), and categorical features route as ordered
+        thresholds unless ``level_cat_subsets`` is on; ``cut`` is then a set of
+        categories, chosen once and used by every node of the level (ADR 0016).
         """
         if grad.ndim > 1:
             raise NotImplementedError(
@@ -521,11 +521,11 @@ class TreeGrower:
             )
             if choice is None:
                 break  # no globally-valid split improves the level
-            feature, bin_ = choice
+            feature, cut = choice
             build_children = depth + 1 < self.max_depth
             next_level: list[tuple[int, np.ndarray, np.ndarray]] = []
             for node_index, rows, hist in level:
-                split = self.splitter.split_at(hist, feature, bin_)
+                split = self.splitter.split_at(hist, feature, cut)
                 if not strict and (
                     min(split.n_left, split.n_right) < min_rows or split.gain == -np.inf
                 ):
