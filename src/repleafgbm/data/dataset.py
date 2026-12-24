@@ -14,6 +14,7 @@ same interface without touching the booster.
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import numpy as np
@@ -157,6 +158,23 @@ class RepLeafDataset:
     def clear_embedding_cache(self) -> None:
         self._cached_encoder = None
         self._cached_embeddings = None
+
+    def append_rows(self, other: RepLeafDataset) -> RepLeafDataset:
+        """New dataset with the rows of ``other`` after these.
+
+        Both must share the metadata, and have a target; ``sample_weight``
+        must be set on both or on neither. This dataset's encoding is kept, so
+        a category that only ``other`` contains stays unknown unless the
+        metadata lists it (``pandas.Categorical`` columns declare all theirs).
+        """
+        joined = copy.copy(self)
+        joined._X_raw = np.concatenate([self._X_raw, other._X_raw])
+        joined._X_routing = None
+        joined.y = np.concatenate([self.y, other.y.reshape(-1, *self.y.shape[1:])])
+        if self.sample_weight is not None:
+            joined.sample_weight = np.concatenate([self.sample_weight, other.sample_weight])
+        joined.clear_embedding_cache()
+        return joined
 
     def __repr__(self) -> str:
         return (

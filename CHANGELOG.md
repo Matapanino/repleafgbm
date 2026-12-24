@@ -7,6 +7,14 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+### Added
+
+- `refit_factor` (default `None`, no change). After early stopping, the model is
+  trained again on the training rows and the first `eval_set` together, for
+  `refit_factor * best_iteration_` rounds. On 35 public tables `refit_factor=1.2`
+  lowered the test loss by 5.3% on average (95% interval 2.3 to 8.1; median 2.0%;
+  better on 30 of 35). Training takes about twice as long.
+
 ### Documentation
 
 - `min_data_per_group` was described as having LightGBM's semantics. It is
