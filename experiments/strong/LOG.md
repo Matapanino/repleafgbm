@@ -678,3 +678,53 @@ The cue for the 100 came from the second table set, so that set can no longer co
 - **The hint about depth-wise trees does not carry over.** On the 8 tables where the recipe loses more than 1%, CatBoost chose depth-wise trees in 5 of 16 cells, no more than elsewhere (33%).
 - What is left: two tables lose more than 10 (auction_verification, wall_robot_navigation); two classes and small tables are even at best.
 - This set has now answered its question. It may show where we are weak; it can no longer confirm anything.
+
+## Review by `claude -p`, 2026-12-24 10:47 to 10:58
+
+Five separate Opus 5.6 runs with read-only tools, each with its own copy of the material, no view of each other or of my opinion: two on the trainer, one on the comparison
+with CatBoost, two for ideas. They could not run code. The 50 tables kept back were not in the material. I repeated every claim below on small tables or on the collected results.
+
+**Errors and holes that are real** (`test_lab_review.py` fails without the fix)
+- *Classes: lines were taken out of the gradients by their first-order change.* In the tails the sign turns: with a true log-odds of 2.5x, trees pushed x > 2 back by 0.33 after 10 rounds
+  and 0.49 after 40. Exact for squared loss, wrong for classes. Lines gain 3.7% on regression and 0.1% on two classes, and this may be why. -> `glm_exact`
+- *Several classes: the step is K / (K - 1) too long*, because the factor scaled the gradient as well as the second derivative (two classes as softmax move exactly 2.0 times the binary step). -> `mc_step`
+- *Symmetric trees order the levels of a category by the whole sample, at every depth.* An effect that flips with another column is found in 0 of 6 tables with 12 levels; leaf-wise trees find it always.
+  My first check used one seed and 4 levels and seemed to refute this; by luck. -> `sym_cat=2`
+- *A useless column of 40 levels beats a weak true column* in 19 of 20 draws; with `gain_charge=1` in 2 of 20. The charge existed and was never measured with level sets. -> `gain_charge`
+- Columns with codes of 250 and more are cut like numbers in arbitrary order (loss 0.43 against 0.30). -> `cat_many`
+- Root lines have no price: on noise with 240 rows and 30 columns they cost 2%, with 1000 rows 0.4%. -> `glm_price`
+- Pair columns with long tails crowd one cell of the equal-width grid. -> `ob_edges`
+- `min_data` does nothing in symmetric trees (j1 searches it, so its S draws have one empty dimension).
+
+**Not reproduced**: missing values that cannot be told from the smallest value: the recipe reaches 0.006 (lines and pairs separate them). `nan_learn` is cheap and joins anyway.
+
+**On the comparison**
+- *The round limit decides part of it.* At half the rate, 8 tables sit at 3000 rounds and lose 4.3%; the other 27 gain 0.9% (median 0.3%, 22 of 27). "Half the rate: no" was a statement about the limit.
+  Without those 8 tables the four settings beat 20 trials by 2.4%, not 4.5%, and the recipe by 1.2%, not 2.2%. CatBoost's slow trials are cut there as well. -> l1
+- *My intervals are 90%.* At 95% (t) the four settings read [-9.1, +0.5] and the recipe [-4.7, +0.3]: both include zero. The signed-rank test gives 0.04 and 0.05.
+- Redrawing CatBoost's 18 random trials moves the -4.5 by about half a point (-5.3 to -4.3), so the draw was not lucky for us.
+- The number named beforehand is -0.1 for one setting. -2.2 for the recipe was read afterwards.
+
+## k1: the review, one switch at a time (written before launch, 2026-12-24 11:10)
+
+37 development tables, splits 3 and 4 (the cells of f2), 20 arms on `S_fn_cat`; a switch that cannot act on a table copies the base there. `verdict_k1.py f2.jsonl k1.jsonl`, floor of 1%.
+
+- `K_base` must equal `S_fn_cat` of f2 cell by cell. If not, only comparisons inside k1 count.
+- **Corrections** (exact, exact2, mc, nan, sets2, edges, many) are right by construction and stay unless they do harm on the tables they touch: 90% interval above 0, or a mean above +0.5 with both splits above 0.
+  Of exact and exact2 the one with the lower mean stays.
+- **Ideas** (charge, sets2_charge, price, imp, noise, flat, clip, two, d8, slow) must win on the tables they touch: 90% interval below 0, both splits below 0, better on more than half.
+  With 10 of them, one winning by luck is not surprising; a winner has to repeat on new splits before it enters the recipe.
+- **`K_fixes`** (all corrections) is the next recipe if it does no harm on all tables.
+- `slow` spends twice the rounds (6000) and is a statement about the recipe, not about CatBoost, which gets the same in l1.
+- `noise` runs on all tables, although CatBoost's tuned default uses it for classes only.
+- My guesses: exact2 -0.4 on classes, mc -0.2, sets2 -0.3 on categories, charge -0.2, slow -0.4, flat worse, the rest within 0.2.
+
+## l1: does the round limit make the win? (written before launch, 2026-12-24 11:10)
+
+The 9 of the 35 new tables where the chosen CatBoost trial or one of our five settings ran into the limit (`dev2_long.json`), splits 3 and 4, the settings of i1 and i2 unchanged except for
+10000 rounds and a patience of 5 / rate on both sides (never below the 100 of before). These rows replace those of i1 and i2; the other 26 tables stay.
+
+- Read: the two lines of `verdict_i1.py` (one setting, four settings, against 20 trials) and `S_fn_cat`, now with 95% intervals beside the 90% ones.
+- **The claim of i2 survives** if four settings against 20 stay below 0 with the 90% interval; if the mean falls by more than half, I say that the limit made it.
+- The patience of slow trials on the other 26 tables stays 100. That favours us a little and is not measured here.
+- My guess: four settings from -4.5 to -3.5.

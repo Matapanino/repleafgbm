@@ -145,6 +145,21 @@ PARAMS: dict[str, float] = {
     # up to ``cross`` pairs or triples of columns, at least one of them categorical, become categorical columns: those whose cells explain, on rows
     # of other folds, most of what single columns leave over. Numeric columns enter in ``cross_num`` ranges (0 = categories only)
     "cross": 0, "cross_num": 6,
+    # Found by the review of 2026-12-24. ``glm_exact`` 1: with classes, gradients after the full root lines are computed at the
+    # shifted score, not by their first-order change (2 = after lines inside nodes too)
+    "glm_exact": 0,
+    # 1: with several classes K / (K - 1) scales the second derivative only, so that two classes step as in the binary task
+    "mc_step": 0,
+    # with classes: search the splits with one second derivative for all rows (leaf values keep the true ones); largest leaf value
+    "flat_hess": 0, "leaf_clip": 0.0,
+    # CatBoost's random strength: noise on the root of every cut's score, fading as the model grows
+    "score_noise": 0.0,
+    # a root line must gain this many times what the best of all columns gains by luck; root lines count as importance
+    "glm_price": 0.0, "glm_imp": 0,
+    # bins of a pair column at its quantiles where the equal-width grid would put too many rows into one cell
+    "ob_edges": 0,
+    # categorical columns of two levels are numbers (pairs, lines); columns with codes of 250 and more keep their frequent levels
+    "cat_two": 0, "cat_many": 0,
 }
 GEN_FOLDS = 5
 
@@ -635,6 +650,17 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     cat = np.ascontiguousarray(cat, dtype=np.uint8)
     n, d = X.shape
     k = n_classes if task == "multiclass" else 1
+    if cfg["mc_step"] and cfg["recycle"]:
+        raise ValueError("mc_step is not defined together with recycle")
+    if cat.any() and (cfg["cat_two"] or cfg["cat_many"]):
+        X, cat = X.copy(), cat.copy()
+        for j in np.flatnonzero(cat):
+            c, levels = _codes(X[:, j], n_train, n_train)
+            if cfg["cat_two"] and levels <= 3:
+                X[:, j], cat[j] = np.where(c < levels - 1, c, np.nan), 0
+            elif cfg["cat_many"] and np.nanmax(X[:n_train, j]) >= 250:
+                c, levels = _codes(X[:, j], n_train, 249)
+                X[:, j] = np.where(c < levels - 1, c, np.nan)
     init, scale, gen_leaves, copies = None, 0.0, 0.0, 1
     given, crosses, state = d, [], cat
     if cat.any() and (cfg["cat_trust"] > 0 or cfg["cat_freq"] or cfg["cross"]):

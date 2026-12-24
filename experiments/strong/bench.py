@@ -166,7 +166,7 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
     if p.get("static_top"):
         X, cat = static_pairs(X, y, cat, ntr, nva, task, k, seed, q, int(p["static_top"]), p.get("static_ops", "dp"))
     for b in range(bags):
-        r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, seed=seed + 100 * b, rounds=ROUNDS, patience=PATIENCE, **q)
+        r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, seed=seed + 100 * b, **{"rounds": ROUNDS, "patience": PATIENCE, **q})
         raws.append(r["raw"])
         its.append(r["best_round"])
     curve = r["curve"][: r["rounds"]]
@@ -227,6 +227,15 @@ def resolve(params, task):
     return p
 
 
+def touches(params, task, X, cat, ntr):
+    """Whether an arm can differ from the first arm of its screen on this table: ``@only`` names what its switch needs."""
+    need = params.get("@only")
+    if need in ("cat", "two", "many"):
+        size = [np.unique(v[~np.isnan(v)]).size if need == "two" else np.nanmax(np.r_[-1, v]) for v in X[:ntr, np.flatnonzero(cat)].T]
+        return bool(size) and (need == "cat" or any(s <= 2 for s in size) if need != "many" else any(s >= 250 for s in size))
+    return {None: True, "class": task != "regression", "multiclass": task == "multiclass", "missing": bool(np.isnan(X[:, ~cat.astype(bool)]).any())}[need]
+
+
 def cell(job):
     name, task, seed, arms = job
     out = []
@@ -243,6 +252,9 @@ def cell(job):
     for arm, family, params in arms:
         t = time.time()
         rec = dict(dataset=name, task=task, seed=seed, arm=arm, n=ntr, d=X.shape[1])
+        if out and "test" in out[0] and not touches(params, task, X, cat, ntr):  # the same model as the first arm: copy its numbers
+            out.append({**out[0], "arm": arm, "sec": 0.0, "copied": True})
+            continue
         try:
             fn = fit_team if family == "team" else RIVALS.get(family, fit_lab)
             raw, it, *extra = fn(X, y, cat, ntr, nva, task, k, seed, resolve(params, task))
