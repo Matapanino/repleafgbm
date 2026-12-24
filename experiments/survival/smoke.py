@@ -12,8 +12,10 @@ ARMS = dict(
     lines=("repleaf", dict(loss="coxmm", log_leaf=True, linear_steps=20)), two=("two_heads", dict(s=0.5, log_leaf=True)), cure=("two_heads", dict(loss="cure")),
     frailty=("repleaf", dict(loss="frailty", log_leaf=True)), start=("repleaf", dict(loss="coxmm", log_leaf=True, start="ridge")),
     start_frailty=("repleaf", dict(loss="frailty", log_leaf=True, start="ridge")),
+    start_cv=("repleaf", dict(loss="coxmm", log_leaf=True, start="crossfit")), start_cv_seen=("repleaf", dict(loss="coxmm", log_leaf=True, start="crossfit", see_start=True)),
+    odds=("repleaf", dict(loss="frailty", log_leaf=True, theta=1.0)), hazard=("hazard", {}), hazard_start=("hazard", dict(start="ridge")),
     xgb_cox=("xgboost", dict(objective="survival:cox")), xgb_aft=("xgboost", dict(objective="survival:aft", aft_loss_distribution="normal", aft_loss_distribution_scale=1.0)),
-    cat=("catboost", {}))
+    cat=("catboost", {}), sk_gb=("sksurv", dict(kind="boosting")), sk_rsf=("sksurv", dict(kind="forest")))
 
 
 def table(seed, n):

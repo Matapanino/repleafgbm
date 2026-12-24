@@ -16,7 +16,7 @@ from repleafgbm.backends import make_split_backend
 from repleafgbm.core.booster import BoosterParams
 from repleafgbm.core.leaf_models import ConstantLeafModel
 from repleafgbm.core.multiclass import MulticlassBooster
-from repleafgbm.core.survival import CoxPH, concordance_index, cox_deviance
+from repleafgbm.core.survival import CoxPH, baseline_hazard, concordance_index, cox_deviance
 
 ROUNDS, PATIENCE = 2000, 50
 
@@ -72,15 +72,16 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     else:
         metric = make_metric(cox_deviance, "cox_deviance")
     offset = np.zeros(len(y))
-    if start == "ridge":
+    see_start = p.pop("see_start", False)
+    if start:
         assert ntr != nva and loss != "aft"
-        offset = fit_ridge({}, X, cat, y, ntr, nva, seed)[0]
+        offset = fit_ridge({}, X, cat, y, ntr, nva, seed)[0] if start == "ridge" else crossfit_ridge(X, cat, y, ntr, seed)[0]
         known = {ntr: offset[:ntr], nva: offset[ntr:ntr + nva]}
         objective, score = Offset(inner, known), metric
         metric = make_metric(lambda a, b: score(a, b + known[len(a)]), "offset_loss")
     if m:
         p["min_samples_leaf"], p["min_data_per_group"] = m, max(m, 5)
-    F = frame(X, cat)
+    F = frame(X, cat).assign(**({"start": offset} if see_start else {}))
     est = RepLeafRegressor(objective=objective, eval_metric=metric, n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p)
     with plugged(log_leaf, m):
         est.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
@@ -174,9 +175,109 @@ def linear_design(X, cat, ntr):
     return np.clip((Z[:, keep] - mean[keep]) / sd[keep], -5, 5)
 
 
+LAMBDAS = np.geomspace(3000, 0.3, 14)
+
+
+def crossfit_ridge(X, cat, y, ntr, seed, folds=5):
+    """Ridge Cox scores that no training row helped to fit, the full fit for all other rows, and the chosen penalty."""
+    Z, fold = linear_design(X, cat, ntr), np.empty(ntr, int)
+    r = np.random.default_rng(seed)
+    for rows in (np.flatnonzero(y[:ntr] > 0), np.flatnonzero(y[:ntr] < 0)):
+        fold[r.permutation(rows)] = np.arange(len(rows)) % folds
+    out = np.empty((len(LAMBDAS), ntr))
+    for k in range(folds):
+        fit, held, b = np.flatnonzero(fold != k), np.flatnonzero(fold == k), None
+        for i, lam in enumerate(LAMBDAS):
+            b = ridge_cox(Z[fit], y[fit], lam * len(fit) / ntr, b)
+            out[i, held] = Z[held] @ b - (Z[fit] @ b).mean()
+    best = int(np.argmin([cox_deviance(y[:ntr], o) for o in out]))
+    b = None
+    for lam in LAMBDAS[:best + 1]:
+        b = ridge_cox(Z[:ntr], y[:ntr], lam, b)
+    score = Z @ b - (Z[:ntr] @ b).mean()
+    score[:ntr] = out[best]
+    return score, LAMBDAS[best]
+
+
+class HazardLoss:
+    """Poisson loss of events in time slices; ``exposure`` is what the starting model expects there."""
+
+    name = "poisson_hazard"
+
+    def __init__(self, exposure):
+        self.exposure = exposure  # by number of rows, because an objective sees only targets and scores
+
+    def init_score(self, y, weight=None):
+        return 0.0
+
+    def grad_hess(self, y, raw):
+        e = self.exposure[len(y)] * np.exp(np.clip(raw, -30, 30))
+        return e - y, np.maximum(e, 1e-12)
+
+    def weighted_grad_hess(self, y, raw, weight):
+        return self.grad_hess(y, raw)
+
+    def transform(self, raw):
+        return raw
+
+    def loss(self, y, raw):
+        return float((self.exposure[len(y)] * np.exp(np.clip(raw, -30, 30)) - y * raw).sum() / y.sum())
+
+
+def fit_hazard(p, X, cat, y, ntr, nva, seed):
+    """Hazard h0(t) exp(F0(x) + F(x, t)): F0 is the cross-fitted linear Cox model (or 0) and trees may split on the time slice.
+
+    Without trees this is exactly Cox's model, and curves always fall."""
+    p = {**TREE, **p}
+    slices, start = p.pop("slices", 8), p.pop("start", None)
+    leaf = LogLeaf if p.pop("log_leaf", True) else ConstantLeafModel
+    p.pop("leaf_model")
+    f0 = crossfit_ridge(X, cat, y, ntr, seed)[0] if start == "ridge" else np.zeros(len(y))
+    f0 = f0 * (S.slope(y[:ntr], f0[:ntr]) if start == "ridge" else 1.0)
+    ytr = y[:ntr]
+    times, cumulative = baseline_hazard(ytr, f0[:ntr])
+    edges = np.unique(np.quantile(ytr[ytr > 0], np.linspace(0, 1, slices + 1)[1:-1]))
+    cut = np.r_[edges, np.inf]
+
+    def table(rows):
+        t = np.abs(y[rows])
+        last = np.searchsorted(edges, t, side="left")  # slice k covers (edge[k-1], edge[k]]
+        i = np.repeat(np.arange(len(rows)), last + 1)
+        k = np.concatenate([np.arange(m + 1) for m in last])
+        base = np.r_[0.0, cumulative]
+        until = base[np.searchsorted(times, np.minimum(t[i], cut[k]), side="right")]
+        since = np.where(k > 0, base[np.searchsorted(times, np.r_[0.0, edges][k], side="right")], 0.0)
+        return i, k, (y[rows][i] > 0) & (k == last[i]), (until - since) * np.exp(f0[rows][i])
+
+    F = frame(X, cat)
+    parts, exposure = [], {}
+    for rows in (np.arange(ntr), np.arange(ntr, ntr + nva)):
+        i, k, event, e = table(rows)
+        assert len(i) not in exposure
+        exposure[len(i)] = e
+        parts.append((F.iloc[rows[i]].assign(slice=k.astype(float)).reset_index(drop=True), event.astype(float)))
+    loss = HazardLoss(exposure)
+    train = RepLeafDataset(*parts[0])
+    valid = RepLeafDataset(*parts[1], metadata=train.metadata)
+    b = booster_module.Booster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **{k: v for k, v in p.items() if k != "l2_leaf"}), loss)
+    b.fit(train, None, leaf(l2=p.get("l2_leaf", 1.0)), eval_sets=[("valid_0", valid)], eval_metric=make_metric(loss.loss, "hazard"))
+    raw = np.column_stack([b.predict_raw(RepLeafDataset(F.assign(slice=float(k)), metadata=train.metadata).get_raw_features(), None) for k in range(len(cut))])
+
+    def curves(rows, at):
+        base = np.r_[0.0, cumulative]
+        total = np.zeros((len(rows), len(at)))
+        for k in range(len(cut)):
+            low = base[np.searchsorted(times, edges[k - 1], side="right")] if k else 0.0
+            step = np.maximum(base[np.searchsorted(times, np.minimum(at, cut[k]), side="right")] - low, 0.0)
+            total += np.exp(f0[rows] + raw[rows, k])[:, None] * step[None, :]
+        return np.exp(-total)
+
+    return raw, dict(rounds=b.best_iteration_, curves=curves)
+
+
 def fit_ridge(p, X, cat, y, ntr, nva, seed):
     Z, best, b = linear_design(X, cat, ntr), None, None
-    for lam in np.geomspace(3000, 0.3, 14):
+    for lam in LAMBDAS:
         b = ridge_cox(Z[:ntr], y[:ntr], lam, b)
         v = cox_deviance(y[ntr:ntr + nva], Z[ntr:ntr + nva] @ b)
         if best is None or v < best[0]:
@@ -184,7 +285,31 @@ def fit_ridge(p, X, cat, y, ntr, nva, seed):
     return Z @ best[2], dict(rounds=best[1])
 
 
-MODELS = dict(repleaf=fit_repleaf, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge)
+def fit_sksurv(p, X, cat, y, ntr, nva, seed):
+    """scikit-survival's boosted Cox trees (rounds chosen on the validation rows, like everyone else) or survival forest."""
+    from sksurv.ensemble import GradientBoostingSurvivalAnalysis, RandomSurvivalForest
+
+    p = dict(p)
+    kind = p.pop("kind")
+    Z = linear_design(X, cat, ntr)
+    target = np.array([(v > 0, abs(v)) for v in y[:ntr]], dtype=[("event", bool), ("time", float)])
+    if kind == "forest":
+        m = RandomSurvivalForest(**{**dict(n_estimators=300, min_samples_leaf=15, max_features="sqrt", n_jobs=1, random_state=seed, low_memory=False), **p}).fit(Z[:ntr], target)
+        return m.predict(Z), dict(rounds=300, curves=lambda rows, at: step_curves(m, Z[rows], at))
+    m = GradientBoostingSurvivalAnalysis(**{**dict(learning_rate=0.05, max_depth=3, subsample=0.8, max_features=0.8, n_estimators=600, random_state=seed), **p}).fit(Z[:ntr], target)
+    loss = [cox_deviance(y[ntr:ntr + nva], f) for f in m.staged_predict(Z[ntr:ntr + nva])]
+    best = int(np.argmin(loss))
+    for i, f in enumerate(m.staged_predict(Z)):
+        if i == best:
+            return np.asarray(f, float), dict(rounds=best + 1)
+
+
+def step_curves(m, Z, at):
+    s = m.predict_survival_function(Z, return_array=True)
+    return np.c_[np.ones(len(s)), s][:, np.searchsorted(m.unique_times_, at, side="right")]
+
+
+MODELS = dict(sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):
@@ -192,16 +317,22 @@ def run(family, p, X, cat, y, ntr, nva, seed):
     raw, info = MODELS[family](p, X, cat, y, ntr, nva, seed)
     tr, va, te = slice(0, ntr), slice(ntr, ntr + nva), slice(ntr + nva, None)
     times = S.horizons(y[tr])
-    if family == "two_heads":
+    if family == "hazard":
+        everyone = info["curves"](np.arange(ntr), times).mean(0)
+        own = info["curves"](np.arange(ntr + nva, len(y)), times)
+        risk, curves = expected_rank(own, times, everyone), dict(own=own)
+    elif family == "two_heads":
         m = info["model"]
         own = [m.curves(y[tr], raw[tr], raw[r], times) if isinstance(m, Cure) else two_head_curves(y[tr], raw[tr], raw[r], m, times) for r in (tr, te)]
         risk, curves = expected_rank(own[1], times, own[0].mean(0)), dict(own=own[1])
     else:
         risk = raw[te]
         curves = {} if "theta" not in info else dict(frailty=info["objective"].curves(y[tr], raw[tr], raw[te], times))
-        curves |= {k: S.ph_curves(k, y[tr], raw[tr], y[va], raw[va], raw[te], times) for k in ("train", "slope", "marginal")}
+        if "curves" in info:
+            curves["own"] = info["curves"](np.arange(ntr + nva, len(y)), times)
+        curves |= {k: S.ph_curves(k, y[tr], raw[tr], y[va], raw[va], raw[te], times) for k in ("train", "slope", "law", "marginal")}
     out = S.evaluate(y[tr], y[va], y[te], risk, curves, times)
-    if family != "two_heads":
+    if family not in ("two_heads", "hazard"):
         out["deviance"] = cox_deviance(y[te], S.slope(y[va], raw[va]) * raw[te])
         out["slope"] = S.slope(y[va], raw[va])
     return {**out, "rounds": info["rounds"], **({"theta": info["theta"]} if "theta" in info else {})}
