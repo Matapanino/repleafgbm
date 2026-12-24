@@ -858,9 +858,21 @@ q1 = the 19 development tables with categories, q2 = the 21 of the second set, s
 
 - Symmetric trees: -15.1 [-36.2, +12.9], median -0.06, better on 57%; without the three best tables -0.67. **Does not hold.**
 - Oblivious trees: -2.72 [-6.00, +0.68], median +0.04, better on 38%; without the three best -0.12. **Does not hold.** With pairs as well: -3.47 [-7.94, +1.22].
-- The gain is three tables: fps_benchmark, video_transcoding and auction_verification. The -3.95 of i1 came from the same ones, so the port reproduces the effect; it was never a gain on the typical table.
+- The gain is three tables: fps_benchmark, video_transcoding and auction_verification. There the port does what the prototype did.
+- **Correction, 2026-12-24 21:27.** I first wrote that the -3.95 of i1 came from the same three tables. That was wrong, I had not looked. In i1 the prototype gained on 18 of 21 tables, median -1.01, signed-rank p = 0.0006, and -1.61 without its three best tables.
+  The port has a median of about 0. The difference sits on small tables: credit_approval (-7.8 in the prototype, +1.3 in the port on oblivious trees), Marketing_Campaign (-4.1, +0.2), splice (-4.7, +0.1), kr_vs_kp (-4.1, -1.1). r1 asks why.
 - With the default guard of 100 rows the option does great harm on small tables (auction_verification +465%, kr_vs_kp +112% on oblivious trees). If it ever ships, it needs its own guard.
 
-**The pattern of today.** Pairs, oblivious growth, the guard of 10 rows and the category sets all fail for the same reason: a very large gain on 2 to 4 low-noise tables with strong interactions, and about nothing on the median table.
+**The pattern of today.** Pairs, oblivious growth, the guard of 10 rows and the category sets as ported all fail in the same way: a very large gain on 2 to 4 low-noise tables with strong interactions, and about nothing on the median table.
 None of these four moves the median table by more than 0.7% (pairs on leaf-wise trees -0.66, oblivious -0.59, the other two -0.14 or less in size). So single parts will not pass a rule that asks for the typical table, and the lead over CatBoost rests on the same few tables.
 Next: stop shipping parts one by one. Read n1 and n2, freeze the recipe, and judge it as a whole in the final comparison.
+
+## r1: why does the port gain less than the prototype? Written 2026-12-24 21:27 before launch
+
+A diagnosis, not a test for adoption. i1 measured the prototype with lines on splits 3 and 4; p1 measured the port without lines on splits 5 and 6. `arms_r1.py`: the prototype on the tables and splits of p1, plain (S) and with lines (S_full_node), each with and without the sets.
+`verdict_r1.py r1.jsonl p1.jsonl`. A gain is called broad if the median is -0.5% or lower and the signed-rank p is below 0.05.
+
+- `S_cat` against `S` broad: the port differs from the prototype. Compare the two codes until the difference is found.
+- Only `S_fn_cat` against `S_full_node` broad: the sets need the lines. Then the port waits for the lines.
+- Neither broad: the gain of i1 on small tables was luck of the splits, and the size I gave for the sets is too large.
+- My guess: the third, in part. Four of the five small tables have fewer than 3200 rows.
