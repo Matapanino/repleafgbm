@@ -50,7 +50,7 @@ class CrossInteractionEncoder(BaseEncoder):
         sample_weight: np.ndarray | None = None,
     ) -> CrossInteractionEncoder:
         X_num = np.asarray(X_num, dtype=np.float64)
-        self.mean_ = np.nanmean(X_num, axis=0)
+        self.mean_ = np.nan_to_num(np.nanmean(X_num, axis=0), nan=0.0)
         std = np.nanstd(X_num, axis=0)
         self.scale_ = np.where(std > 0, std, 1.0)
 
