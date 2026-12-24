@@ -735,7 +735,7 @@ The 9 of the 35 new tables where the chosen CatBoost trial or one of our five se
 
 - **20 against 20: not good.** -1.48, 90% [-3.80, +1.35], median -1.18, better on 76%. The first setting against 20: -0.78 [-2.14, +0.73], median -0.63, better on 65%.
   k against k: 1 -3.45, 2 -1.94, 4 -2.09, 8 -1.80.
-- One table makes the interval: visualizing_soil (+53), solved almost perfectly by both; 19 of our 20 settings end at the round limit there, and validation picked our worst kind of tree.
+- One table makes the interval: visualizing_soil (+53), solved almost perfectly by both; 19 of our 20 settings end at the round limit there, and validation picked `ours#10` (0.0553 against 0.0556 for the recipe), whose test loss is 29% higher (0.0571 against 0.0443).
   With the 1% floor of `verdict_i1.py` 20 against 20 reads -2.19 with a 95% interval of [-4.21, -0.12]. That is not the reading fixed beforehand, so it does not turn the verdict.
 - **Search does not clearly pay**: 20 of ours against our first -0.71 [-2.05, +0.94]. Every drawn setting is worse in the mean than the recipe (+0.2 to +9.3), so the recipe sits well in its space.
 - **The depth-wise guess fails**: `ours#2` beats `ours#0` on 3 of the 5 tables (segment -9.0, eye_movements -2.9, phoneme -0.9; connect_4 +3.0, electricity +1.3).
