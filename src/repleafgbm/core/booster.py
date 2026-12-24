@@ -70,6 +70,9 @@ class BoosterParams:
     cat_smooth: float = 10.0
     min_data_per_group: int = 100
     max_cat_threshold: int = 32
+    #: "symmetric" only: split a categorical feature into two sets of categories
+    #: shared by the whole level, instead of cutting its codes in order (ADR 0016).
+    level_cat_subsets: bool = False
     #: LightGBM-style row/column sampling. ``subsample_freq=0`` disables row
     #: sampling; otherwise rows refresh at that round interval. Features are
     #: sampled independently for every tree.
@@ -158,6 +161,7 @@ class Booster:
             cat_smooth=p.cat_smooth,
             min_data_per_group=p.min_data_per_group,
             max_cat_threshold=p.max_cat_threshold,
+            level_cat_subsets=p.level_cat_subsets,
             profiler=profiler,
         )
         self.split_backend_ = splitter.backend

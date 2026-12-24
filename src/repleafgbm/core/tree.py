@@ -236,8 +236,9 @@ class TreeGrower:
     * ``"symmetric"``: CatBoost-style oblivious trees — every node at a level
       shares one ``(feature, threshold)`` chosen to maximize the *summed*
       per-node gain, giving a complete tree with up to ``2**max_depth`` leaves
-      and strong implicit regularization. Numeric/ordered splits and scalar
-      targets only in v0 (see :meth:`_grow_symmetric`).
+      and strong implicit regularization. Scalar targets only; categorical codes
+      are cut in order unless the splitter's ``level_cat_subsets`` lets a level
+      share a category set instead (see :meth:`_grow_symmetric`).
 
     ``depthwise`` and ``symmetric`` require ``max_depth >= 1``. Routing always
     uses raw features only; leaf modeling is orthogonal (see leaf_models).
@@ -445,13 +446,14 @@ class TreeGrower:
     ) -> tuple[Tree, list[np.ndarray]]:
         """CatBoost-style oblivious growth: one shared split per level.
 
-        Each level picks the single ``(feature, bin)`` maximizing the summed
+        Each level picks the single ``(feature, cut)`` maximizing the summed
         per-node gain (host-side :meth:`Splitter.find_best_level_split`) and
         applies it to *every* node, doubling the level. A candidate must be valid
         at all nodes, so growth is all-or-none per level and the tree stays
         complete (up to ``2**max_depth`` leaves). v0 limitations: scalar targets
-        only (multi-output raises), and numeric/ordered-threshold splits only
-        (categorical features route as ordered thresholds, no subset splits).
+        only (multi-output raises), and categorical features route as ordered
+        thresholds unless ``level_cat_subsets`` is on; ``cut`` is then a set of
+        categories, chosen once and used by every node of the level (ADR 0016).
         """
         if grad.ndim > 1:
             raise NotImplementedError(
@@ -473,11 +475,11 @@ class TreeGrower:
             choice = self.splitter.find_best_level_split([h for _, _, h in level])
             if choice is None:
                 break  # no globally-valid split improves the level
-            feature, bin_ = choice
+            feature, cut = choice
             build_children = depth + 1 < self.max_depth
             next_level: list[tuple[int, np.ndarray, np.ndarray]] = []
             for node_index, rows, hist in level:
-                split = self.splitter.split_at(hist, feature, bin_)
+                split = self.splitter.split_at(hist, feature, cut)
                 rows_l, rows_r = self.splitter.partition(rows, split)
                 li, ri = self._commit_split(store, node_index, split, rows_l, rows_r)
                 if build_children:

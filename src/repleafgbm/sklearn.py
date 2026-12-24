@@ -75,8 +75,9 @@ class BaseRepLeafModel(BaseEstimator):
             a level shares one split, giving up to 2**max_depth leaves and strong
             implicit regularization. "depthwise" and "symmetric" require
             max_depth >= 1. "symmetric" is numeric/scalar-only in v0 (categorical
-            features route as ordered thresholds, not subset splits, and
-            multi-output targets are unsupported).
+            features route as ordered thresholds, not subset splits, unless
+            ``level_cat_subsets`` is on, and multi-output targets are
+            unsupported).
         min_samples_leaf: Minimum rows per leaf for a split to be valid.
         leaf_model: "constant", "embedded_linear", "raw_linear", or "adaptive"
             ("select" was removed in 1.14.0; see docs/adr/0012-remove-leaf-select.md).
@@ -148,6 +149,14 @@ class BaseRepLeafModel(BaseEstimator):
             for a category to be eligible for the left subset, and the cap
             on left-subset size (scanned from both ends of the sorted
             order). See docs/categorical_features.md.
+        level_cat_subsets: Experimental, for ``grow_policy="symmetric"`` only
+            (the other policies always choose a category subset per node and
+            ignore it). When True, a level may split a categorical feature into
+            two sets of categories, chosen once and shared by all its nodes,
+            instead of cutting the category codes in order. The three guards
+            above then apply to the rows of the whole level. A feature with
+            fewer than two categories of ``min_data_per_group`` rows is not
+            split at all, so lower that guard on small tables. Default False.
         subsample: Fraction of training rows used by each sampled tree, in
             ``(0, 1]``. Row sampling is active only when
             ``subsample_freq > 0``.
@@ -297,6 +306,7 @@ class BaseRepLeafModel(BaseEstimator):
         device: str = "cpu",
         leaf_experts: list[dict | LeafExpert] | None = None,
         leaf_only_features: list[str | int] | None = None,
+        level_cat_subsets: bool = False,
     ) -> None:
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
@@ -320,6 +330,7 @@ class BaseRepLeafModel(BaseEstimator):
         self.cat_smooth = cat_smooth
         self.min_data_per_group = min_data_per_group
         self.max_cat_threshold = max_cat_threshold
+        self.level_cat_subsets = level_cat_subsets
         self.subsample = subsample
         self.subsample_freq = subsample_freq
         self.colsample_bytree = colsample_bytree
@@ -418,6 +429,7 @@ class BaseRepLeafModel(BaseEstimator):
             cat_smooth=self.cat_smooth,
             min_data_per_group=self.min_data_per_group,
             max_cat_threshold=self.max_cat_threshold,
+            level_cat_subsets=self.level_cat_subsets,
             subsample=self.subsample,
             subsample_freq=self.subsample_freq,
             colsample_bytree=self.colsample_bytree,
