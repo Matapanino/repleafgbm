@@ -316,8 +316,7 @@ class Booster:
             self.linear_terms_ = LinearTerms()
             eval_codes = [lines.codes(Xe) for _, Xe, *_ in evals]
         for it in range(n_rounds):
-            grad, hess = self.objective.grad_hess(y, F)
-            grad, hess = weight_grad_hess(grad, hess, w)
+            grad, hess = self.objective.weighted_grad_hess(y, F, w)
             sampled_rows = sampler.rows(it)
             sampled_features = sampler.features()
             self.sampled_row_counts_.append(sampled_rows.shape[0])
