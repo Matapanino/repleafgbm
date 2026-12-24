@@ -11,6 +11,7 @@ import json
 import os
 import time
 import traceback
+import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
@@ -295,6 +296,52 @@ def fit_log(X, y, cat, ntr, nva, task, k, seed, p):
     return m * float((m[:nva, 0] @ yv) / (m[:nva, 0] @ m[:nva, 0])), it, dict(log=True)
 
 
+def draw(space, rng):
+    """One random setting: ``(kind, low, high)`` is a range, any other list a choice, everything else fixed."""
+    out = {}
+    for k, v in space.items():
+        if not isinstance(v, (list, tuple)):
+            out[k] = v
+        elif v[0] not in ("uni", "log", "int", "logint"):
+            out[k] = v[int(rng.integers(len(v)))]
+        else:
+            kind, lo, hi = v
+            if kind == "uni":
+                out[k] = float(rng.uniform(lo, hi))
+            elif kind == "log":
+                out[k] = float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+            elif kind == "int":
+                out[k] = int(rng.integers(lo, hi + 1))
+            else:  # logint
+                out[k] = int(np.clip(round(np.exp(rng.uniform(np.log(lo), np.log(hi)))), lo, hi))
+    return out
+
+
+def fit_search(X, y, cat, ntr, nva, task, k, seed, p):
+    """CatBoost, the best of ``n`` settings on validation. The draws depend on the table and the split (``key``).
+
+    ``then``: "" keeps that model, "half" trains the setting again at half its rate, "refit" on all labelled rows, "half refit" both;
+    "top5" averages the five best models.
+    """
+    rng = np.random.default_rng(zlib.crc32(p["key"].encode()))
+    settings = [resolve(q, task) for q in p["first"]]
+    settings += [draw(p["space"], rng) for _ in range(p["n"] - len(settings))]
+    long = lambda q, rate, rounds: ["catboost", {**q, "learning_rate": rate, "iterations": rounds, "od_wait": round(5 / rate)}]  # noqa: E731
+    rate = lambda q: q.get("learning_rate", 0.05)  # noqa: E731
+    fits = [member_fit(X, y, cat, ntr, nva, task, k, seed, long(q, rate(q), p["rounds"])) for q in settings]
+    losses = [score(task, y[ntr:ntr + nva], raw[:nva])[0] for raw, _ in fits]
+    b = int(np.argmin(losses))
+    q, extra = settings[b], dict(trial=b, rate=round(rate(settings[b]), 4))
+    if p["then"] == "top5":
+        top = np.argsort(losses, kind="stable")[:5]
+        return np.mean([fits[i][0] for i in top], 0), fits[b][1], extra
+    member = long(q, rate(q) / 2, 2 * p["rounds"]) if "half" in p["then"] else long(q, rate(q), p["rounds"])
+    if "refit" in p["then"]:
+        raw, it, more = fit_refit(X, y, cat, ntr, nva, task, k, seed, dict(member=member, stretch=1.2))
+        return raw, it, extra | more
+    return *member_fit(X, y, cat, ntr, nva, task, k, seed, member), extra
+
+
 def fit_student(X, y, cat, ntr, nva, task, k, seed, p):
     """Train on ``(1 - share) y + share t``, t = the prediction of a model that did not see the row. ``share=None`` returns the mean of those teachers."""
     if task == "multiclass":
@@ -317,7 +364,7 @@ def fit_student(X, y, cat, ntr, nva, task, k, seed, p):
     return raw, it, {}
 
 
-WRAPPERS = {"team": fit_team, "bag": fit_bag, "refit": fit_refit, "student": fit_student, "log": fit_log}
+WRAPPERS = {"team": fit_team, "bag": fit_bag, "refit": fit_refit, "student": fit_student, "log": fit_log, "search": fit_search}
 
 
 def resolve(params, task):
@@ -328,7 +375,9 @@ def resolve(params, task):
 
 
 def of_cell(x, key):
-    """Replace every ``{"@cells": {...}}`` by its entry for this cell (dataset/seed)."""
+    """Replace every ``{"@cells": {...}}`` by its entry for this cell (dataset/seed), and ``"@key"`` by the name of the cell."""
+    if x == "@key":
+        return key
     if isinstance(x, dict):
         return x["@cells"][key] if "@cells" in x else {a: of_cell(b, key) for a, b in x.items()}
     return [of_cell(v, key) for v in x] if isinstance(x, list) else x
@@ -354,6 +403,7 @@ def cell(job):
         _FITS.clear()
         k = int(y.max()) + 1 if task == "multiclass" else 1
         ntr, nva = len(tr), len(va)
+        guess = float(np.std(y[ntr + nva:])) if task == "regression" else float(np.log(max(2, k)))
     except Exception:
         return [dict(dataset=name, seed=seed, arm="*", error=traceback.format_exc()[-400:])]
     for arm, family, params in arms:
@@ -368,7 +418,7 @@ def cell(job):
             _FITS[json.dumps([[family, params], seed], sort_keys=True)] = raw, it
             v, _ = score(task, y[ntr:ntr + nva], raw[:nva])
             s, s2 = score(task, y[ntr + nva:], raw[nva:])
-            rec.update(valid=v, test=s, test2=s2, rounds=int(it), sec=round(time.time() - t, 2), **(extra[0] if extra else {}))
+            rec.update(valid=v, test=s, test2=s2, guess=guess, rounds=int(it), sec=round(time.time() - t, 2), **(extra[0] if extra else {}))
         except KeyboardInterrupt:
             raise
         except BaseException:  # a panic in native code is no Exception and cannot travel to the parent

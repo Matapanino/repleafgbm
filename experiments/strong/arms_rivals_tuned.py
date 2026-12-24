@@ -7,28 +7,9 @@ trials ``name#k`` to the one with the lowest validation loss.
 """
 import numpy as np
 from arms_wave1 import CAT_TD, LGB_TD, XGB_TD
+from bench import draw
 
 N_TRIALS = 20
-
-
-def draw(space, rng):
-    out = {}
-    for k, v in space.items():
-        if isinstance(v, list):
-            out[k] = v[int(rng.integers(len(v)))]
-        elif isinstance(v, tuple):
-            kind, lo, hi = v
-            if kind == "uni":
-                out[k] = float(rng.uniform(lo, hi))
-            elif kind == "log":
-                out[k] = float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
-            elif kind == "int":
-                out[k] = int(rng.integers(lo, hi + 1))
-            else:  # logint
-                out[k] = int(np.clip(round(np.exp(rng.uniform(np.log(lo), np.log(hi)))), lo, hi))
-        else:
-            out[k] = v
-    return out
 
 
 LR = ("log", 0.02, 0.1)

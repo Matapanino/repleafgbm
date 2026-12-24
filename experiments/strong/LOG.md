@@ -1062,3 +1062,21 @@ The log link counts as ours only as far as CatBoost gains less from it. If `V_no
 - Side reading, not a test of the goal: the recipe against one CatBoost setting (`C_td`, no search) -5.1 [-7.1, -3.2], better on 62 of 72; new tables -5.7, development tables -4.7. The harder comparison is the one in u1 (best of 20, both refitted): -3.0.
 
 After b1 to v2, additions to the recipe stop paying: the last arm that passed on accuracy and is not shared with CatBoost was the category sets. **The recipe is frozen here**: `S_fn_cat` + half the rate + refit. Next: the port to the library and the final comparison on the tables kept back.
+
+## The final comparison, written 2026-12-25 08:05 before launch (condition agreed with the user on 2026-12-25: one setting of ours against the best of 20 CatBoost settings)
+
+**Question**: does the frozen recipe, one setting for every table, have a lower test loss than CatBoost tuned by 20 trials, on tables that no choice of ours has touched?
+
+- *Tables*: the 50 kept back since 2026-12-22 (`role = holdout`). No arm of ours was ever run on them. h1 ran the rivals there, once, and only set the bar. Two splits (0 and 1), 60/20/20, at most 10000 training rows.
+- *Ours* (`E_slow_refit`): `S_fn_cat` with rate 0.025, then a refit on training and validation rows for 1.2 times the best round.
+- *CatBoost* (`C_half_refit`): the best of 20 settings on validation, then the same two treatments: half its rate, and the same refit. Trial 0 is the default, trial 1 the published tuned default, 18 are drawn from the published space,
+  now with its own lower limit of the rate (0.005 instead of 0.02). The draws differ by table and split, so that one lucky or unlucky list cannot decide.
+- *Rounds*: at most 10000 in the search, 20000 at half the rate, patience 5 / rate, for both sides.
+- *Loss*: test loss plus 1% of the loss of a guess, taken from the labels (standard deviation of the target; log of the number of classes). One table is one vote: log ratio averaged over the two splits.
+- **Rule**: the recipe wins if the two-sided signed-rank test over the 50 tables gives p < 0.05, and mean, median and both splits are below zero. Otherwise the sentence is "no difference was shown", not "they are equal".
+  If a cell fails, it is repaired and rerun before anything is read; the script refuses to read an incomplete run. It is read once. No second try with other splits, settings or tables.
+- *Chance*: with the difference seen on the 35 tables of u1 (mean -3.0, median -1.0) a pass is likely but far from certain; the reviewers put it at 0.6 for -2.2 and below 0.3 for -1.2. A failure is a possible and acceptable end.
+- *What a win supports*: "typically lower loss than a tuned CatBoost on tables of up to 10000 training rows". Not "clearly better everywhere", and nothing about the released library.
+- *Described, not judged*: both sides without the treatments; our single model against the average of CatBoost's five best trials; by task, size and categories; the plain recipe against the best of 20 LightGBM and XGBoost settings of h1 (split 0).
+
+`arms_final.py`, `verdict_final.py`; two kernels of 25 tables each.

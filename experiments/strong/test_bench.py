@@ -260,3 +260,55 @@ def test_a_positive_target_is_fitted_on_its_logarithm(monkeypatch):
     bench._FITS.clear()
     raw, it, extra = bench.fit_log(np.zeros((500, 1)), y - 1, None, 300, 100, "regression", 1, 0, p)
     assert extra == {"log": False} and np.allclose(seen[1], y - 1)
+
+
+def test_search_keeps_the_best_trial_and_treats_it_further(monkeypatch):
+    y = np.random.default_rng(0).normal(size=60)
+    seen = []
+
+    def fake(X, y, cat, ntr, nva, task, k, seed, p):
+        seen.append((p, ntr))
+        off = abs(np.log(p["learning_rate"] / 0.02)) + (0.0 if ntr == 30 else 5.0)
+        return (y[ntr:] + off).reshape(-1, 1), 100
+
+    monkeypatch.setitem(bench.RIVALS, "catboost", fake)
+    X, space = np.zeros((60, 1)), {"learning_rate": ["log", 0.005, 0.1], "depth": ["int", 4, 8], "grow_policy": ["SymmetricTree", "Depthwise"], "x": 1}
+    p = dict(key="a/0", first=[{}, {"learning_rate": 0.08}], space=space, n=20, rounds=10000)
+    bench._FITS.clear()
+    raw, it, extra = bench.fit_search(X, y, None, 30, 10, "regression", 1, 0, {**p, "then": ""})
+    rates = [q["learning_rate"] for q, _ in seen]
+    assert len(seen) == 20 and rates[:2] == [0.05, 0.08] and min(rates[2:]) >= 0.005 and max(rates[2:]) <= 0.1
+    assert all(q["iterations"] == 10000 and q["od_wait"] == round(5 / q["learning_rate"]) for q, _ in seen)
+    b = int(np.argmin(np.abs(np.log(np.array(rates) / 0.02))))
+    assert extra["trial"] == b and raw[0, 0] - y[30] == pytest.approx(abs(np.log(rates[b] / 0.02)))
+    # Later arms of the cell use the stored trials; only the new fit is run, at half the rate and with twice the limit.
+    bench.fit_search(X, y, None, 30, 10, "regression", 1, 0, {**p, "then": "half"})
+    assert len(seen) == 21 and seen[-1][0]["learning_rate"] == rates[b] / 2 and seen[-1][0]["iterations"] == 20000
+    _, it, extra = bench.fit_search(X, y, None, 30, 10, "regression", 1, 0, {**p, "then": "half refit"})
+    assert len(seen) == 22 and seen[-1][1] == 40 and seen[-1][0]["iterations"] == 120 == extra["asked"] and seen[-1][0]["learning_rate"] == rates[b] / 2
+    top = bench.fit_search(X, y, None, 30, 10, "regression", 1, 0, {**p, "then": "top5"})[0]
+    assert len(seen) == 22 and top[0, 0] - y[30] == pytest.approx(np.sort(np.abs(np.log(np.array(rates) / 0.02)))[:5].mean())
+    bench._FITS.clear()
+    bench.fit_search(X, y, None, 30, 10, "regression", 1, 0, {**p, "key": "a/1", "then": ""})
+    assert [q["learning_rate"] for q, _ in seen[22:24]] == [0.05, 0.08] and seen[24][0]["learning_rate"] != rates[2]
+
+
+@pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
+def test_the_arms_of_the_final_comparison_run(tmp_path, monkeypatch, task):
+    import arms_final
+
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(400, 4))
+    X[:, 3] = rng.integers(0, 4, 400)
+    s = X[:, 0] + X[:, 1] * X[:, 2] + (X[:, 3] == 1)
+    y = {"regression": s, "binary": (s > 0).astype(float), "multiclass": np.digitize(s, [-0.5, 0.7]).astype(float)}[task]
+    np.savez(tmp_path / "toy.npz", X=X, y=y, cat=np.array([0, 0, 0, 1], bool))
+    monkeypatch.setattr(bench, "DATA", tmp_path)
+    monkeypatch.setattr(bench, "ROUNDS", 25)
+    monkeypatch.setattr(bench, "_DLL", lab.build(tmp_path / "build"))
+    small = json.loads(json.dumps(arms_final.ARMS), object_hook=lambda o: {**o, **{a: b for a, b in dict(rounds=25, n=4).items() if a in o}})
+    rows = bench.cell(("toy", task, 0, small))
+    assert [r["arm"] for r in rows] == [a for a, *_ in arms_final.ARMS] and not any(r.get("error") for r in rows)
+    r = {x["arm"]: x for x in rows}
+    assert len({x["guess"] for x in rows}) == 1 and rows[0]["guess"] > 0
+    assert r["C_best"]["trial"] == r["C_half_refit"]["trial"] and r["C_best"]["test"] != r["C_half_refit"]["test"] and r["E_slow_refit"]["valid"] == r["E_slow"]["valid"]
