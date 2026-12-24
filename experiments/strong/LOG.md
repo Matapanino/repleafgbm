@@ -936,3 +936,14 @@ n1 74 of 74 cells, n2 70 of 70, no errors, read together once. `N_base` equals `
 - Against the best of 20 CatBoost trials (3000 rounds, so not a fair budget for `slow`), without the floor: recipe -2.62, with `slow` -3.33, medians -1.1 and -1.0. A comparison with equal rounds is part of the final one.
 
 **The recipe is now `S_fn_cat` + lr 0.025, patience 200, 6000 rounds.** It stays open until r1 (category sets), s1 and t1 are read.
+
+## r1 read by its rules, 2026-12-24 22:55: the port is fine, the broad gain is about half of what i1 showed
+
+42 of 42 cells, no errors: the prototype on the tables and splits of p1.
+
+- **Neither comparison is broad** (asked: median -0.5% or lower and p < 0.05): with lines -3.46, median -0.40, p = 0.049, better on 11 of 21; without lines -3.44, median 0.00, p = 0.09, better on 10. The port on the same splits: -2.72, median +0.04, better on 8.
+  On the same splits prototype minus port is -0.31 in the mean and 0.00 in the median, so there is no reason to look for an error in the port or to change its limit rule.
+  By the rule the broad gain of i1 does not repeat. All four splits together leave a small one (next point; signed-rank p = 0.003, half of it from the splits that showed the effect first), so 18 of 21 was partly luck, not all.
+- What repeats on all four splits is the same three tables: fps_benchmark (-27 to -34), video_transcoding (-11 to -13), auction_verification (-7 to -14). Over the four splits, 21 tables: mean -5.55, median -0.64; without those three -1.23, better on 15 of 21.
+- The sets stay in the recipe: large where categories matter, about nothing elsewhere, no table much worse (worst coil2000_insurance_policies +1.5).
+- **For the claim against CatBoost** this means: the lead of -2.2 on the new tables rests on the sets, and the sets rest on three tables.
