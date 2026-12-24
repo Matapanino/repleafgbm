@@ -327,7 +327,7 @@ class Booster:
                     F += lines.step(it, grad, hess, sampled_rows, self.linear_terms_)
                     for (*_, Fe), codes in zip(evals, eval_codes):
                         Fe += lines.move(self.linear_terms_, it, codes)
-                    grad, hess = weight_grad_hess(*self.objective.grad_hess(y, F), w)
+                    grad, hess = self.objective.weighted_grad_hess(y, F, w)
             tree, leaf_rows = next_tree(
                 grad, hess, sampled_rows, sampled_features
             )
