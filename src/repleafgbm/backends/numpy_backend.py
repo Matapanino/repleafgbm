@@ -110,8 +110,9 @@ class NumPySplitBackend(BaseSplitBackend):
         partition is then a prefix of that order (the classic LightGBM
         trick), scanned from both ends so a small subset on *either* side
         fits under ``max_cat_threshold``. Missing values always join the
-        left side. High-cardinality overfitting guards (LightGBM-default
-        values; see experiments/results/real_data_validation.md Phase 8b):
+        left side. High-cardinality overfitting guards (LightGBM's default
+        numbers, but ``min_data_per_group`` is stricter here; see
+        docs/categorical_features.md):
 
         * ``min_data_per_group``: categories with fewer node rows are not
           eligible for the left subset (they implicitly go right),

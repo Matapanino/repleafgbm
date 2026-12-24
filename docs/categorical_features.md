@@ -37,11 +37,23 @@ and where it is going.
   routing tests membership. Features with more than `max_bins` categories
   silently fall back to the ordered-threshold treatment of the codes.
 - **High-cardinality guards (Phase 8b)**, exposed as estimator parameters
-  with LightGBM semantics and defaults: `cat_smooth=10` (sort-ratio
-  smoothing), `min_data_per_group=100` (categories with fewer node rows are
-  ineligible for the left subset and implicitly go right), and
+  named after LightGBM's and with the same default values: `cat_smooth=10`
+  (sort-ratio smoothing), `min_data_per_group=100` (categories with fewer node
+  rows are ineligible for the left subset and implicitly go right), and
   `max_cat_threshold=32` (left-subset size cap; the bidirectional scan lets
   the small side sit on either end of the sorted order).
+
+  **`min_data_per_group` is stricter here than in LightGBM.** Here every single
+  category needs that many rows in the node. LightGBM lets a category in with
+  `cat_smooth` rows and asks for `min_data_per_group` rows only in the group of
+  categories added since the last cut it scored; it also splits features with
+  very few categories one against the rest, without this guard. A node of fewer
+  than 200 rows can therefore not split on a categorical feature at all with
+  the default. **On a small table with categorical columns, try
+  `min_data_per_group=10`.** On 40 public tables with categorical columns this
+  changed little on most (median test loss -0.1%, worst table +4%) and cut the
+  loss by 82% and 46% on two tables of about 2,000 and 3,200 rows. The default
+  stays at 100, because the typical table does not gain.
 - **Symmetric trees** (`grow_policy="symmetric"`) cut the codes in order by
   default. `level_cat_subsets=True` (experimental,
   [ADR 0016](adr/0016-level-category-sets.md)) gives each level one subset split
@@ -78,7 +90,8 @@ now: subset splits make the arbitrary code order irrelevant for routing.
    high-cardinality guards (Phase 8b: `cat_smooth`, `min_data_per_group`,
    `max_cat_threshold`) and `extract_routes` support for LightGBM `==`
    splits (exact prediction reproduction tested). Remaining refinement:
-   guard-value tuning per dataset (current values follow LightGBM defaults).
+   guard-value tuning per dataset (the default values are LightGBM's numbers, but
+   `min_data_per_group` counts differently; see above).
 2. ~~Frequency encoding~~ — implemented (Phase 15,
    `frequency_encoded_features`). **Target encoding** remains future work:
    it needs OOF leakage protection (ties into the `oof_predictions` utility
