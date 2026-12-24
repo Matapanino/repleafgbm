@@ -177,6 +177,7 @@ The public API is scikit-learn compatible (`fit` / `predict` / `predict_proba`,
 | `colsample_bytree` | `1.0` | Raw split-feature fraction sampled per tree. |
 | `l2_leaf` | `1.0` | Ridge penalty for leaf models. |
 | `early_stopping_rounds` | `None` | Stop when an `eval_set` metric plateaus. |
+| `refit_factor` | `None` | After early stopping, train again on the training rows plus the first `eval_set`, for this multiple of the best round. `1.2` is the measured value; leave it off if that `eval_set` must stay unseen. |
 | `random_state` | `42` | Seed; same seed ⇒ same model. |
 
 **`leaf_model`**
