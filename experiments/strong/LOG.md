@@ -917,3 +917,22 @@ Five models, each blind to a fifth of the training rows, predict that fifth. The
 - **A share passes** if its signed-rank p is below 0.025 (two candidates), mean, median and both splits are below 0, and it beats `D_slow` in the mean: otherwise it is one more way to buy what half the rate gives.
 - `D_teachers`, the mean of the five teachers, is read beside it: if it is better than the student, averaging does the work and the student only compresses it.
 - My guess: half -0.2, not enough to pass.
+
+## n1 and n2 read by their rules, 2026-12-24 22:55: half the rate enters the recipe, two-level columns do not
+
+n1 74 of 74 cells, n2 70 of 70, no errors, read together once. `N_base` equals `S_fn_cat` of i1 in 70 of 70 cells. Recomputed from the raw rows without the floor: same signs.
+
+| against the recipe | n1: 37 development tables, new splits | n2: 35 tables of the second set | verdict |
+|---|---|---|---|
+| half the rate, 6000 rounds (`slow`) | -0.48, 90% [-0.75, -0.20], better on 73% | -0.44 [-1.13, +0.20], better on 57% | **enters** |
+| two-level columns as numbers (`two`) | -0.36 [-1.14, +0.49], 53% of 15 | -0.33 [-1.41, +0.60], 29% of 14 | out |
+| both | -0.72 [-1.17, -0.29], 73% | -1.01 [-1.89, -0.20], 69% | not a candidate by the rule |
+| the four corrections (`keep`) | +0.29 [-0.09, +0.67], 35% | -0.90 [-2.54, +0.15], 49% | out (worse on one table set) |
+
+- `two` had -0.87 [-1.49, -0.29] in k1. On new splits of the same tables it is a third of that, and on the second set the median is above 0. A winner among ten ideas that did not repeat, as the rule of k1 feared.
+- `slow` repeats for the third time and is the broadest effect of all switches: 46 of 72 tables, signed-rank p = 0.004 without the floor, median -0.2. It costs twice the rounds, and CatBoost can do the same. **It makes the model better, it is no edge.**
+- `both` holds on both table sets although `two` alone does not. Read after the fact, not used.
+- The corrections win 25% on one table (polish_companies_bankruptcy) and lose on most others.
+- Against the best of 20 CatBoost trials (3000 rounds, so not a fair budget for `slow`), without the floor: recipe -2.62, with `slow` -3.33, medians -1.1 and -1.0. A comparison with equal rounds is part of the final one.
+
+**The recipe is now `S_fn_cat` + lr 0.025, patience 200, 6000 rounds.** It stays open until r1 (category sets), s1 and t1 are read.
