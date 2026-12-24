@@ -160,6 +160,12 @@ PARAMS: dict[str, float] = {
     "ob_edges": 0,
     # categorical columns of two levels are numbers (pairs, lines); columns with codes of 250 and more keep their frequent levels
     "cat_two": 0, "cat_many": 0,
+    # symmetric trees: a pair column's split must beat the best split of a plain column on rows outside the sample too
+    # (1 = level by level, 2 = by a running sum); lines in the leaves as well; lines inside nodes stay flat outside the node's range,
+    # and their ridge is worth as many rows whatever the width of the column in the node
+    "ob_honest": 0, "leaf_line": 0, "line_clip": 0, "line_scale": 0,
+    # numeric columns of 4 to 250 values with 20 rows each on average enter a second time as categories
+    "num_cat": 0,
 }
 GEN_FOLDS = 5
 
@@ -640,9 +646,11 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     clash = [k for k in ("soft", "trend", "clip", "honest", "leaf_oob", "recycle", "leaf_snr", "path_smooth", "loo") if cfg[k] > 0]
     if cfg["node_line"] > 0 and clash:
         raise ValueError(f"lines inside nodes are not defined together with {clash}")
+    if (cfg["ob_honest"] or cfg["leaf_line"]) and (not cfg["symmetric"] or cfg["flat_hess"] or cfg["glm_exact"] or cfg["score_noise"] or cfg["slope_split"]):
+        raise ValueError("ob_honest and leaf_line are defined for symmetric trees with plain Newton gains")
     if cfg["avg"] > 0 and (cfg["anneal"] > 0 or cfg["momentum"] > 0):
         raise ValueError("avg cannot be combined with anneal or momentum")
-    if (cfg["honest"] or cfg["lin_step"] or cfg["soft_auto"] or cfg["glm"] or cfg["glm_joint"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
+    if (cfg["honest"] or cfg["lin_step"] or cfg["soft_auto"] or cfg["glm"] or cfg["glm_joint"] or cfg["ob_honest"]) and (cfg["subsample"] >= 1 or cfg["bag_temp"] > 0):
         raise ValueError("honest, lin_step, soft_auto and glm need training rows outside the sample")
     p = np.array([float(cfg[k]) for k in PARAMS])
     X = np.ascontiguousarray(X, dtype=np.float64)
@@ -661,6 +669,16 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
             elif cfg["cat_many"] and np.nanmax(X[:n_train, j]) >= 250:
                 c, levels = _codes(X[:, j], n_train, 249)
                 X[:, j] = np.where(c < levels - 1, c, np.nan)
+    if cfg["num_cat"]:
+        named = []
+        for j in np.flatnonzero(cat == 0):
+            c, levels = _codes(X[:, j], n_train, n_train)
+            if 4 <= levels - 1 <= min(250, n_train / 20):
+                named.append(np.where(c < levels - 1, c, np.nan))
+        if named:
+            X = np.ascontiguousarray(np.column_stack([X, *named]))
+            cat = np.ascontiguousarray(np.r_[cat, np.ones(len(named), np.uint8)])
+            d = X.shape[1]
     init, scale, gen_leaves, copies = None, 0.0, 0.0, 1
     given, crosses, state = d, [], cat
     if cat.any() and (cfg["cat_trust"] > 0 or cfg["cat_freq"] or cfg["cross"]):

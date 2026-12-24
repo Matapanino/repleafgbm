@@ -15,6 +15,7 @@ import arms_f2
 import arms_i1
 import arms_j1
 import arms_s1
+import arms_v1
 import arms_t1
 import bench
 import lab
@@ -22,7 +23,7 @@ import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1, arms_c2, arms_d1, arms_e1, arms_e2, arms_f1, arms_f2, arms_i1, arms_j1, arms_s1], ids=["w1", "w2", "w3", "b1", "c1", "c2", "d1", "e1", "e2", "f1", "f2", "i1", "j1", "s1"])
+@pytest.mark.parametrize("wave", [arms_wave1, arms_wave2, arms_wave3, arms_b1, arms_c1, arms_c2, arms_d1, arms_e1, arms_e2, arms_f1, arms_f2, arms_i1, arms_j1, arms_s1, arms_v1], ids=["w1", "w2", "w3", "b1", "c1", "c2", "d1", "e1", "e2", "f1", "f2", "i1", "j1", "s1", "v1"])
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_every_arm_runs(tmp_path, monkeypatch, task, wave):
     rng = np.random.default_rng(1)
@@ -240,3 +241,22 @@ def test_a_cell_gets_its_own_settings_and_its_refit_reuses_the_fit(tmp_path, mon
         out = bench.cell(("a", "regression", seed, arms))
         assert not [o for o in out if "error" in o] and out[1]["asked"] == 12
         assert seen == [(500, depth), (600, depth)]  # the plain fit once, then training + validation rows with copies to stop on
+
+
+def test_a_positive_target_is_fitted_on_its_logarithm(monkeypatch):
+    y = np.exp(np.random.default_rng(0).normal(size=500))
+    seen = []
+
+    def fake(X, y, cat, ntr, nva, task, k, seed, p):
+        seen.append(y.copy())
+        return np.log(np.full((len(y) - ntr, 1), 2.0)), 7
+
+    monkeypatch.setitem(bench.RIVALS, "catboost", fake)
+    bench._FITS.clear()
+    p = {"member": ["catboost", {}]}
+    raw, it, extra = bench.fit_log(np.zeros((500, 1)), y, None, 300, 100, "regression", 1, 0, p)
+    assert extra == {"log": True} and it == 7 and np.allclose(seen[0][:300], np.log(y[:300]))
+    assert raw[:, 0] == pytest.approx(np.full(200, y[300:400].mean()))  # the best constant multiple of a constant
+    bench._FITS.clear()
+    raw, it, extra = bench.fit_log(np.zeros((500, 1)), y - 1, None, 300, 100, "regression", 1, 0, p)
+    assert extra == {"log": False} and np.allclose(seen[1], y - 1)

@@ -993,3 +993,30 @@ No refit has been fitted on these tables. The recipe was not built on them, but 
   Ours is one setting against the best of 20, with equal rounds and equal rows. A win here is still not the final one (50 tables kept back).
 - **Refit goes to the library** as an option of its own (small pull request, off by default) if `L_shipped_refit` against `L_shipped` meets the four conditions.
 - Checks: `C_tuned` must repeat i1/i2 and `E_base` must repeat `S_fn_cat` of i1, cell by cell; no refit may keep less than 95% of its rounds.
+
+## Third round of `claude -p`: how to win large on more tables. Checked claims, and v1/v2, written 2026-12-25 02:28 before launch
+
+Four independent readers (three Opus 5.6, one Fable 5.2), read-only, on the state after s1. [R] = recomputed here from the raw rows.
+
+- [R] **Pair columns do great harm on two tables**: on top of the category sets, in the library, fps_benchmark +69 / +55% and auction_verification +50 / +38%, and the library without pairs beats the prototype's recipe there by 29 / 31% and 36 / 27%.
+  Over the 21 categorical tables of p1 pairs cost +3.2 in the mean, 0.0 in the median. Choosing by validation loss instead of always: -4.1, better on 7, worse on 2. s1 could not see this, the development tables hold no such table.
+- [R] Two-level columns as numbers fail in the mean but repeat on named tables, on every split seen: covertype (-2 to -6), SGEMM_GPU (-5 to -6), fps_benchmark (-7, -17), kr_vs_kp (-6, -10), NATICUSdroid (-2, -4). Against: PhishingWebsites (+1.9, +1.4).
+- [R] Lines earn in regression only: 14 new regression tables -5.1 (median -1.1), 21 classification tables +0.3. In e1 the simple lines before each tree (`S_line`) give -3.0 of the -3.6 on 12 regression tables; visualizing_soil is the exception (+18 against -12).
+- [R] Leaf-wise trees with linear leaves beat the recipe by 41 / 48% on naval_propulsion_plant and by 4 / 3% on sarcos.
+- Read in the code: a line inside a node is extended beyond the range of the node without limit (`line_x`). On a made-up table a row outside the range got 28.7 where the largest target is 5; with the new `line_clip` 3.3.
+  Found while testing that: the ridge of such a line is in units of the whole column, so it is shrunk most where the node is narrow (`line_scale` counts it in rows).
+- The refit was checked for leaks: none found. The round that is stretched is the *best* one, not the one at which training stopped. Whether rows or rounds give the gain is open (no refit with 1.0 was run).
+- All four say again that nothing in the files shows a treatment from which we gain more than CatBoost, except the structures named here.
+
+**v1**: 35 tables of `dev2.json`, splits 7 and 8. **v2**: 37 development tables, splits 9 and 10. 17 arms (`arms_v1.py`), 144 cells, read once, together.
+fps_benchmark, auction_verification, video_transcoding, naval_propulsion_plant and kr_vs_kp gave the ideas, so a pass here is a reason for a confirmation, not a result.
+
+- *Pairs that do not hurt*: none; charged for their number of cuts (`gain_charge`, lost in k1, where no table of this kind was present); the best pair split must beat the best plain split on the rows this tree did not sample, level by level (`ob_honest=1`) or by a running sum (2).
+- *Lines*: also in the leaves of a symmetric tree (`leaf_line`), flat outside the node and with the ridge in rows (`line_clip`, `line_scale`); only simple lines before the tree; none inside nodes.
+- *Questions about several columns*: two-level columns as numbers, the same without pairs, the same with sums of up to six columns.
+- *Names*: numeric columns with 4 to 250 values enter a second time as categories. *Log link*: the model on log(y) for a positive target, for us and for CatBoost.
+
+Rules. An arm passes if (a) signed-rank p < 0.05, mean < 0, median < 0 and every split < 0 over the tables it changes, or (b) its named tables improve on both splits by the size asked and the mean is < 0 and the median < +0.1:
+fps_benchmark and auction_verification by 15% (all four pair arms); naval_propulsion_plant and sarcos by 3% (`V_leaf`); two of video_transcoding, auction_verification, SGEMM_GPU by 3% (`V_names`); two of video_transcoding, auction_verification, fps_benchmark by 10% (`V_log`); four of the five tables above by 2% (`V_two`).
+`V_nopair` cannot pass alone (pairs carry other tables): it is the control that says how much there is to save. A pair arm must also stay within 3% of the base on naval_propulsion_plant, polish_companies_bankruptcy and SDSS17.
+The log link counts as ours only as far as CatBoost gains less from it. If `V_nonode` is not worse than the base (mean below +0.3, 95% interval below +1), lines inside nodes are not ported to the library. If `V_two_sums` beats `V_two` by 2% on both splits of three of six tables, counting columns (m of n) are built; otherwise not.

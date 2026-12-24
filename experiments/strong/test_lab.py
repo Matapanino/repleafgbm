@@ -1,4 +1,5 @@
 """Sanity tests of the research trainer on tiny synthetic data (not a benchmark)."""
+from arms_k1 import BASE as RECIPE
 import lab
 import numpy as np
 import pytest
@@ -708,3 +709,61 @@ def test_classes_centred_scores_carry_nothing_of_the_own_folds_labels():
         m, se = c.mean(axis=0), c.std(axis=0, ddof=1) / 20 ** 0.5
         print(task, "logit", logit, "correlation of a training row's score with its own label: as built %.3f +-%.3f, centred %.3f +-%.3f" % (m[0], se[0], m[1], se[1]))
         assert m[0] < -3 * se[0] and m[1] > m[0] + 0.02  # as built it runs against the label; centring takes most of that away
+
+
+def _rmse(raw, y, a, b):
+    return float(np.sqrt(np.mean((raw[a:b, 0] - y[a:b]) ** 2)))
+
+
+def test_held_out_rows_refuse_pair_columns_that_only_flatter_the_sample(dll):
+    r = np.random.default_rng(3)
+    X = r.integers(0, 6, size=(900, 5)).astype(float)
+    cut = 2.0 * (X[:, 0] > 2) + 1.0 * (X[:, 1] > 3)
+    p = {**RECIPE, "sym_cat": 0, "glm": 0, "node_line": 0, "glm_pairs": 0, "rounds": 150, "patience": 150}
+    noisy = cut + 1.0 * r.normal(size=900)
+    fits = {m: lab.fit(dll, X, noisy, np.zeros(5, bool), 500, 200, "regression", seed=1, **{**p, "ob_honest": m}) for m in (0, 1, 2)}
+    assert fits[0]["refused"] == 0 < min(fits[1]["refused"], fits[2]["refused"])
+    assert max(fits[1]["oblique_share"], fits[2]["oblique_share"]) < fits[0]["oblique_share"]
+    Z = r.normal(size=(900, 5))
+    y = Z[:, 0] * Z[:, 1]  # here the pairs are the signal and must survive
+    kept = lab.fit(dll, Z, y, np.zeros(5, bool), 500, 200, "regression", seed=1, **{**p, "ob_honest": 2})
+    assert kept["oblique_share"] > 0.3
+
+
+def test_lines_in_the_leaves_follow_a_slope_per_leaf(dll):
+    r = np.random.default_rng(4)
+    X = r.uniform(-1, 1, size=(1200, 2))
+    y = np.where(X[:, 0] > 0, 3 * X[:, 1] + 4, -3 * X[:, 1] - 4)  # the shift lets the first cut find the two halves
+    p = {**RECIPE, "sym_cat": 0, "glm": 0, "glm_pairs": 0, "ob_num": 0, "max_depth": 1, "lr": 0.3, "rounds": 25, "patience": 25, "line_scale": 1}
+    e = [lab.fit(dll, X, y, np.zeros(2, bool), 800, 200, "regression", seed=1, **{**p, "leaf_line": v})["raw"] for v in (0, 1)]
+    assert _rmse(e[1], y[800:], 200, 400) < 0.5 * _rmse(e[0], y[800:], 200, 400)
+
+
+def test_a_line_inside_a_node_stays_flat_outside_the_range_of_the_node(dll):
+    r = np.random.default_rng(5)
+    side = r.random(1200) < 0.5
+    a = np.where(side, r.uniform(0, 1, 1200), r.choice([-1, 1], 1200) * r.uniform(10, 11, 1200))  # no line over all rows
+    y = np.where(side, 5 * a, -20.0)
+    X = np.column_stack([side.astype(float), a])
+    far = np.arange(1000, 1200)
+    X[far] = [1.0, 10.5]  # never seen together in training
+    p = {**RECIPE, "sym_cat": 0, "glm": 0, "glm_pairs": 0, "ob_num": 0, "max_depth": 2, "min_data": 5, "rounds": 60, "patience": 60, "leaf_line": 1, "line_scale": 1}
+    top = [np.abs(lab.fit(dll, X, y, np.zeros(2, bool), 800, 200, "regression", seed=1, **{**p, "line_clip": v})["raw"][200:, 0]).max() for v in (0, 1)]
+    assert top[1] < 8 and top[0] > 2 * top[1]  # the largest target in that half is 5
+
+
+def test_a_repeated_number_is_also_a_name(dll):
+    r = np.random.default_rng(6)
+    level = r.integers(0, 25, 1600)
+    y = r.normal(size=25)[level]
+    X = np.column_stack([level * 1.5, r.normal(size=1600)])
+    p = {**RECIPE, "ob_num": 0, "glm": 0, "glm_pairs": 0, "node_line": 0, "max_depth": 2, "rounds": 30, "patience": 30}
+    e = [_rmse(lab.fit(dll, X, y, np.zeros(2, bool), 1000, 300, "regression", seed=1, **{**p, "num_cat": v})["raw"], y[1000:], 300, 600) for v in (0, 1)]
+    assert e[1] < 0.7 * e[0]
+
+
+@pytest.mark.parametrize("bad", [dict(symmetric=0), dict(glm_exact=2), dict(subsample=1.0)])
+def test_held_out_comparison_rejects_what_it_is_not_defined_for(dll, bad):
+    X = np.random.default_rng(0).normal(size=(100, 3))
+    with pytest.raises(ValueError):
+        lab.fit(dll, X, X[:, 0], np.zeros(3, bool), 60, 20, "regression", **{**RECIPE, "ob_honest": 1, **bad})

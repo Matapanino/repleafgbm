@@ -179,6 +179,8 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
     extra = dict(curve=[round(float(c), 6) for c in curve[24::25]], leaves=round(r["leaves"], 1), pair_share=round(r["oblique_share"], 3))
     if q.get("cat_trust", 0) > 0:
         extra["cat_state"], extra["crosses"] = r["cat_state"], [list(map(int, m)) for m in r["crosses"]]
+    if q.get("node_line", 0) > 0 or q.get("ob_honest", 0):
+        extra |= dict(node_lines=round(r["node_lines"], 2), refused=round(r["refused"], 3))
     if q.get("dev_price", -1) >= 0:
         extra["own_share"] = round(r["own_share"], 3)
         extra["linear_rounds"], extra["refused"] = int(r["linear_rounds"]), round(r["refused"], 3)
@@ -283,6 +285,16 @@ def fit_refit(X, y, cat, ntr, nva, task, k, seed, p):
     return np.vstack([first[:nva], raw[nva:]]), last, dict(asked=rounds)
 
 
+def fit_log(X, y, cat, ntr, nva, task, k, seed, p):
+    """The member on log(y) if the training target is positive; scaled back by the factor that fits the validation rows best."""
+    if task != "regression" or not y[:ntr].min() > 0:
+        return (*member_fit(X, y, cat, ntr, nva, task, k, seed, p["member"]), dict(log=False))
+    lo, hi = np.log(y[:ntr].min()), np.log(y[:ntr].max())
+    raw, it = member_fit(X, np.log(np.maximum(y, y[:ntr].min())), cat, ntr, nva, task, k, seed, p["member"], "log")
+    m, yv = np.exp(raw.clip(lo - 0.5, hi + 0.5)), y[ntr:ntr + nva]
+    return m * float((m[:nva, 0] @ yv) / (m[:nva, 0] @ m[:nva, 0])), it, dict(log=True)
+
+
 def fit_student(X, y, cat, ntr, nva, task, k, seed, p):
     """Train on ``(1 - share) y + share t``, t = the prediction of a model that did not see the row. ``share=None`` returns the mean of those teachers."""
     if task == "multiclass":
@@ -305,7 +317,7 @@ def fit_student(X, y, cat, ntr, nva, task, k, seed, p):
     return raw, it, {}
 
 
-WRAPPERS = {"team": fit_team, "bag": fit_bag, "refit": fit_refit, "student": fit_student}
+WRAPPERS = {"team": fit_team, "bag": fit_bag, "refit": fit_refit, "student": fit_student, "log": fit_log}
 
 
 def resolve(params, task):
