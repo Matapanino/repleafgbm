@@ -95,7 +95,8 @@ class MulticlassBooster:
         """Grow ``n_estimators`` rounds of ``n_classes`` trees each."""
         if dataset.y is None:
             raise ValueError("Training dataset must contain a target (y)")
-        y = dataset.y.astype(np.int64)
+        integer = getattr(self.objective, "integer_labels", True)
+        y = dataset.y.astype(np.int64) if integer else dataset.y
         w = dataset.sample_weight
         if leaf_model.uses_embeddings:
             with timed(profiler, "encoder"):
@@ -150,7 +151,8 @@ class MulticlassBooster:
                         raise ValueError(f"eval_set {name!r} must contain a target (y)")
                     Ze = ds.get_embeddings(encoder) if leaf_model.uses_embeddings else None
                     Fe = np.tile(self.init_score_, (ds.n_rows, 1))
-                    evals.append((name, ds.get_raw_features(), ds.y.astype(np.int64), Ze, Fe))
+                    ye = ds.y.astype(np.int64) if integer else ds.y
+                    evals.append((name, ds.get_raw_features(), ye, Ze, Fe))
                 self.evals_result_ = {name: {eval_metric.name: []} for name, *_ in evals}
 
             leaf_idx = np.empty(y.shape[0], dtype=np.int64)
