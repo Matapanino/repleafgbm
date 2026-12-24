@@ -86,12 +86,25 @@ routing); this holds for every growth policy below.
   the leaf-wise scan, so growth stays deterministic. `depthwise` and `symmetric`
   require `max_depth >= 1`.
 
+  With `level_cat_subsets=True` (experimental) a categorical feature offers sets of
+  categories instead of thresholds. The categories are ordered by
+
+  ```text
+  Σ_j G_{j,c} / ( Σ_j H_{j,c} + cat_smooth )
+  ```
+
+  where `G_{j,c}`, `H_{j,c}` are the sums over the rows of category `c` in node `j`,
+  and every prefix `S` of that order, from either end, is a candidate with the same
+  score as above, `Σ_j gain_j(f, S)`. The nodes of a level hold all rows of the tree,
+  so the order is the same at every level of one tree; only the chosen prefix differs.
+
 The shared per-level split scan runs on the host for every compute backend, so
 it reuses the bitwise-identical histograms and is automatically parity-stable
 across the NumPy and Rust backends. In v0, `symmetric` supports numeric/ordered
 splits and scalar targets (regression, binary, and one-tree-per-class
 multiclass); categorical features route as ordered thresholds (no gradient-sorted
-subset splits) and multi-output targets are unsupported.
+subset splits) unless `level_cat_subsets` is on, and multi-output targets are
+unsupported.
 
 ## Constant leaf model
 

@@ -58,6 +58,7 @@ at 1.0.0.
 
 ### Not covered (may change in any release)
 
+- The experimental `level_cat_subsets` parameter (ADR 0016).
 - The experimental MatGBM composition APIs: `leaf_only_features`,
   `leaf_experts`, and the `target_encoding` encoder. (The experimental
   `leaf_model="select"` was removed in 1.14.0 under this rule; ADR 0012.

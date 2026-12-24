@@ -7,6 +7,14 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+### Added
+
+- Experimental `level_cat_subsets` for `grow_policy="symmetric"`: a level may
+  split a categorical feature into two sets of categories, chosen once and shared
+  by all its nodes, instead of cutting the category codes in order
+  ([ADR 0016](docs/adr/0016-level-category-sets.md)). Off by default; the model
+  format is unchanged.
+
 ### Fixed
 
 - A numerical feature with no value at all in the training data made every
