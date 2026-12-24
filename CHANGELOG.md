@@ -15,6 +15,15 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   lowered the test loss by 5.3% on average (95% interval 2.3 to 8.1; median 2.0%;
   better on 30 of 35). Training takes about twice as long.
 
+### Fixed
+
+- `fit` no longer changes the `RepLeafDataset` it is given. With
+  `objective="huber"` or `"quantile"` it replaced the target by its standardized
+  version, so a second fit on the same dataset learned, and predicted, the
+  standardized values, and an `eval_set` holding the training dataset was scored
+  on the wrong scale. A `sample_weight` passed to `fit` also stayed on the
+  dataset. Arrays and DataFrames were not affected.
+
 ### Documentation
 
 - `min_data_per_group` was described as having LightGBM's semantics. It is

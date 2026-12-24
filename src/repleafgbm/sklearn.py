@@ -387,6 +387,12 @@ class BaseRepLeafModel(BaseEstimator):
         with timed(profiler, "preprocessing"):
             dataset = self._build_dataset(X, y)
             source = copy.copy(dataset)  # target and weights as given, for the refit
+            if dataset is X:
+                # The target and the weights are replaced below; the caller's
+                # dataset keeps its own. The routing matrix is materialized
+                # first so that the view shares it.
+                dataset.get_raw_features()
+                dataset = copy.copy(dataset)
             dataset = self._prepare_target(dataset, is_train=True)
             weight = self._resolve_sample_weight(dataset, sample_weight)
             dataset.sample_weight = self._enforce_weight_capability(weight)
