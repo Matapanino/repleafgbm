@@ -153,9 +153,12 @@ def test_needs_early_stopping(rows):
         RepLeafRegressor(refit_factor=1.2).fit(X, y, eval_set=[(X, y)])
 
 
-@pytest.mark.parametrize("extra", [dict(linear_steps=8), dict(split_pairs=1.0), dict(grow_policy="oblivious", max_depth=4)])
+@pytest.mark.parametrize(
+    "extra",
+    [dict(linear_steps=8), dict(split_pairs=1.0), dict(grow_policy="oblivious", max_depth=4)],
+)
 def test_refit_keeps_the_experimental_parts(extra):
-    """A refit equals one fit on all rows with the final number of rounds, whatever the trees are made of."""
+    """A refit equals one fit on all rows with the final number of rounds."""
     rng = np.random.default_rng(0)
     X = rng.normal(size=(400, 4))
     y = 2 * X[:, 0] + (X[:, 1] > X[:, 2]) + rng.normal(size=400) * 0.1
