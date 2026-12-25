@@ -17,10 +17,10 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ### Changed
 
-- Binning the training data takes about a quarter to a half of the time on one thread;
-  the thresholds, the bins, and the models are bit for bit the same. Whole fits gain little
-  on large tables, where binning already ran in parallel, and about a tenth on a table of
-  5,000 rows.
+- Binning is faster: on one thread, a column of 10,000 or more distinct values takes about
+  a third to a half of the time it took. The thresholds, the bins, and the models are bit
+  for bit the same. Whole fits gain about a tenth on a table of 5,000 rows, and nothing
+  measurable on 100,000 rows, where binning already ran in parallel.
 
 ### Fixed
 
