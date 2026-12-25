@@ -119,6 +119,15 @@ their h-weighted means, then solve the ridge normal equations
 b = t_mean - w^T z_mean .
 ```
 
+For censored times (`RepLeafSurvival`) a leaf of many rows can have next to no Hessian, so its
+level is penalized as well. With `z_mean` the h-weighted mean of the leaf,
+
+```text
+min_{c, w}  sum_{i in I_l} h_i ( c + w^T (z_i - z_mean) - t_i )^2  +  λ ( c^2 + ||w||^2 )
+```
+
+gives the same `w` and the level `c = -G / (H + λ)` of a constant leaf.
+
 ### Extrapolation guard (prediction time)
 
 Each linear leaf stores ``z_min, z_max`` — the per-dimension range of the

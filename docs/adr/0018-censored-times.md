@@ -18,8 +18,9 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   because zero has no sign.
 - **The estimator is strict at the door.** `RepLeafSurvival.fit` also takes a DataFrame or a
   structured array with one bool and one numeric column. It refuses what could be read in two
-  ways: two numeric columns, flags without times, dates and durations, a DataFrame flag whose
-  name contains "cens". `sample_weight` can be given by name only, because
+  ways: two numeric columns, flags without times, dates and durations, unsigned numbers without
+  flags, a flag called "censored". Structured arrays may call it "cens" or "censor", because
+  scikit-survival does so for the event. `sample_weight` can be given by name only, because
   `fit(X, time, event)` would otherwise drop the censored rows without a word.
 - **Loss: Cox's partial likelihood with Efron's correction for ties** (`objective="cox"`).
   Case weights count inside the risk sets, not only as factors of the gradient. That is what
@@ -32,8 +33,8 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   remain after a high score has left are still compared with each other.
 - **Leaves with next to no Hessian.** Rows that leave early have `E_i` near 0. A linear leaf
   did not shrink its level, so a leaf of such rows moved by hundreds.
-  `EmbeddedLinearLeafModel.small_hessians` shrinks the level as in a constant leaf. It is on
-  for censored times only; other losses are unchanged bit for bit.
+  `EmbeddedLinearLeafModel.small_hessians` shrinks the level as in a constant leaf
+  ([math](../math.md)). It is on for censored times only; other losses are unchanged bit for bit.
 - **Metrics name what they need.** `BaseMetric.censored` and `BaseMetric.weighted` say whether a
   metric reads signed times and row weights. A built-in metric of the wrong kind is refused;
   metrics written by users are trusted. "cox_deviance" is the default for early stopping:

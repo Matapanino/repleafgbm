@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from typing import Any
 
 import numpy as np
 
 from repleafgbm.core.survival import (
+    as_time,
     checked_time,
     concordance_index,
     encode_survival_target,
@@ -19,31 +21,42 @@ from repleafgbm.utils.validation import as_sample_weight
 
 _FORMS = (
     "Pass a DataFrame or a structured array with one bool column (True = the event happened) "
-    "and one numeric column (the time), or one signed time per row: "
-    "np.where(event, time, -time)"
+    "and one numeric column (the time), or encode_survival_target(event, time) from "
+    "repleafgbm.survival"
+)
+_FLAGS = (
+    "Flags stored as numbers or text become bool by comparing them with the value that means "
+    "the event happened, for example y['status'] == 'dead', or == 2 in many tables made with R"
 )
 
 
 def _column(name: Any, values: Any) -> np.ndarray:
     """One column of the target as bool or float, or an error that says what is wrong with it."""
     values = np.asarray(values)
+    if values.ndim == 0:
+        raise ValueError(f"{name} must have one value per row. {_FORMS}")
+    if not len(values):
+        raise ValueError(f"{name} has no rows")
     if values.dtype.kind in "mM":
         raise ValueError(
             f"{name} holds dates or durations; convert it to a number first, "
             "for example (end - start).dt.days"
         )
-    if values.dtype == object:  # also what pandas makes of its nullable types
+    if values.dtype.kind in "OUT":  # pandas makes "O" of its nullable types and of text
         is_bool = [isinstance(v, (bool, np.bool_)) for v in values]
         if any(is_bool) and not all(is_bool):
             raise ValueError(f"{name} has missing values or mixes flags with other values")
         try:
             return values.astype(bool if any(is_bool) else np.float64)
         except (TypeError, ValueError):
-            raise ValueError(f"{name} has missing or non-numeric values") from None
-    return values
+            raise ValueError(f"{name} has missing or non-numeric values. {_FLAGS}") from None
+    return as_time(values) if values.dtype.kind == "f" else values
 
 
 def _signed(y: np.ndarray) -> np.ndarray:
+    """A target that arrives as plain numbers, unless they cannot be signed times."""
+    if y.dtype.kind == "u":
+        raise ValueError(f"unsigned numbers cannot say which rows are censored. {_FORMS}")
     if y.dtype == bool or np.isin(y, (-1, 0, 1)).all():
         raise ValueError(f"the target holds event flags but no times. {_FORMS}")
     return y
@@ -68,11 +81,10 @@ def _encode(y: Any) -> np.ndarray:
     times = [k for k, v in columns.items() if np.issubdtype(v.dtype, np.number)]
     if len(names) != 2 or len(flags) != 1 or len(times) != 1:
         found = ", ".join(f"{k!r} ({v.dtype})" for k, v in columns.items())
-        raise ValueError(
-            f"the target has the columns {found}. {_FORMS}. "
-            "Flags stored as numbers become bool by comparison, for example y['event'] == 1"
-        )
-    if frame and "cens" in str(flags[0]).lower():
+        raise ValueError(f"the target has the columns {found}. {_FORMS}. {_FLAGS}")
+    flag = str(flags[0]).lower()
+    # scikit-survival calls the flag of an event "cens" or "censor" in some of its tables.
+    if "censored" in flag or frame and re.search("censor|(^|[^a-z])cens", flag):
         raise ValueError(
             f"it is not clear whether True in {flags[0]!r} means censored or not censored; "
             "pass a column named 'event' that is True where the event happened"
@@ -94,20 +106,24 @@ class RepLeafSurvival(BaseRepLeafModel):
     - a structured array or a DataFrame with one bool column (True = event) and one numeric
       column (time), as in scikit-survival; or
     - one signed number per row: the time of an event, minus the time of a censored row, as
-      in XGBoost and CatBoost. Use this form inside a :class:`~repleafgbm.RepLeafDataset`.
+      in XGBoost and CatBoost. ``encode_survival_target(event, time)`` in this module makes
+      it. Use this form inside a :class:`~repleafgbm.RepLeafDataset`.
 
     Times must be positive. Rows censored at the time of an event were still at risk then.
 
     ``eval_metric`` is "cox_deviance" by default. "concordance" is available too, but it sees
-    only the order of the rows and is noisy when there are few events. See
+    only the order of the rows and is noisy when there are few events. A metric of your own
+    receives the signed times and the scores, but no weights. See
     :class:`~repleafgbm.sklearn.BaseRepLeafModel` for all hyperparameters.
 
     Attributes:
         event_times_: Distinct times at which training rows had the event.
-        log_baseline_hazard_: Log cumulative hazard of a row with score 0 at those times.
+        log_baseline_cumulative_hazard_: Log cumulative hazard of a row with score 0 at
+            those times.
         last_time_: End of the follow-up of the training rows.
 
     Example:
+        >>> y_train = pd.DataFrame({"event": status == "dead", "time": days})
         >>> model = RepLeafSurvival(n_estimators=100, leaf_model="constant")
         >>> model.fit(X_train, y_train)
         >>> risk = model.predict(X_test)  # higher = earlier event
@@ -135,7 +151,27 @@ class RepLeafSurvival(BaseRepLeafModel):
         return super().fit(X, y, sample_weight=sample_weight, eval_set=eval_set)
 
     def _build_dataset(self, X: Any, y: Any | None) -> RepLeafDataset:
+        if isinstance(X, RepLeafDataset):
+            self._check_signed(X)
         return super()._build_dataset(X, None if y is None else _encode(y))
+
+    def _eval_dataset(self, item: RepLeafDataset | tuple, i: int) -> RepLeafDataset:
+        if isinstance(item, RepLeafDataset):
+            self._check_signed(item)
+        return super()._eval_dataset(item, i)
+
+    @staticmethod
+    def _check_signed(dataset: RepLeafDataset) -> None:
+        y = dataset.y
+        if y is None:
+            return  # refused later, with the message all estimators share
+        if y.ndim != 1 or not np.issubdtype(y.dtype, np.number):
+            raise ValueError(
+                "inside a RepLeafDataset the target is one signed number per row, got "
+                f"{y.ndim} dimension(s) of dtype {y.dtype}; use "
+                "encode_survival_target(event, time) from repleafgbm.survival"
+            )
+        _signed(y)
 
     def _eval_tuple_to_dataset(self, item: tuple) -> RepLeafDataset:
         if isinstance(item, tuple) and len(item) == 2:
@@ -143,14 +179,8 @@ class RepLeafSurvival(BaseRepLeafModel):
         return super()._eval_tuple_to_dataset(item)
 
     def _prepare_target(self, dataset: RepLeafDataset, is_train: bool) -> RepLeafDataset:
-        y = dataset.y
-        if y is not None and (y.ndim != 1 or not np.issubdtype(y.dtype, np.number)):
-            raise ValueError(
-                "inside a RepLeafDataset the target is one signed time per row: "
-                "np.where(event, time, -time)"
-            )
         dataset = super()._prepare_target(dataset, is_train)
-        checked_time(_signed(dataset.y))
+        checked_time(dataset.y)
         if not (dataset.y > 0).any():
             raise ValueError("the target has no event; censored rows alone cannot be learned from")
         return dataset
@@ -162,8 +192,8 @@ class RepLeafSurvival(BaseRepLeafModel):
         if weight is not None and (dataset.y > 0).all() and set(np.unique(weight)) == {0.0, 1.0}:
             warnings.warn(
                 "no row is censored and all weights are 0 or 1: were event flags passed as "
-                "weights? Rows of weight 0 are left out. Censored rows belong into the target "
-                "as np.where(event, time, -time)",
+                "weights? Rows of weight 0 are left out. Censored rows belong into the target. "
+                + _FORMS,
                 UserWarning,
                 stacklevel=3,
             )
@@ -174,7 +204,7 @@ class RepLeafSurvival(BaseRepLeafModel):
         weight = dataset.sample_weight
         used = slice(None) if weight is None else weight > 0
         #: Log cumulative hazard, at every one of ``event_times_``, of a row with score 0.
-        self.event_times_, self.log_baseline_hazard_ = log_baseline_hazard(
+        self.event_times_, self.log_baseline_cumulative_hazard_ = log_baseline_hazard(
             dataset.y, self._predict_raw(dataset), weight
         )
         self.last_time_ = float(np.abs(dataset.y[used]).max())
@@ -190,10 +220,10 @@ class RepLeafSurvival(BaseRepLeafModel):
         follow-up of the training rows are NaN, because nothing is known there.
         """
         raw = self._predict_raw(X)
-        times = np.atleast_1d(np.asarray(self.event_times_ if times is None else times, float))
+        times = np.atleast_1d(as_time(self.event_times_ if times is None else times))
         if times.ndim != 1 or np.isnan(times).any():
             raise ValueError("times must be a list of numbers")
-        log_base = np.r_[-np.inf, self.log_baseline_hazard_]
+        log_base = np.r_[-np.inf, self.log_baseline_cumulative_hazard_]
         at = log_base[np.searchsorted(self.event_times_, times, side="right")]
         out = np.exp(np.minimum(at[None, :] + raw[:, None], 700.0))
         out[:, times > self.last_time_] = np.nan
@@ -212,11 +242,13 @@ class RepLeafSurvival(BaseRepLeafModel):
     def _extra_config(self) -> dict:
         return {
             "event_times_": self.event_times_.tolist(),
-            "log_baseline_hazard_": self.log_baseline_hazard_.tolist(),
+            "log_baseline_cumulative_hazard_": self.log_baseline_cumulative_hazard_.tolist(),
             "last_time_": self.last_time_,
         }
 
     def _restore_extra_config(self, config: dict) -> None:
         self.event_times_ = np.asarray(config["event_times_"], dtype=np.float64)
-        self.log_baseline_hazard_ = np.asarray(config["log_baseline_hazard_"], dtype=np.float64)
+        self.log_baseline_cumulative_hazard_ = np.asarray(
+            config["log_baseline_cumulative_hazard_"], dtype=np.float64
+        )
         self.last_time_ = config["last_time_"]

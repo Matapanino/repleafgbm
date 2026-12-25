@@ -13,9 +13,21 @@ from repleafgbm.core.metrics import _METRIC_REGISTRY, BaseMetric
 from repleafgbm.core.objectives import _OBJECTIVE_REGISTRY, BaseObjective
 
 
+def as_time(values: np.ndarray) -> np.ndarray:
+    """As float64. Single-precision 0.1 becomes 0.1, not 0.10000000149, so that it can be found."""
+    values = np.asarray(values)
+    if values.dtype.kind == "f" and values.itemsize < 8:
+        values = values.astype(str)
+    return values.astype(np.float64)
+
+
 def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
-    """``time`` where ``event`` is true, ``-time`` where the row is censored."""
-    event, time = np.asarray(event), np.asarray(time, dtype=np.float64)
+    """One signed number per row: ``time`` where ``event`` is true, ``-time`` where censored.
+
+    ``event`` is bool or 0/1. Safer than ``np.where(event, time, -time)``, which takes any
+    number but 0 for an event and turns unsigned times into huge ones.
+    """
+    event, time = np.asarray(event), as_time(time)
     if event.ndim != 1 or event.shape != time.shape:
         raise ValueError("event and time must be one-dimensional and of the same length")
     if not np.isin(event, (0, 1)).all():
@@ -117,7 +129,9 @@ class CoxPH(BaseObjective):
         expected = np.exp(s.log_risk + s.log_collected(per_event))
         square = np.exp(2 * s.log_risk + s.log_collected(per_event - s.log_denominator, power=2))
         grad = expected - s.weight * s.event
-        return grad, np.maximum(expected - square, 1e-12 * s.weight.max())
+        # Of a row that hardly is at risk, so that a leaf of such rows never divides by zero.
+        least = 1e-12 * np.where(s.weight > 0, s.weight, s.weight[s.weight > 0].min())
+        return grad, np.maximum(expected - square, least)
 
     def transform(self, raw_pred: np.ndarray) -> np.ndarray:
         return raw_pred

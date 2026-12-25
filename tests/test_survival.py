@@ -221,3 +221,25 @@ def test_concordance_refuses_unequal_lengths():
         concordance_index(np.array([1.0, 2.0, 3.0]), np.zeros(4))
     with pytest.raises(ValueError, match="length"):
         concordance_index(np.array([1.0, 2.0, 3.0]), np.zeros(3), np.ones(5))
+
+
+def test_a_heavy_row_leaves_the_hessians_of_the_others_alone():
+    y, w = np.array([-1.0, 2.0, 3.0]), np.array([1e18, 1.0, 1.0])
+    g, h = CoxPH().weighted_grad_hess(y, np.zeros(3), w)
+    np.testing.assert_allclose(g, [0, -0.5, 0.5])
+    np.testing.assert_allclose(h[1:], [0.25, 0.25])
+    _, h = CoxPH().weighted_grad_hess(y, np.zeros(3), np.array([0.0, 1.0, 1.0]))
+    assert 0 < h[0] < 1e-9
+
+
+def test_the_unit_of_the_weights_does_not_choose_the_leaves():
+    from repleafgbm import RepLeafSurvival
+
+    kw = dict(leaf_model="adaptive", n_estimators=60, num_leaves=6, min_samples_leaf=20)
+    for seed, unit in ((0, 1 / 64), (2, 64.0)):  # powers of two, so that nothing is rounded
+        rng = np.random.default_rng(seed)
+        X = rng.normal(size=(400, 3))
+        y = np.ceil(20 * rng.exponential(size=400) * np.exp(-0.25 * X[:, 0]))
+        plain = RepLeafSurvival(l2_leaf=1.0, **kw).fit(X, y).predict(X)
+        same = RepLeafSurvival(l2_leaf=unit, **kw).fit(X, y, sample_weight=np.full(400, unit))
+        np.testing.assert_allclose(same.predict(X), plain, atol=1e-9)

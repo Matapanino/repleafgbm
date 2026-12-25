@@ -419,7 +419,9 @@ class BaseRepLeafModel(BaseEstimator):
             leaf_gate=self.leaf_gate,
             leaf_fit_precision=self.leaf_fit_precision,
         )
-        leaf_model.small_hessians = self._censored
+        if self._censored:
+            w = dataset.sample_weight
+            leaf_model.small_hessians = 1.0 if w is None else float(w.mean())
         self._validate_leaf_expert_options()
         train = self._fit_leaf_encoder(dataset, leaf_model, profiler)
 

@@ -8,7 +8,8 @@ import pytest
 
 from repleafgbm import RepLeafDataset, RepLeafRegressor, RepLeafSurvival
 from repleafgbm.core.metrics import make_metric
-from repleafgbm.core.survival import concordance_index, log_baseline_hazard
+from repleafgbm.core.survival import log_baseline_hazard
+from repleafgbm.survival import concordance_index, encode_survival_target
 
 
 def _table(n: int = 500, seed: int = 0):
@@ -272,4 +273,81 @@ def test_the_baseline_uses_the_scores_the_training_saw():
     kw = dict(leaf_model="embedded_linear", encoder="target_encoding", min_samples_leaf=20)
     model = _model(**kw).fit(X, y)
     # A second look at the same rows encodes them with their own outcomes.
-    assert not np.allclose(log_baseline_hazard(y, model.predict(X))[1], model.log_baseline_hazard_)
+    again = log_baseline_hazard(y, model.predict(X))[1]
+    assert not np.allclose(again, model.log_baseline_cumulative_hazard_)
+
+
+def test_a_flag_for_censoring_is_never_read_as_an_event():
+    X, event, time = _table(60)
+    frame = pd.DataFrame({"censored": ~event, "days": time})
+    for y in (frame, frame.to_records(index=False), frame.rename(columns={"censored": "is_cens"})):
+        with pytest.raises(ValueError, match="cens"):
+            _model().fit(X, y)
+    # scikit-survival calls the flag of an event "cens" in one of its tables.
+    y = frame.assign(censored=event)
+    old_name = y.rename(columns={"censored": "cens"}).to_records(index=False)
+    want = _model().fit(X, _structured(event, time)).predict(X)
+    np.testing.assert_array_equal(_model().fit(X, old_name).predict(X), want)
+    lost = y.rename(columns={"censored": "license_lost"})
+    np.testing.assert_array_equal(_model().fit(X, lost).predict(X), want)
+
+
+def test_the_helper_is_safe_where_a_minus_sign_is_not():
+    event, time = np.array([True, False]), np.array([5, 8], "uint16")
+    np.testing.assert_array_equal(encode_survival_target(event, time), [5, -8])
+    with pytest.raises(ValueError, match="True/False"):
+        encode_survival_target(np.array([2, 1]), time)  # 2 = event in many tables made with R
+    X = np.arange(2.0)[:, None]
+    with pytest.raises(ValueError, match="unsigned"):
+        _model().fit(X, np.where(event, time, -time))
+
+
+def test_single_precision_times_mean_what_they_say():
+    X, time = np.zeros((40, 1)), np.tile(np.array([0.1, 0.7], "float32"), 20)
+    event = np.ones(40, bool)
+    for y in (time, pd.DataFrame({"event": event, "time": time}), _signed_dataset(X, event, time)):
+        data = (y,) if isinstance(y, RepLeafDataset) else (X, y)
+        model = _model(n_estimators=1).fit(*data)
+        s = model.predict_survival_function(X[:1], times=[0.1, 0.7])
+        assert 0 < s[0, 1] < s[0, 0] < 1
+        np.testing.assert_array_equal(
+            model.predict_survival_function(X[:1], np.array([0.1, 0.7], "float32")), s
+        )
+
+
+def _signed_dataset(X, event, time):
+    return RepLeafDataset(X, encode_survival_target(event, time))
+
+
+def test_targets_that_are_right_are_not_refused():
+    X, event, time = _table(60)
+    one = pd.DataFrame({"event": event, "time": np.ones(60)})
+    y = pd.DataFrame({"event": event, "time": time})
+    model = _model().fit(X, y, eval_set=[(X, one)])
+    assert model.score(X, one) >= 0
+    _model().fit(X, one)
+    signed = pd.Series(np.where(event, time, -time).astype(int))
+    want = _model().fit(X, signed).predict(X)
+    np.testing.assert_array_equal(_model().fit(X, signed.astype("Int64")).predict(X), want)
+
+
+@pytest.mark.parametrize(
+    ("y", "message"),
+    [
+        (None, "target"),
+        ({"event": [True], "time": [1.0]}, "one value per row"),
+        ([], "no rows"),
+        (["yes", "no"], "comparing"),
+        (pd.DataFrame({"dead": ["yes", "no"], "time": [1.0, 2.0]}), "comparing"),
+        (pd.DataFrame({"dead": [2, 1], "time": [1.0, 2.0]}), "comparing"),
+    ],
+)
+def test_messages_name_the_way_out(y, message):
+    X, event, time = _table(60)
+    model = _model().fit(X, _structured(event, time))
+    n = 2 if y is None or isinstance(y, dict) else len(y)
+    with pytest.raises(ValueError, match=message):
+        _model().fit(X[:n], y)
+    if y is not None:
+        with pytest.raises(ValueError, match=message):
+            model.score(X[:n], y)
