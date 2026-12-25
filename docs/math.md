@@ -99,8 +99,9 @@ routing); this holds for every growth policy below.
 
   where `G_{j,c}`, `H_{j,c}` are the sums over the rows of category `c` in node `j`,
   and every prefix `S` of that order, from either end, is a candidate with the same
-  score as above, `Σ_j gain_j(f, S)`. The nodes of a level hold all rows of the tree,
-  so the order is the same at every level of one tree; only the chosen prefix differs.
+  score as above, `Σ_j gain_j(f, S)`. In `symmetric` the nodes of a level hold all
+  rows of the tree, so the order is the same at every level of one tree; only the chosen
+  prefix differs. In `oblivious` nodes that are too small to split have left the level.
 
 The shared per-level split scan runs on the host for every compute backend, so
 it reuses the bitwise-identical histograms and is automatically parity-stable

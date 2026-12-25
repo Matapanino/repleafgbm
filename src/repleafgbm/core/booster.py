@@ -73,7 +73,7 @@ class BoosterParams:
     cat_smooth: float = 10.0
     min_data_per_group: int = 100
     max_cat_threshold: int = 32
-    #: "symmetric" only: split a categorical feature into two sets of categories
+    #: "symmetric" and "oblivious" only: split a categorical feature into two sets of categories
     #: shared by the whole level, instead of cutting its codes in order (ADR 0016).
     level_cat_subsets: bool = False
     #: LightGBM-style row/column sampling. ``subsample_freq=0`` disables row

@@ -73,9 +73,11 @@ class BaseRepLeafModel(BaseEstimator):
             "depthwise" grows level-order to max_depth (like XGBoost);
             "symmetric" grows CatBoost-style oblivious trees where every node at
             a level shares one split, giving up to 2**max_depth leaves and strong
-            implicit regularization. "depthwise" and "symmetric" require
-            max_depth >= 1. "symmetric" is numeric/scalar-only in v0 (categorical
-            features route as ordered thresholds, not subset splits, unless
+            implicit regularization; "oblivious" (experimental) does the same,
+            but a node that cannot take the split sits the level out instead of
+            vetoing it. All but "leafwise" require max_depth >= 1. "symmetric"
+            and "oblivious" are numeric/scalar-only in v0 (categorical features
+            route as ordered thresholds, not subset splits, unless
             ``level_cat_subsets`` is on, and multi-output targets are
             unsupported).
         min_samples_leaf: Minimum rows per leaf for a split to be valid.
@@ -176,8 +178,9 @@ class BaseRepLeafModel(BaseEstimator):
             weighted sum of two raw features, drawn anew for each tree with a
             preference for features that earned split gain. Routing stays a
             function of raw features only, and leaf models are unaffected.
-            Importances credit half of a pair split to each feature. Not
-            supported by the CUDA split backend.
+            Importances credit half of a pair split to each feature. Training
+            takes several times as long (docs/design.md). Not supported by the
+            CUDA split backend.
         split_pair_keep: Share of the pair columns, best split gain first, that
             survives into the next tree's candidates, in ``[0, 1]``.
         linear_steps: Experimental. Number of straight-line steps taken before
