@@ -31,7 +31,7 @@ def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
 
 
 def _checked_time(y: np.ndarray) -> np.ndarray:
-    """The times of a signed target. Zero has no sign, so an event at time 0 would count as censored."""
+    """The times of a signed target. An event at time 0 has no sign and would count as censored."""
     if not (np.isfinite(y) & (y != 0)).all():
         raise ValueError(
             "a survival target must be finite and non-zero: the time for an event, "
