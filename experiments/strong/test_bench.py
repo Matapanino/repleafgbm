@@ -223,6 +223,32 @@ def test_a_dying_worker_costs_one_cell_and_records_resume(tmp_path, monkeypatch)
     assert next(r for r in rows if r["dataset"] == "t0")["test"] == 0.5
 
 
+def _slow_cell(job):
+    import time
+
+    time.sleep(60 if job[0].startswith("slow") else 0.05)
+    return [dict(dataset=job[0], seed=job[2], arm=a[0], valid=1.0, test=1.0) for a in job[3]]
+
+
+def test_a_run_stops_by_itself_before_the_machine_is_taken_away(tmp_path, monkeypatch):
+    import time
+    from functools import partial
+    from multiprocessing import get_context
+
+    monkeypatch.setattr(bench, "ProcessPoolExecutor", partial(bench.ProcessPoolExecutor, mp_context=get_context("fork")))
+    monkeypatch.setattr(bench, "cell", _slow_cell)
+    monkeypatch.setattr(bench, "WORK", tmp_path)
+    monkeypatch.setattr(bench, "DATA", tmp_path / "input")
+    names = ["slow1", "slow2", *(f"t{i}" for i in range(6))]
+    start = time.time()
+    bench.run([(n, "regression") for n in names], [1], [("x", "lab", {})], 2, workers=3, stop_sec=4)
+    assert time.time() - start < 20
+    rows = [json.loads(x) for x in (tmp_path / "results.jsonl").read_text().splitlines()]
+    assert sorted(r["dataset"] for r in rows) == names[2:]
+    summary = json.loads((tmp_path / "results.summary.json").read_text())
+    assert summary["complete"] is False and summary["errors"] == 0
+
+
 def test_a_cell_gets_its_own_settings_and_its_refit_reuses_the_fit(tmp_path, monkeypatch):
     r = np.random.default_rng(0)
     X = r.normal(size=(500, 3))

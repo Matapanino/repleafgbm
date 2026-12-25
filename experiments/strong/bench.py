@@ -461,8 +461,12 @@ def alone(job):
             return [dict(dataset=job[0], seed=job[2], arm="*", error="the worker process died")]
 
 
-def run(datasets, seeds, arms, budget_sec, workers=4, tag="results", parent=None):
-    """Process (dataset, seed) cells until done or out of budget; resumable by key."""
+def run(datasets, seeds, arms, budget_sec, workers=4, tag="results", parent=None, stop_sec=41400):
+    """Process (dataset, seed) cells until done or out of budget; resumable by key.
+
+    No cell starts after ``budget_sec``. Cells still running at ``stop_sec`` are given up and left for
+    the next run: Kaggle ends a session after 12 hours, and the records of the finished cells with it.
+    """
     path = WORK / f"{tag}.jsonl"
     # A resumed kernel copies the parent's records verbatim and only runs what is missing.
     kept, names = {}, {a[0] for a in arms}
@@ -489,7 +493,13 @@ def run(datasets, seeds, arms, budget_sec, workers=4, tag="results", parent=None
                     if live:
                         break  # the results below say so too, and the lost cells are repeated there
                     ex = ProcessPoolExecutor(workers)
-            f = next(as_completed(live))
+            try:
+                f = next(as_completed(live, timeout=max(0, start + stop_sec - time.time())))
+            except TimeoutError:
+                print("given up for lack of time:", [(j[0], j[2]) for j in live.values()], flush=True)
+                for p in list(ex._processes.values()):
+                    p.kill()
+                break
             first = live.pop(f)
             try:
                 results = [f.result()]

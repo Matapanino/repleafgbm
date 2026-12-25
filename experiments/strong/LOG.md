@@ -1175,3 +1175,8 @@ each also refitted, and at half its rate and refitted. Limits as in the final co
 - The final comparison is not touched: its rival was agreed before launch.
 - My guess: 0.6 that the recipe stays ahead by 2% or more on the quiet tables, 0.9 on all.
 
+### Runs now stop by themselves before Kaggle ends the session (2026-12-25 17:03)
+
+The two runs of the final comparison were given 28000 s for starting cells; cells already running then go on to the end. One cell there fits 20 CatBoost settings with up to 10000 rounds and again at half the rate, so the last ones can last hours, and a session that reaches 12 hours is ended, possibly without its records. The running kernels cannot be changed (s0 reaches 12 hours at 20:06, s1 at 21:30). `bench.run` now gives up the cells still running after 11.5 hours (`stop_sec`), keeps the finished ones and leaves the rest to the next run.
+
+If a run of the final comparison is lost, the same cells are run again in smaller parts: same arms, tables, splits and rule. No score has been collected or looked at, so this is a repair in the sense of the rule, not a second try.
