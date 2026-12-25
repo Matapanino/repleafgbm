@@ -295,7 +295,10 @@ def make_linear_steps(
     if isinstance(objective, Quantile):
         # Its Hessian of 1 is a convention, so neither the size of a step nor the check
         # on the rows left out says anything about the pinball loss.
-        raise NotImplementedError("linear_steps does not support the quantile loss")
+        raise NotImplementedError(
+            "linear_steps does not support the quantile loss; set linear_steps=0 or "
+            "use another objective"
+        )
     if not (params.subsample < 1.0 and params.subsample_freq > 0):
         raise ValueError(
             "linear_steps checks every line on the rows a round leaves out; "
@@ -321,5 +324,6 @@ def check_linear_steps(value: int, supported: bool = True) -> None:
         raise ValueError(f"linear_steps must be an integer >= 0, got {value!r}")
     if value and not supported:
         raise NotImplementedError(
-            "linear_steps supports regression with one target and binary classification"
+            "linear_steps supports regression with one target and binary classification; "
+            "set linear_steps=0 for more than two classes or several targets"
         )

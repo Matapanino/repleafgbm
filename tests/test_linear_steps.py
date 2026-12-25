@@ -257,9 +257,9 @@ def test_unsupported_settings_say_so():
     X, y = _data(200)
     with pytest.raises(ValueError, match="subsample"):
         RepLeafRegressor(**KW, linear_steps=5).fit(X, y)
-    with pytest.raises(NotImplementedError, match="linear_steps"):
+    with pytest.raises(NotImplementedError, match="linear_steps=0"):
         RepLeafClassifier(**KW, **ROWS, linear_steps=5).fit(X, np.arange(200) % 3)
-    with pytest.raises(NotImplementedError, match="linear_steps"):
+    with pytest.raises(NotImplementedError, match="linear_steps=0"):
         RepLeafRegressor(**KW, **ROWS, linear_steps=5).fit(X, np.column_stack([y, -y]))
 
 
@@ -304,7 +304,7 @@ def test_refused_columns_do_not_use_up_the_steps():
 
 def test_quantile_loss_is_refused():
     X, y = _data()
-    with pytest.raises(NotImplementedError, match="quantile"):
+    with pytest.raises(NotImplementedError, match="quantile.*linear_steps=0"):
         RepLeafRegressor(objective="quantile", linear_steps=5, **ROWS, **KW).fit(X, y)
 
 
