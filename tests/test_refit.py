@@ -1,11 +1,14 @@
 """``refit_factor``: train again on the training and the validation rows."""
 
+import weakref
+
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.base import clone
 
 from repleafgbm import RepLeafClassifier, RepLeafDataset, RepLeafRegressor
+from repleafgbm.core.booster import Booster
 
 PARAMS = dict(n_estimators=200, learning_rate=0.3, num_leaves=8, early_stopping_rounds=5)
 
@@ -151,3 +154,33 @@ def test_needs_early_stopping(rows):
     X, y = rows
     with pytest.raises(ValueError, match="early_stopping_rounds"):
         RepLeafRegressor(refit_factor=1.2).fit(X, y, eval_set=[(X, y)])
+
+
+def test_the_two_trainings_do_not_hold_each_others_rows(rows, monkeypatch):
+    """The rows are joined after the first training, and its own matrix is gone by the second."""
+    X, y = rows
+    events, first = [], []
+    fit, append_rows = Booster.fit, RepLeafDataset.append_rows
+
+    def spy_fit(self, dataset, *args, **kwargs):
+        events.append("fit" if not first else f"fit, first rows alive: {first[0]() is not None}")
+        first.append(weakref.ref(dataset.get_raw_features()))
+        return fit(self, dataset, *args, **kwargs)
+
+    def spy_append(self, other):
+        events.append("join")
+        return append_rows(self, other)
+
+    monkeypatch.setattr(Booster, "fit", spy_fit)
+    monkeypatch.setattr(RepLeafDataset, "append_rows", spy_append)
+    model = RepLeafRegressor(**PARAMS, refit_factor=1.0)
+    model.fit(X[:300], y[:300], eval_set=[(X[300:400], y[300:400])])
+    assert events == ["fit", "join", "fit, first rows alive: False"]
+
+    # What can be refused is refused before the first training, not after it.
+    events.clear()
+    with pytest.raises(ValueError, match="sample_weight"):
+        model.fit(
+            X[:300], y[:300], sample_weight=np.ones(300), eval_set=[(X[300:400], y[300:400])]
+        )
+    assert events == []

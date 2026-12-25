@@ -432,9 +432,7 @@ class BaseRepLeafModel(BaseEstimator):
                 "early_stopping_rounds requires eval_set; pass eval_set=[...] to fit()"
             )
         if self.refit_factor is not None:
-            all_rows = self._rows_for_refit(
-                source, sample_weight, self._eval_dataset(eval_set[0], 0)
-            )
+            self._check_weights_for_refit(source, sample_weight, eval_sets[0][1])
         params = BoosterParams(
             n_estimators=self.n_estimators,
             learning_rate=self.learning_rate,
@@ -474,6 +472,10 @@ class BaseRepLeafModel(BaseEstimator):
             #: ``_predict_raw`` adds a "predict" entry. Internal/benchmark aid.
             self.phase_seconds_ = profiler.as_dict()
         if self.refit_factor is not None:
+            # Joined only now, and the first training's matrices are let go, so that
+            # neither training has those of the other in memory.
+            all_rows = source.append_rows(self._eval_dataset(eval_set[0], 0))
+            del source, dataset, train, eval_sets
             self._refit(all_rows)
         return self
 
@@ -493,10 +495,10 @@ class BaseRepLeafModel(BaseEstimator):
         if self.early_stopping_rounds is None:
             raise ValueError("refit_factor requires early_stopping_rounds")
 
-    def _rows_for_refit(
+    def _check_weights_for_refit(
         self, train: RepLeafDataset, sample_weight: Any | None, held: RepLeafDataset
-    ) -> RepLeafDataset:
-        """Training rows followed by the rows of the first eval set."""
+    ) -> None:
+        """Attach the weights to ``train``; both parts must have them, or neither."""
         if sample_weight is not None:
             train.sample_weight = as_sample_weight(sample_weight, n_rows=train.n_rows)
         if (train.sample_weight is None) != (held.sample_weight is None):
@@ -505,7 +507,6 @@ class BaseRepLeafModel(BaseEstimator):
                 "eval_set[0], or for neither; pass eval_set[0] as a RepLeafDataset "
                 "to give its weights"
             )
-        return train.append_rows(held)
 
     def _refit(self, all_rows: RepLeafDataset) -> None:
         """Replace the early-stopped model by one trained on ``all_rows``."""

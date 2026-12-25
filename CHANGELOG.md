@@ -19,8 +19,23 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   lowered the test loss by 5.3% on average (95% interval 2.3 to 8.1; median 2.0%;
   better on 30 of 35). Training takes about twice as long.
 
+### Changed
+
+- Binning is faster: on one thread, a column of 10,000 or more distinct values takes about
+  a third to a half of the time it took. The thresholds, the bins, and the models are bit
+  for bit the same. Whole fits gain about a tenth on a table of 5,000 rows, and nothing
+  measurable on 100,000 rows, where binning already ran in parallel.
+
 ### Fixed
 
+- `save_model` raised a `TypeError` when a parameter was a NumPy scalar such as
+  `np.int64(100)`, which search tools often pass.
+- A model fitted with the Rust backend kept two binned copies of the training data in
+  memory for as long as it lived. With `refit_factor`, the matrices of the first
+  training are now freed before the second starts.
+- `booster_.params` of a loaded model showed the default `grow_policy`, `cat_smooth`,
+  `min_data_per_group`, and `max_cat_threshold` instead of the ones used. Predictions
+  and the estimator's own parameters were right.
 - `fit` no longer changes the `RepLeafDataset` it is given. With
   `objective="huber"` or `"quantile"` it replaced the target by its standardized
   version, so a second fit on the same dataset learned, and predicted, the
@@ -32,6 +47,15 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   constant.
 - Early stopping no longer settles on the first round when the metric is NaN
   there. Any later number now counts as better than NaN.
+- Predicting now warns when a categorical value was not seen in training but is
+  the same number as a category that was: a column trained as `True`/`False` and
+  passed as `1`/`0`, or trained as `1` and passed as `1.0`. Categories are matched
+  by their text, so such rows counted as missing without a word. Predictions are
+  unchanged.
+- `cat_smooth=0` no longer stops training with a Rust panic when every row of a
+  category has weight 0.
+- `max_cat_threshold=0` turns categorical subset splits off in the NumPy backend
+  too, as it did in the Rust backend, instead of raising an error.
 
 ### Documentation
 

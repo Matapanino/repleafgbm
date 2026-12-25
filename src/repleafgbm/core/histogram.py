@@ -19,6 +19,47 @@ import numpy as np
 
 from repleafgbm.utils.parallel import map_features
 
+#: Cells of the lookup table in ``_count_below``, and the most thresholds one may hold.
+_CELLS, _MAX_PER_CELL = 2048, 8
+
+
+def _sorted_quantile(values: np.ndarray, qs: np.ndarray) -> np.ndarray:
+    """``np.quantile(values, qs)`` for sorted values, with the same rounding."""
+    at = (values.size - 1) * qs
+    low = np.floor(at).astype(np.intp)
+    t = at - low
+    a, b = values[low], values[np.minimum(low + 1, values.size - 1)]
+    step = b - a
+    return np.where(t >= 0.5, b - step * (1 - t), a + step * t)
+
+
+def _count_below(t: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """``np.searchsorted(t, x)`` for sorted ``t``; the result for NaN is arbitrary.
+
+    On long columns a table over equal steps between ``t[0]`` and ``t[-1]`` tells how
+    many thresholds lie in earlier cells; the few in the value's own cell are compared
+    one by one. Both ``t`` and ``x`` go through the same non-decreasing function, so a
+    threshold in an earlier cell is smaller than ``x`` whatever the rounding.
+    """
+    if len(t) < 16 or x.shape[0] < 2048:
+        return np.searchsorted(t, x, side="left")
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        scale = _CELLS / (t[-1] - t[0])
+        if not 0 < scale < np.inf:
+            return np.searchsorted(t, x, side="left")
+        cells = np.minimum((t - t[0]) * scale, _CELLS - 1).astype(np.intp)
+        before = np.searchsorted(cells, np.arange(_CELLS + 1))
+        most = int(np.diff(before).max())
+        if most > _MAX_PER_CELL:  # crowded thresholds, such as those of heavy tails
+            return np.searchsorted(t, x, side="left")
+        # NaN compares false everywhere, so fmax sends it to the first cell.
+        cell = np.minimum(np.fmax((x - t[0]) * scale, 0.0), _CELLS - 1).astype(np.intp)
+    count = before.take(cell)
+    padded = np.append(t, np.full(most, np.inf))
+    for _ in range(most):
+        count += padded.take(count) < x
+    return count
+
 
 def compute_bin_thresholds(
     X: np.ndarray, max_bins: int = 256, *, n_threads: int | None = None
@@ -40,11 +81,15 @@ def compute_bin_thresholds(
         valid = col[~np.isnan(col)]
         if valid.size == 0:
             return np.empty(0, dtype=np.float64)
-        uniq = np.unique(valid)
-        if uniq.size <= max_bins:
+        valid.sort()  # a copy: one sort serves the distinct values and the quantiles
+        first = np.empty(valid.size, dtype=bool)
+        first[0] = True
+        np.not_equal(valid[1:], valid[:-1], out=first[1:])
+        if np.count_nonzero(first) <= max_bins:
             # Midpoints between consecutive unique values are exact candidates.
+            uniq = valid[first]
             return ((uniq[:-1] + uniq[1:]) / 2.0).astype(np.float64)
-        return np.unique(np.quantile(valid, qs)).astype(np.float64)
+        return np.unique(_sorted_quantile(valid, qs)).astype(np.float64)
 
     return map_features(
         _thresholds_for, n_features,
@@ -68,10 +113,10 @@ def bin_features(
         t = thresholds[j]
         col = X[:, j]
         missing = np.isnan(col)
-        # searchsorted with side="left": x <= t[b] -> bin b; x > t[-1] -> len(t).
-        b = np.searchsorted(t, col, side="left")
+        # Bin b means x <= t[b]; x > t[-1] gets len(t).
+        b = _count_below(t, col).astype(np.uint16)
         b[missing] = len(t) + 1
-        return b.astype(np.uint16)
+        return b
 
     columns = map_features(
         _bin_column, n_features,
