@@ -18,6 +18,8 @@ class BaseObjective(ABC):
     """Abstract objective: maps raw scores to gradients/Hessians/predictions."""
 
     name: str = "base"
+    #: The target holds signed times (minus = censored), as RepLeafSurvival makes them.
+    censored: bool = False
 
     @abstractmethod
     def init_score(self, y: np.ndarray, weight: np.ndarray | None = None) -> float:

@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from repleafgbm.core.objectives import BaseObjective
+from repleafgbm.core.metrics import _METRIC_REGISTRY, BaseMetric
+from repleafgbm.core.objectives import _OBJECTIVE_REGISTRY, BaseObjective
 
 #: Scores this far below the largest one count as equally small, which keeps
 #: the inverse squares of the risk sums within the range of floats.
@@ -30,7 +31,7 @@ def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
     return np.where(event.astype(bool), time, -time)
 
 
-def _checked_time(y: np.ndarray) -> np.ndarray:
+def checked_time(y: np.ndarray) -> np.ndarray:
     """The times of a signed target. An event at time 0 has no sign and would count as censored."""
     if not (np.isfinite(y) & (y != 0)).all():
         raise ValueError(
@@ -45,7 +46,7 @@ class _RiskSets:
 
     def __init__(self, y: np.ndarray, raw: np.ndarray, weight: np.ndarray | None) -> None:
         w = np.ones(len(y)) if weight is None else weight
-        time = _checked_time(y)
+        time = checked_time(y)
         self.event = (y > 0) & (w > 0)
         #: Relative risks; the partial likelihood does not see the shift.
         self.shift = float(raw.max())
@@ -81,9 +82,10 @@ class CoxPH(BaseObjective):
     """
 
     name = "cox"
+    censored = True
 
     def init_score(self, y: np.ndarray, weight: np.ndarray | None = None) -> float:
-        _checked_time(y)
+        checked_time(y)
         if not ((y > 0) if weight is None else (y > 0) & (weight > 0)).any():
             raise ValueError("objective='cox' needs at least one event with positive weight")
         return 0.0
@@ -157,7 +159,7 @@ def concordance_index(
     if not np.isfinite(score).all():
         raise ValueError("scores must be finite")
     w = np.ones(len(y)) if weight is None else np.asarray(weight, dtype=np.float64)
-    time, event = _checked_time(y), y > 0
+    time, event = checked_time(y), y > 0
     # Later rows first; at one time the censored rows come before the events.
     order = np.lexsort((event, -time))
     _, rank = np.unique(score, return_inverse=True)
@@ -212,3 +214,27 @@ def _runs(changes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     starts = np.flatnonzero(np.r_[True, changes])
     run = np.cumsum(np.r_[True, changes]) - 1
     return starts[run], np.r_[starts[1:], len(changes) + 1][run]
+
+
+class CoxDeviance(BaseMetric):
+    """Cox's partial likelihood loss per event, with risk sets among the scored rows only."""
+
+    name = "cox_deviance"
+    minimize = True
+
+    def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
+        return cox_deviance(y_true, y_pred)
+
+
+class Concordance(BaseMetric):
+    """Harrell's concordance index. It sees the order of the rows only, not over-confidence."""
+
+    name = "concordance"
+    minimize = False
+
+    def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
+        return concordance_index(y_true, y_pred)
+
+
+_OBJECTIVE_REGISTRY[CoxPH.name] = CoxPH
+_METRIC_REGISTRY.update({m.name: m for m in (CoxDeviance, Concordance)})

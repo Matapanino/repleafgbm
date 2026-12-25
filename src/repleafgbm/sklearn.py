@@ -465,6 +465,7 @@ class BaseRepLeafModel(BaseEstimator):
         )
         self.evals_result_ = self.booster_.evals_result_
         self.linear_leaf_fraction_ = self._linear_leaf_fraction()
+        self._after_boosting(dataset)
         if profiler is not None:
             #: Per-phase fit wall-clock seconds (only when profiling is enabled);
             #: ``_predict_raw`` adds a "predict" entry. Internal/benchmark aid.
@@ -472,6 +473,9 @@ class BaseRepLeafModel(BaseEstimator):
         if self.refit_factor is not None:
             self._refit(all_rows)
         return self
+
+    def _after_boosting(self, dataset: RepLeafDataset) -> None:
+        """Subclass hook: learn what prediction needs besides the trees."""
 
     def _validate_refit_factor(self) -> None:
         factor = self.refit_factor
@@ -565,8 +569,19 @@ class BaseRepLeafModel(BaseEstimator):
         if objective is None:
             return get_objective(self._objective_name)
         if isinstance(objective, BaseObjective):
-            return copy.deepcopy(objective)
-        return get_objective(objective)
+            objective = copy.deepcopy(objective)
+        else:
+            objective = get_objective(objective)
+        if objective.censored and not self._censored:
+            raise ValueError(
+                f"objective {objective.name!r} is for censored times; use RepLeafSurvival"
+            )
+        if self._censored and not objective.censored:
+            raise ValueError(
+                f"objective {objective.name!r} does not know censored rows; "
+                f"{type(self).__name__} needs one that does, such as 'cox'"
+            )
+        return objective
 
     def _resolve_sample_weight(
         self, dataset: RepLeafDataset, sample_weight: Any | None
@@ -614,6 +629,8 @@ class BaseRepLeafModel(BaseEstimator):
 
     #: Regression supports 2-D multi-output targets; the classifier does not.
     _multi_output: bool = True
+    #: Whether the target holds signed, possibly censored times (RepLeafSurvival).
+    _censored: bool = False
 
     @staticmethod
     def _is_dataframe(X: Any) -> bool:
@@ -997,7 +1014,8 @@ class BaseRepLeafModel(BaseEstimator):
         f0 = np.full(
             dataset.n_rows, objective.init_score(dataset.y, weight=sample_weight)
         )
-        grad0, _ = objective.grad_hess(dataset.y, f0)
+        weight = sample_weight if objective.censored else None  # inside the risk sets
+        grad0, _ = objective.weighted_grad_hess(dataset.y, f0, weight)
         return -grad0
 
     # ------------------------------------------------------------------ #

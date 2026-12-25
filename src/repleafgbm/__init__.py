@@ -11,12 +11,14 @@ from repleafgbm.core.objectives import Huber, PoissonRegression, Quantile
 from repleafgbm.data import RepLeafDataset
 from repleafgbm.encoders import LeafExpert
 from repleafgbm.regressor import RepLeafRegressor
+from repleafgbm.survival import RepLeafSurvival
 
 __version__ = "1.14.1"
 
 __all__ = [
     "RepLeafRegressor",
     "RepLeafClassifier",
+    "RepLeafSurvival",
     "RepLeafDataset",
     "LeafExpert",
     "make_metric",
