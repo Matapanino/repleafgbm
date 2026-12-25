@@ -275,7 +275,7 @@ def test_the_unit_of_the_weights_does_not_choose_the_leaves():
 
     # Every row in every tree: in a gap of the sampled rows all cuts are equally good, and
     # rounding would choose between them.
-    kw = dict(leaf_model="adaptive", n_estimators=60, num_leaves=6, min_samples_leaf=20)
+    kw = dict(n_estimators=60, num_leaves=6, min_samples_leaf=20)
     kw["subsample"] = 1.0
     for seed, unit in ((0, 1 / 64), (2, 64.0)):  # powers of two, so that nothing is rounded
         rng = np.random.default_rng(seed)

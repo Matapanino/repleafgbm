@@ -122,7 +122,9 @@ class RepLeafSurvival(BaseRepLeafModel):
     standardized and cut at 5 standard deviations, and the 50 most frequent levels of a
     category; five-fold cross-fitting chooses its penalty and gives the training rows scores
     of models that did not see them. If early stopping finds that trees do not help,
-    ``best_iteration_`` is 0; ``evals_result_`` begins after the first tree.
+    ``best_iteration_`` is 0; ``evals_result_`` begins after the first tree. Without an
+    ``eval_set`` all trees are kept; with few events ``n_estimators=0``, the linear model
+    alone, is often as good. See ``docs/survival.md`` for what the linear part needs.
 
     ``eval_metric`` is "cox_deviance" by default. "concordance" is available too, but it sees
     only the order of the rows and is noisy when there are few events. A function of your own
@@ -140,8 +142,8 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     Example:
         >>> y_train = pd.DataFrame({"event": status == "dead", "time": days})
-        >>> model = RepLeafSurvival(n_estimators=100)
-        >>> model.fit(X_train, y_train)
+        >>> model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50, refit_factor=1.0)
+        >>> model.fit(X_train, y_train, eval_set=[(X_valid, y_valid)])
         >>> risk = model.predict(X_test)  # higher = earlier event
         >>> curves = model.predict_survival_function(X_test, times=[365, 730])
     """
@@ -236,6 +238,11 @@ class RepLeafSurvival(BaseRepLeafModel):
         ``sample_weight`` can be given by name only, so that ``fit(X, time, event)`` is an
         error: time and event belong together in ``y``.
         """
+        if self.leaf_model != "constant":
+            raise ValueError(
+                f"RepLeafSurvival has constant leaves only, got leaf_model={self.leaf_model!r}; "
+                "straight effects are the task of linear_start"
+            )
         before = dict(vars(self))
         try:
             return super().fit(X, y, sample_weight=sample_weight, eval_set=eval_set)

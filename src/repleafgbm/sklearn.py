@@ -424,16 +424,15 @@ class BaseRepLeafModel(BaseEstimator):
             leaf_model.small_hessians = 1.0 if w is None else float(w.mean())
             leaf_model.log_steps = True
         self._validate_leaf_expert_options()
+        if self.early_stopping_rounds is not None and not eval_set:
+            raise ValueError(
+                "early_stopping_rounds requires eval_set; pass eval_set=[...] to fit()"
+            )
         with timed(profiler, "linear_start"):
             dataset.start = self._fit_start(dataset)
         train = self._fit_leaf_encoder(dataset, leaf_model, profiler)
 
         eval_sets = self._prepare_eval_sets(eval_set)
-
-        if self.early_stopping_rounds is not None and not eval_sets:
-            raise ValueError(
-                "early_stopping_rounds requires eval_set; pass eval_set=[...] to fit()"
-            )
         if self.refit_factor is not None:
             self._check_weights_for_refit(source, sample_weight, eval_sets[0][1])
         params = BoosterParams(

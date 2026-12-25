@@ -10,7 +10,6 @@ import pytest
 
 from repleafgbm import RepLeafDataset, RepLeafRegressor, RepLeafSurvival
 from repleafgbm.core.metrics import make_metric
-from repleafgbm.core.survival import log_baseline_hazard
 from repleafgbm.survival import concordance_index, encode_survival_target
 
 
@@ -146,12 +145,11 @@ def test_the_final_fit_on_all_rows_keeps_its_own_curves():
     np.testing.assert_array_equal(model.event_times_, np.unique(time[event]))
 
 
-@pytest.mark.parametrize("leaf_model", ["embedded_linear", "adaptive"])
-def test_linear_leaves_learn_a_straight_effect(leaf_model):
-    X, event, time = _table(900)
-    y = _structured(event, time)
-    model = _model(leaf_model=leaf_model).fit(X[:600], y[:600])
-    assert np.isfinite(model.predict(X)).all() and model.score(X[600:], y[600:]) > 0.65
+def test_linear_leaves_are_refused():
+    """Where next to no events were expected, the slope of such a leaf has no bound."""
+    X, event, time = _table(100)
+    with pytest.raises(ValueError, match="constant leaves only"):
+        _model(leaf_model="embedded_linear").fit(X, _structured(event, time))
 
 
 def test_concordance_can_stop_the_training():
@@ -181,8 +179,7 @@ def test_scores_far_from_zero_give_finite_curves():
     assert np.isfinite(h).all() and np.isfinite(model.predict(X)).all()
 
 
-@pytest.mark.parametrize("leaf_model", ["constant", "embedded_linear", "adaptive"])
-def test_rows_that_all_die_first_do_not_stop_the_learning_of_the_others(leaf_model):
+def test_rows_that_all_die_first_do_not_stop_the_learning_of_the_others():
     """Such rows have next to no Hessian, so an unshrunken leaf would move by hundreds."""
     rng = np.random.default_rng(0)
     n = 40_000
@@ -190,7 +187,7 @@ def test_rows_that_all_die_first_do_not_stop_the_learning_of_the_others(leaf_mod
     time = 2 + rng.exponential(size=n) * np.exp(-X.b.to_numpy())
     time[:40] = 1.0
     X.loc[X["first"] == 1, "b"] = 0.0
-    model = RepLeafSurvival(leaf_model=leaf_model, num_leaves=4, n_estimators=40).fit(X, time)
+    model = RepLeafSurvival(num_leaves=4, n_estimators=40).fit(X, time)
     raw = model.predict(pd.DataFrame({"first": [0.0, 0.0, 1.0], "b": [0.0, 1.0, 0.0]}))
     assert raw[1] - raw[0] == pytest.approx(1.0, abs=0.15)
     assert raw[2] - raw[0] < 30
@@ -257,29 +254,6 @@ def test_weights_of_an_evaluation_set_count(metric):
         for e in (held, fewer)
     )
     np.testing.assert_allclose(a, b)
-
-
-def test_supervised_encoders_see_weights_once():
-    X, event, time = _table(200)
-    y = np.where(event, time, -time)
-    model = _model()
-    data = model._prepare_target(RepLeafDataset(X, y), is_train=True)
-    plain = model._pretrain_target(data)
-    np.testing.assert_allclose(model._pretrain_target(data, np.full(200, 7.0)), plain, atol=1e-12)
-    zero = model._pretrain_target(data, np.r_[0.0, np.ones(199)])
-    assert zero[0] == 0 and np.isfinite(zero).all()
-
-
-def test_the_baseline_uses_the_scores_the_training_saw():
-    """With target encoding, a training row's own outcome must stay out of its score."""
-    X, event, time = _table(400)
-    y = np.where(event, time, -time)
-    X["key"] = pd.Categorical(np.arange(400) % 100)
-    kw = dict(leaf_model="embedded_linear", encoder="target_encoding", min_samples_leaf=20)
-    model = _model(**kw).fit(X, y)
-    # A second look at the same rows encodes them with their own outcomes.
-    again = log_baseline_hazard(y, model.predict(X))[1]
-    assert not np.allclose(again, model.log_baseline_cumulative_hazard_)
 
 
 def test_a_flag_for_censoring_is_never_read_as_an_event():
@@ -369,11 +343,10 @@ def test_times_without_any_censored_row_are_questioned():
         _model(n_estimators=2).fit(X, few, eval_set=held)  # chance in a small set
 
 
-@pytest.mark.parametrize("leaf_model", ["constant", "embedded_linear"])
-def test_a_fit_that_fails_leaves_the_earlier_model_whole(leaf_model):
+def test_a_fit_that_fails_leaves_the_earlier_model_whole():
     X, event, time = _table(200)
     y = np.where(event, time, -time)
-    model = _model(leaf_model=leaf_model).fit(X, y)
+    model = _model().fit(X, y)
     raw, curves = model.predict(X), model.predict_survival_function(X)
     with pytest.raises(ValueError, match="event"):
         model.fit(X[["b", "a"]], y, sample_weight=1.0 - event)  # all events have weight 0

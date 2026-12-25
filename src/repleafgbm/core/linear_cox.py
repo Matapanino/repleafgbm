@@ -11,11 +11,40 @@ import numpy as np
 
 from repleafgbm.core.survival import _RiskSets, cox_deviance
 
-#: Most levels of a categorical column that get a coefficient of their own.
-MAX_LEVELS = 50
+#: Most levels of one categorical column, and of all together, that get a coefficient of their own.
+MAX_LEVELS, MAX_LEVEL_COLUMNS = 50, 500
 FOLDS = 5
 #: The penalty is searched downwards by this factor, until three steps bring nothing.
 STEP, PATIENCE, SMALLEST = 2.0, 3, 0.1
+#: A longer table searches it on a sample: about this many cells, but at least so many rows.
+SEARCH_CELLS, SEARCH_ROWS = 1_000_000, 2_000
+
+
+def _ordinary_range(x: np.ndarray) -> list[float] | None:
+    """Range to cut a column at if a handful of its values lie absurdly far out, else None.
+
+    One mistyped cell would otherwise make the standard deviation so large that all other rows
+    look the same. It then counts as the most extreme ordinary value.
+    """
+    few = 2 + len(x) // 1000
+    if len(x) <= 2 * few:
+        return None
+    inner = np.sort(x)[few:-few]
+    usual = np.clip(x, inner[0], inner[-1])
+    if np.abs(x - usual.mean()).max() <= 20 * usual.std() or usual.std() == 0:
+        return None
+    return [float(inner[0]), float(inner[-1])]
+
+
+def _deal(rows: np.ndarray, identity: np.ndarray, folds: int, rng: np.random.Generator):
+    """Fold of each of ``rows``, at random; rows of one identity share a fold."""
+    order = rng.permutation(len(rows))
+    _, first, which = np.unique(identity[order], return_index=True, return_inverse=True)
+    place = np.empty(len(first), dtype=np.int64)
+    place[np.argsort(first)] = np.arange(len(first))
+    fold = np.empty(len(rows), dtype=np.int64)
+    fold[order] = place[which.ravel()] % folds
+    return fold
 
 
 def _curvature(Z: np.ndarray, s: _RiskSets, expected: np.ndarray) -> np.ndarray:
@@ -102,18 +131,25 @@ class LinearCox:
     def _describe(self, X: np.ndarray, categorical: set[int], rows: np.ndarray) -> None:
         """Choose the columns of the design and their scales from the given rows."""
         self.columns_ = []
+        levels = {}
+        for j in sorted(categorical):
+            level, count = np.unique(X[rows, j], return_counts=True, equal_nan=True)
+            known = ~np.isnan(level)
+            levels[j] = level[known][np.argsort(-count[known], kind="stable")]
+        most = MAX_LEVELS
+        while most > 1 and sum(min(len(v), most) for v in levels.values()) > MAX_LEVEL_COLUMNS:
+            most -= 1
         for j in range(X.shape[1]):
             x = X[rows, j]
-            missing = np.isnan(x)
             if j in categorical:
-                level, count = np.unique(x[~missing], return_counts=True)
-                level = np.sort(level[np.argsort(-count, kind="stable")[:MAX_LEVELS]])
+                level = np.sort(levels[j][:most])
                 specs = [{"kind": "level", "value": float(v)} for v in level]
                 specs.append({"kind": "rest", "value": level.tolist()})
             else:
                 known = x[np.isfinite(x)]
                 middle = float(np.median(known)) if len(known) else 0.0
-                specs = [{"kind": "number", "value": middle}]
+                cut = _ordinary_range(known)
+                specs = [{"kind": "number", "value": middle, "range": cut}]
             specs.append({"kind": "missing", "value": None})
             for spec in specs:
                 spec["feature"] = j
@@ -127,7 +163,8 @@ class LinearCox:
     def _raw_column(X: np.ndarray, spec: dict) -> np.ndarray:
         x, kind, value = X[:, spec["feature"]], spec["kind"], spec["value"]
         if kind == "number":
-            return np.where(np.isnan(x), value, x)
+            x = np.where(np.isnan(x), value, x)
+            return x if spec["range"] is None else np.clip(x, *spec["range"])
         if kind == "level":
             return (x == value).astype(np.float64)
         if kind == "missing":
@@ -161,13 +198,14 @@ class LinearCox:
         w = np.ones(n) if weight is None else np.asarray(weight, dtype=np.float64)
         used = np.flatnonzero(w > 0)
         used = used[np.argsort(-np.abs(y[used]), kind="stable")]  # so later sorts are cheap
-        w = w / w[used].mean()  # the unit of the weights must not change the penalty
         self._describe(X, {int(j) for j in categorical}, used)
         Z = self._design(X)
         events, censored = used[y[used] > 0], used[y[used] < 0]
         self.offset_, self.coef_, self.penalty_ = 0.0, np.zeros(Z.shape[1]), None
         if Z.shape[1] == 0 or len(events) < 2:
             return np.zeros(n)
+        # Events carry the information, so their weight is the unit of the penalty.
+        w = w / w[events].mean()
         back = None
         if Z.shape[1] > len(used):  # the solution lies in the span of the rows
             _, size, back = np.linalg.svd(Z[used], full_matrices=False)
@@ -177,27 +215,38 @@ class LinearCox:
         rng = np.random.default_rng(seed)
         folds = min(FOLDS, len(events))
         fold = np.full(n, -1)
+        table = np.ascontiguousarray(np.column_stack([X, y]))
+        identity = table.view(np.dtype((np.void, table.itemsize * table.shape[1]))).ravel()
         for rows in (events, censored):
-            fold[rng.permutation(rows)] = np.arange(len(rows)) % folds
-        parts = [(used[fold[used] != k], used[fold[used] == k]) for k in range(folds)]
-
+            fold[rows] = _deal(rows, identity[rows], folds, rng)
         coefs: list[np.ndarray | None] = [None] * folds
-        best, since = (np.inf, None, None), 0
-        penalty = max(3000.0, w[events].sum())
-        while penalty > SMALLEST and since < PATIENCE:
+
+        def held_out(rows: np.ndarray, w: np.ndarray, penalty: float) -> np.ndarray:
             scores = np.zeros(n)
-            for k, (fit, held) in enumerate(parts):
-                share = w[fit].sum() / w[used].sum()
+            for k in range(folds):
+                fit, held = rows[fold[rows] != k], rows[fold[rows] == k]
+                share = w[fit].sum() / w[rows].sum()
                 Z_fit = np.asfortranarray(Z[fit])
                 b = coefs[k] = ridge_cox(Z_fit, y[fit], w[fit], penalty * share, coefs[k])
-                scores[held] = Z[held] @ b - np.average(Z_fit @ b, weights=w[fit])
-            loss = cox_deviance(y[used], scores[used], w[used])
-            if loss < best[0]:
-                best, since = (loss, penalty, scores), 0
+                scores[held] = Z[held] @ b - np.average(Z[rows] @ b, weights=w[rows])
+            return scores
+
+        rows, w_rows = self._sample(used, y, w, max(SEARCH_ROWS, SEARCH_CELLS // Z.shape[1]), rng)
+        scores, since = np.zeros(n), 0
+        best = cox_deviance(y[rows], scores[rows], w_rows[rows])  # of no effect at all
+        penalty = max(3000.0, w_rows[rows][y[rows] > 0].sum(), 30.0 * len(self.columns_))
+        while penalty > SMALLEST and since < PATIENCE:
+            candidate = held_out(rows, w_rows, penalty)
+            loss = cox_deviance(y[rows], candidate[rows], w_rows[rows])
+            if loss < best:
+                best, self.penalty_, scores, since = loss, penalty, candidate, 0
             else:
                 since += 1
             penalty /= STEP
-        self.penalty_, scores = best[1], best[2]
+        if self.penalty_ is None:
+            return np.zeros(n)
+        if len(rows) < len(used):
+            scores = held_out(used, w, self.penalty_)
         self.coef_ = ridge_cox(Z[used], y[used], w[used], self.penalty_, np.mean(coefs, axis=0))
         self.offset_ = float(np.average(Z[used] @ self.coef_, weights=w[used]))
         unused = w == 0
@@ -205,6 +254,23 @@ class LinearCox:
         if back is not None:
             self.coef_ = self.coef_ @ back
         return scores
+
+    @staticmethod
+    def _sample(
+        rows: np.ndarray, y: np.ndarray, w: np.ndarray, size: int, rng: np.random.Generator
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """About ``size`` rows, up to half of them events; weights that restore the risk sets."""
+        if len(rows) <= size:
+            return rows, w
+        w, keep, event = w.copy(), np.zeros(len(rows), dtype=bool), y[rows] > 0
+        events = min(int(event.sum()), size // 2)
+        for part, count in ((event, events), (~event, size - events)):
+            part = np.flatnonzero(part)
+            count = min(count, len(part))
+            keep[rng.permutation(part)[:count]] = True
+            w[rows[part]] *= len(part) / max(count, 1)
+        rows = rows[keep]
+        return rows, w / w[rows][y[rows] > 0].mean()
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         """Log relative hazard; 0 on average over the training rows."""

@@ -78,15 +78,36 @@ signed = encode_survival_target(y["event"], y["time"])   # the same target as on
 
 Before the first tree the model fits a linear Cox model with a ridge penalty, and the trees learn
 what it misses (`linear_start=True`, the default). On 30 public tables this lowered the integrated
-Brier score by 1.3% on average, and by 2.3% on the 13 tables with fewer than 500 events. On those
-small tables the trees added nothing to the linear model on average; so with few events, pass an
-`eval_set` with `early_stopping_rounds`. If no tree helps, `best_iteration_` is 0 and the
-prediction is the linear model alone.
+Brier score by 1.3% on average (median 0.8%), and by 2.3% on the 13 tables with the fewest events:
+under 500 in the table, so about 250 to train on.
 
-- `model.linear_start_.penalty_` is the penalty that five-fold cross-fitting chose. Each training row
-  gives the trees the score of a linear model that did not see it.
-- Feature importances and the leaves describe the trees only, not the linear part.
-- `linear_start=False` gives plain boosting.
+On those small tables the trees added nothing to the linear model on average. Without an `eval_set`
+nothing checks whether trees help, and all `n_estimators` are kept. With few events, either
+
+- set `n_estimators=0`: the linear model alone, from all rows; or
+- pass an `eval_set` with `early_stopping_rounds` and `refit_factor=1.0`. If no tree helps,
+  `best_iteration_` is 0, and the refit uses the held-out rows for the linear model too.
+
+What the linear part sees:
+
+- One straight line per number. Take the logarithm of a strongly skewed column first; otherwise most
+  rows look alike to it.
+- Numbers that stand for groups (tissue type 1, 2, 3) must be a `category` or text, or they get one
+  line through all groups.
+- Missing values count as the median and get a flag. A code such as -999 is a number like any
+  other; replace it by NaN.
+- Each training row gives the trees the score of a linear model that did not see it (five folds).
+  Identical rows share a fold, but several similar rows of one person do not; keep one row per
+  person, or the penalty comes out too weak.
+
+How to read it:
+
+- `model.linear_start_.coef_` are not hazard ratios: columns are standardized, every level has a
+  column of its own without a reference level, all are shrunk, and the trees bend the lines.
+- Feature importances and the leaves describe the trees only. An importance of 0 does not mean that
+  a column has no effect; `model.summary()` names the strongest columns of the linear part.
+- `linear_start_.penalty_` is the penalty that cross-fitting chose, or None if no line predicted
+  rows it had not seen. `linear_start=False` gives plain boosting.
 
 ## Settings
 

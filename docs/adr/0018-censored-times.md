@@ -47,15 +47,22 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   metrics written by users are trusted. "cox_deviance" is the default for early stopping:
   "concordance" sees only the order and is noisy with few events.
 - **Boosting starts from a linear Cox model** (`linear_start`, on by default). On 30 public
-  tables (206 splits) it lowered the integrated Brier score by 1.33% (95% interval 0.77 to 2.01)
-  and raised Harrell's C by 0.9 points against the same boosting without it, and it beat the
-  linear model alone. With fewer than 500 events (13 tables) the gains were 2.3% and 1.6 points,
-  but there the trees added nothing to the linear model. Three rules make it work:
+  tables (206 repeats of three folds) it lowered the integrated Brier score by 1.33% (95%
+  interval 0.77 to 2.01, median 0.77) and raised Harrell's C by 0.9 points against the same
+  boosting without it, and it beat the linear model alone. With fewer than 500 events in the
+  table, about 250 for training (13 tables), the gains were 2.3% and 1.6 points, but there the
+  trees added nothing to the linear model. On the other 17 tables the gain was 0.57%, which
+  missed the bar set for that group. This was measured with a prototype that has the same loss,
+  leaves and tree settings, always with early stopping; a run of this estimator on new splits is
+  under way. Design choices that have not been tested one by one:
   - Training rows start from the score of a model that did not see them (five folds). Scores
     fitted to the rows themselves look too good, and the trees would correct too little.
   - The penalty is chosen by the same folds; no `eval_set` is needed.
   - Early stopping may keep no tree at all (`best_iteration_ == 0`), because the start is a model
     of its own.
+  - "No effect" is a candidate for the penalty; copies of a row share a fold; a few values that
+    lie absurdly far out are pulled in before a column is standardized; events set the unit of
+    the weights; tables of more than a million cells choose the penalty on a sample.
 - **Curves** use Breslow's baseline with the same treatment of ties, estimated from the
   training rows with the scores the trees saw, and the rounds that prediction uses. Times after
   the end of the follow-up give NaN, not a flat line.
@@ -73,10 +80,16 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 
 - Other libraries can be given such a start by hand (`base_margin` in XGBoost). The gain is that
   of the linear part, not of better trees.
-- The linear part takes about 1 s for 10,000 rows and 30 columns, and 7 s for 50,000 and 50.
+- The linear part takes about 1 s for 10,000 rows and 30 columns, and 7 s for 100,000 and 50 (one
+  thread of a laptop).
 
 ## Open
 
+- Linear leaves are refused. They did not help on the 30 tables, and in a leaf where next to no
+  events were expected their slopes have no bound (scores of 170 in a test). They may return with
+  such a bound if a run with stronger shrinkage of the slopes, already queued, speaks for them.
+- Without an `eval_set` all trees are kept, although small tables would be better off without
+  them. A gate that adds trees only if they predict rows held out by cross-fitting is planned.
 - The number of leaves together with a linear start, losses beyond Cox, and a correction of the
   curves are being compared on the same 30 public tables; 10 more are kept back for one final
   check.
