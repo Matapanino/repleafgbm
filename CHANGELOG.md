@@ -23,6 +23,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   standardized values, and an `eval_set` holding the training dataset was scored
   on the wrong scale. A `sample_weight` passed to `fit` also stayed on the
   dataset. Arrays and DataFrames were not affected.
+- Rows with `sample_weight=0` no longer switch off linear leaves. With
+  `leaf_model="adaptive"`, a leaf that held one such row always fell back to a
+  constant.
+- Early stopping no longer settles on the first round when the metric is NaN
+  there. Any later number now counts as better than NaN.
 - Predicting now warns when a categorical value was not seen in training but is
   the same number as a category that was: a column trained as `True`/`False` and
   passed as `1`/`0`, or trained as `1` and passed as `1.0`. Categories are matched
