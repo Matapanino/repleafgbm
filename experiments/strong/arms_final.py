@@ -1,6 +1,6 @@
 """The final comparison: the frozen recipe, one setting, against the best of 20 CatBoost settings, on the 50 tables kept back.
 
-Both sides get half the rate and a refit on all labelled rows. No round limit binds: 10000 for the search, 20000 at half the rate, patience 5 / rate.
+Both sides get half the rate and a refit on all labelled rows. Round limits: 10000 for the search, 20000 at half the rate, patience 5 / rate (CatBoost met them on 8 tables, see LOG.md).
 ``E_slow_refit`` against ``C_half_refit`` is the comparison; the other arms only describe it.
 """
 from arms_k1 import BASE

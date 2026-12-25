@@ -166,6 +166,10 @@ PARAMS: dict[str, float] = {
     "ob_honest": 0, "leaf_line": 0, "line_clip": 0, "line_scale": 0,
     # numeric columns of 4 to 250 values with 20 rows each on average enter a second time as categories
     "num_cat": 0,
+    # ordered statistics of categorical columns: 1 = single columns, 2 = also up to ts_most crosses; every tree uses one permutation
+    "ts": 0, "ts_perms": 4, "ts_most": 10,
+    # with classes: the ridge of trees and level sets shrinks with the mean second derivative, so that it keeps its worth in rows
+    "l2_rows": 0,
 }
 GEN_FOLDS = 5
 
@@ -524,6 +528,98 @@ def _ranges(x, n_train, parts):
     return np.where(np.isnan(x), len(cuts) + 1, np.searchsorted(cuts, x)), len(cuts) + 2
 
 
+TS_ROWS, TS_COLUMNS, TS_CROSSED = (1.0, 3.0, 10.0, 30.0, 100.0), 60, 40
+
+
+def _before(key, T, order):
+    """Sum of the targets and number of the rows with the same key: before the row in ``order`` for training rows, all of them for later rows."""
+    n = len(T)
+    s = order[np.argsort(key[order], kind="stable")]
+    k, c, at = key[s], np.cumsum(T[s], axis=0) - T[s], np.arange(n)
+    start = np.maximum.accumulate(np.where(np.r_[True, k[1:] != k[:-1]], at, 0))
+    sums, count = np.zeros((len(key), T.shape[1])), np.zeros(len(key))
+    sums[s], count[s] = c - c[start], at - start
+    size = int(key.max()) + 1
+    sums[n:] = np.column_stack([np.bincount(key[:n], t, size) for t in T.T])[key[n:]]
+    count[n:] = np.bincount(key[:n], minlength=size)[key[n:]]
+    return sums, count
+
+
+def _ordered(key, T, order, prior, rows):
+    sums, count = _before(key, T, order)
+    return (sums + rows * prior) / (count + rows)[:, None]
+
+
+def ordered_statistics(X, y, cat, n_train, task, n_classes, seed, perms, most):
+    """Mean target of the rows with the same level, from rows that come earlier in a random order; for later tables from all training rows.
+
+    No statistic contains the label of its own row, so its squared error on the training rows is an honest one. That error picks the weight
+    of the prior, the columns that enter, and up to ``most`` crosses. A cross starts from what its parts say, alone or added up, and enters
+    only if it beats that. Returns the columns, one block per permutation, their states (4 + permutation) and the members of each statistic.
+    """
+    n, own = n_train, y[:n_train]
+    if task == "regression":
+        T = ((own - own.mean()) / max(own.std(), 1e-300))[:, None]
+    else:
+        T = own[:, None].astype(float) if task == "binary" else np.eye(n_classes)[own.astype(int)]
+    rng = np.random.default_rng([seed, 31])
+    orders = [rng.permutation(n) for _ in range(int(perms))]
+    mean = np.broadcast_to(T.mean(axis=0), (len(X), T.shape[1]))
+    z = lambda u: u.sum() / max(np.sqrt(((u - u.mean()) ** 2).sum()), 1e-300)  # noqa: E731
+
+    def error(a):
+        return ((T - a[:n]) ** 2).sum(axis=1)
+
+    def build(key, priors):
+        parts, best = [_before(key, T, o) for o, _ in zip(orders, priors)], None
+        for rows in TS_ROWS:
+            a = [(s + rows * p) / (c + rows)[:, None] for (s, c), p in zip(parts, priors)]
+            e = np.mean([error(v) for v in a], axis=0)
+            if best is None or e.sum() < best[0].sum():
+                best = e, a
+        return best
+
+    def start(a, b):
+        """What two statistics say together without their cross: the better one, or their sum."""
+        both = [u + v - mean for u, v in zip(a, b)]
+        if task != "regression":
+            both = [np.clip(u, 0, 1) for u in both]
+        return min((a, b, both), key=lambda q: error(q[0]).sum())
+
+    single, found = {}, []
+    for j in np.flatnonzero(cat):
+        c, k = _codes(X[:, j], n, n)
+        key = np.where(np.isnan(X[:, j]) | (c < k - 1), c, k)  # a level never seen is not a missing one
+        single[j] = (key, *build(key, [mean] * len(orders)), k - 1)
+    keep = [((j,), a) for j, (_, e, a, k) in single.items() if k > 2 and z(error(mean) - e) > 2]
+    if most:
+        names = sorted(sorted(single, key=lambda j: single[j][1].sum())[:TS_CROSSED])
+
+        def cross(members, key, a, tests):
+            """The cross of ``members`` on the first permutation, if it says more than its parts."""
+            prior = start(*a)
+            _, key = np.unique(key, return_inverse=True)
+            u = error(prior[0]) - build(key, prior[:1])[0]
+            if z(u) > 1 + np.sqrt(2 * np.log(max(tests, 1))):
+                return u.sum(), members, key, prior
+
+        pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]]
+        for a, b in pairs:
+            found.append(cross((a, b), single[a][0] * (int(single[b][0].max()) + 1) + single[b][0], (single[a][2], single[b][2]), len(pairs)))
+        found = sorted((f for f in found if f), key=lambda f: -f[0])[:int(most)]
+        found = [(members, key, build(key, prior)[1]) for _, members, key, prior in found]
+        for members, key, a in found[:]:  # a pair takes a third column if that says more still
+            more = [cross(tuple(sorted((*members, j))), key * (int(single[j][0].max()) + 1) + single[j][0], (a, single[j][2]), len(found) * len(names)) for j in names if j not in members]
+            more = [f for f in more if f and f[1] not in [m for m, *_ in found]]
+            if more:
+                _, m, key, prior = max(more, key=lambda f: f[0])
+                found.append((m, key, build(key, prior)[1]))
+    keep = (keep + [(m, a) for m, _, a in found])[:max(TS_COLUMNS // T.shape[1], 1)]
+    if not keep:
+        return np.zeros((len(X), 0)), [], []
+    return np.column_stack([a[p] for p in range(len(orders)) for _, a in keep]), [4 + p for p in range(len(orders)) for _ in range(len(keep) * T.shape[1])], [m for m, _ in keep]
+
+
 def study_categories(X, y, cat, n_train, task, n_classes, seed, most, parts, smooth=10.0, levels=63, bar=1.0):
     """What the labels say about the categorical columns, judged only on rows whose labels made no part of the estimate.
 
@@ -660,6 +756,7 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     k = n_classes if task == "multiclass" else 1
     if cfg["mc_step"] and cfg["recycle"]:
         raise ValueError("mc_step is not defined together with recycle")
+    source = X
     if cat.any() and (cfg["cat_two"] or cfg["cat_many"]):
         X, cat = X.copy(), cat.copy()
         for j in np.flatnonzero(cat):
@@ -679,6 +776,13 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
             X = np.ascontiguousarray(np.column_stack([X, *named]))
             cat = np.ascontiguousarray(np.r_[cat, np.ones(len(named), np.uint8)])
             d = X.shape[1]
+    if cfg["ts"] and cat.any():
+        if cfg["gen_start"] or cfg["gen_col"] or cfg["sm_start"] or cfg["cat_trust"] or cfg["cat_freq"] or cfg["cross"] or cfg["num_cat"]:
+            raise ValueError("ts is not defined together with other columns made from the target")
+        new, kind, _ = ordered_statistics(source, y, cat, n_train, task, n_classes, int(cfg["seed"]), cfg["ts_perms"], cfg["ts_most"] if cfg["ts"] > 1 else 0)
+        X = np.ascontiguousarray(np.column_stack([X, new]))
+        cat = np.ascontiguousarray(np.r_[cat, np.array(kind, np.uint8)])
+        d = X.shape[1]
     init, scale, gen_leaves, copies = None, 0.0, 0.0, 1
     given, crosses, state = d, [], cat
     if cat.any() and (cfg["cat_trust"] > 0 or cfg["cat_freq"] or cfg["cross"]):

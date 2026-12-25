@@ -1207,7 +1207,34 @@ Both runs complete: 50 tables, splits 0 and 1, 8 arms, no failed fit. `verdict_f
 | more than half | 17 | -0.6 | +0.3 | 7 |
 | all | 8 | +1.0 | +0.5 | 3 |
 
-- **The development tables could not show this: only 4 of the 37 have more than half categorical columns.** The parts for categories (target statistics, crosses, level means, names) were rejected on them. On those 4, all category parts together read -2.5, better on 3.
+- **The development tables could not show this: only 4 of the 37 have more than half categorical columns.** The parts for categories (target statistics, crosses, level means, names) were rejected on them. On those 4, the category parts alone (`S_fn_cats`) read about -0.3. (Corrected 2026-12-25 17:49: this line said -2.5, but `S_fn_all_cats` also holds curves, kept pairs, a kernel ridge and slope cuts.)
 - One setting against one setting (split 0, 3000 rounds): CatBoost's defaults -4.0 (median -1.5, 36 of 50), LightGBM's -5.6 (48 of 50), XGBoost's -7.1 (47 of 50).
-- With the 50 tables open there are 32 open tables of this kind for development. The next claim needs new tables.
+- With the 50 tables open there are 29 open tables of this kind for development (corrected 2026-12-25 17:49: not 32; three of those were never run and stay closed). The next claim needs new tables.
+- **CatBoost did meet its round limit** (corrected 2026-12-25 17:49; `arms_final.py` said that no limit binds): 9 cells of `C_half` ended at 20000 rounds and 8 cells of `C_best` at 10000, on 8 tables (car, sulfur, elevators, pol_reg, space_ga, Bike_Sharing_Demand, Brazilian_houses, MiamiHousing2016). Without those tables the mean is -0.74, the median -0.20, p 0.135. The verdict was a little kind to us and stays the same: no difference shown.
 
+## Fourth round of `claude -p` (consult-1225c), and y1. Written 2026-12-25 17:49 before launch
+
+Four independent answers (categories, several classes, an audit of the final comparison, a reformulation). What I checked myself:
+
+- **Columns with more than 250 levels were never categories in the prototype.** `lab.cpp` cuts their codes like a number. The switch that keeps their frequent levels (`cat_many`) is not in the recipe, and only two development tables could test it. 10 open tables have such columns, among them Amazon_employee (6 of 9 columns, our largest loss).
+- **Ordered target statistics had no fair trial.** The K-fold version was rejected on the 37 tables, of which 4 are of the kind that needs it.
+- **Several classes: the loss on car is not overconfidence but the reverse.** The leaf value is -G/(H + 1). As the model grows sure, H falls and the 1 weighs more and more, so nearly solved tables learn ever more slowly.
+- Not supported: "one tree per class is why we lose with several classes". Without car and wall_robot_navigation the lead there is -1.6.
+
+New parts, off by default (default fits are bit-identical to the previous commit):
+
+- `ts=1`: for every categorical column of 3 or more levels, the mean target of the rows with the same level that come earlier in a random order. Validation and test rows use all training rows. 4 orders; tree t sees order t mod 4. The weight of the prior and the columns that enter are chosen by the squared error on the training rows, which is honest because no row sees its own label. These columns take part in splits only, not in pairs or lines.
+- `ts=2`: also up to 10 crosses of two or three columns. A cross starts from what its parts say, alone or added up, and enters only if it beats that by more than luck.
+- `l2_rows=1` (classes only): the ridge and the smoothing of level sets shrink with the mean second derivative, by at most 64 times.
+
+**y1**: the 51 open tables with a categorical column of 3 or more levels, plus 4 nearly solved ones for `l2_rows`; splits 18 and 19, which nothing has used; plain rate. 23 of them have more than half categorical columns ("heavy"). `open_cat_*.json` were chosen from the columns alone. CatBoost's arms only explain.
+
+Rules (`verdict_y1.py`, tried on made-up numbers; read once, when all 110 cells are there):
+
+1. `ts=1` and `ts=2`, each: on heavy tables mean < 0, median <= -0.3%, signed-rank p < 0.025 (two parts), mean < 0 on both splits, mean < 0 without Amazon_employee; on the other tables with categories mean <= +0.3%.
+2. If both pass, `ts=2` is taken only if it beats `ts=1` on heavy tables in mean and is not worse in median.
+3. `cat_many`: at least 6 tables changed, mean and median < 0, better on 60%, both splits < 0. It is a correction, so no p value is asked for.
+4. `l2_rows`: on tables with classes mean < 0, median <= 0, p < 0.05, both splits < 0, no table worse by 2% on both splits.
+5. A part that passes enters the recipe; the recipe is then a new one and the final comparison says nothing about it.
+
+**The gap, said plainly**: if the lead on heavy tables became as large as elsewhere, the mean over the 50 tables would move from -0.9% to about -1.5%. That is not "clearly better than CatBoost" (I put that at -3% in the mean and 70% of the tables). This part closes a weakness; it does not reach the target alone.

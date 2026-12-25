@@ -80,6 +80,7 @@ struct Lab {
   vector<float> Pj;                       // projection values (M, N), standardised on train
   vector<float> Rw;                       // raw numeric columns, NaN -> train mean (dn, N)
   vector<int> cats;                       // raw categorical columns
+  int nperm = 1;                          // permutations behind the columns made from the target
   vector<double> imp;                     // accumulated gain per raw feature
   vector<vector<int>> pjf; vector<double> pgain, pline, lvar;  // sources and accumulated gain of each projection
   vector<int> idx, tmp; vector<double> g, h, wt;
@@ -220,6 +221,7 @@ struct Lab {
     if (P(MIN_EVIDENCE) > 0 && nd.s.f >= 0 && nd.s.gain < P(MIN_EVIDENCE) * node_noise(nd) * std::max(claim((int)cols.size(), nd.len), 1.0)) nd.s = Split();
   }
   // A category is 1, 2 if levels with few rows may enter a set too, 3 if nothing speaks for its levels and its codes are cut like a number.
+  // 4 + p is a number made from the target with permutation p: neither pairs nor lines use it, and only every nperm-th tree sees it.
   bool as_set(int f) const { return iscat[f] && iscat[f] != 3; }
   double min_group(int f) const { return iscat[f] == 2 ? 1.0 : std::max(1.0, P(CAT_MIN_GROUP)); }
   void find_cat(Node& nd, const Cell* q, int f, int k, double base, double noise, double& best) {
@@ -821,11 +823,11 @@ struct Lab {
     int B = std::min(254, (int)P(MAX_BINS)); M = (int)P(OB_NUM); if (P(OB_NUM) < 0) M = -1;
     for (int f = 0; f < d; f++) if (!cat[f]) num.push_back(f);
     dn = (int)num.size(); if (M < 0) M = (int)std::ceil(-P(OB_NUM) * dn); M = dn >= 2 ? std::min(M, 400) : 0;
-    for (int f = 0; f < d; f++) if (cat[f]) cats.push_back(f); MC = cats.size() >= 2 ? (int)P(OB_CATS) : 0; D = d + M + MC;
+    for (int f = 0; f < d; f++) { if (cat[f] && cat[f] < 4) cats.push_back(f); nperm = std::max(nperm, (int)cat[f] - 3); } MC = cats.size() >= 2 ? (int)P(OB_CATS) : 0; D = d + M + MC;
     bins.assign((size_t)D * N, 0); nb.assign(D, 0); iscat.assign(D, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(M + MC, {}); pgain.assign(M + MC, -1.0); pline.assign(M + MC, 0.0); lvar.assign(M + MC, 0.0); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
     vector<double> v; 
     for (int f = 0; f < d; f++) {
-      if (cat[f]) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); } if (mx + 1 <= 250) { iscat[f] = (char)cat[f]; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }
+      if (cat[f] && cat[f] < 4) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); } if (mx + 1 <= 250) { iscat[f] = (char)cat[f]; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }
       v.clear(); for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) v.push_back(x); }
       std::sort(v.begin(), v.end()); vector<double> u(v); u.erase(std::unique(u.begin(), u.end()), u.end()); vector<double> t;
       if ((int)u.size() <= B) for (size_t i = 0; i + 1 < u.size(); i++) t.push_back((u[i] + u[i + 1]) / 2);
@@ -862,7 +864,7 @@ struct Lab {
     int shape = 1, drawn[3] = {0, 0, 0}; double sg_[3] = {0, 0, 0}, en_[3] = {0, 0, 0};
     // How a round moves the model: look-ahead (momentum), averaging of the iterates, decay, lower rates after a stall, old trees again.
     const double mom = P(MOMENTUM), avg = P(AVG); double rate = 1; int stalls = 0; vector<vector<double>> Fp, Fa, Fb; if (mom > 0) Fp = F; if (avg > 0) Fa = F; if (P(ANNEAL) > 0) Fb = F;
-    vector<double> F0(KK); for (int k = 0; k < KK; k++) F0[k] = F[k][0];
+    vector<double> F0(KK), hstart(KK, 1.0); for (int k = 0; k < KK; k++) F0[k] = F[k][0];
     vector<vector<uint16_t>> old; vector<int> oldn; double nrec = 0;
     int lgap = (int)P(LIN_EVERY), lnext = 0; double nlin = 0;  // interleaved linear rounds: the gap doubles after a useless one
     for (int it = 0; it < R; it++) {
@@ -886,7 +888,9 @@ struct Lab {
         if (exact) { p0.resize(ntr); yk.resize(ntr); shf.assign(ntr, 0.0); che = task == 2 ? (double)KK / (KK - 1) : 1; cgr = P(MC_STEP) > 0 ? 1 : che;
           for (int i = 0; i < ntr; i++) { p0[i] = std::min(std::max(task == 1 ? 1 / (1 + std::exp(-F[0][i])) : pr[k][i], 1e-12), 1 - 1e-12); yk[i] = task == 1 ? y[i] : (double)((int)y[i] == k); } }
         if (it % ref == 0 && shape == 1) { if (M) make_projections(); if (MC) make_cat_crosses(); }
-        cols.clear(); double ct = P(COLSAMPLE_TREE); for (int f = 0; f < d; f++) if (nb[f] >= 1 && (ct >= 1 || rng.u() < ct)) cols.push_back(f); if (cols.empty()) cols.push_back(rng.below(d)); if (shape == 1) for (int f = d; f < D; f++) if (nb[f] > 0) cols.push_back(f);
+        // The ridge is a number of rows at the start; second derivatives fall as the model grows sure, and so must the ridge.
+        const double l2_all = pv[L2], smooth_all = pv[CAT_SMOOTH]; if (P(L2_ROWS) > 0 && task > 0) { double t = 0; for (int i = 0; i < ntr; i++) t += h[i]; if (it == 0) hstart[k] = t; const double q = std::min(std::max(t / hstart[k], 1.0 / 64), 1.0); pv[L2] *= q; pv[CAT_SMOOTH] *= q; }
+        cols.clear(); double ct = P(COLSAMPLE_TREE); for (int f = 0; f < d; f++) if (nb[f] >= 1 && (cat[f] < 4 || it % nperm == cat[f] - 4) && (ct >= 1 || rng.u() < ct)) cols.push_back(f); if (cols.empty()) cols.push_back(rng.below(d)); if (shape == 1) for (int f = d; f < D; f++) if (nb[f] > 0) cols.push_back(f);
         int cnt = 0; if (P(SUBSAMPLE) < 1 && !(P(BAG_TEMP) > 0)) { for (int i = 0; i < ntr; i++) if (wt[i] > 0) idx[cnt++] = i; } else for (int i = 0; i < ntr; i++) idx[cnt++] = i;
         const double wo = P(LEAF_OOB); std::fill(inbag.begin(), inbag.end(), 0); for (int i = 0; i < cnt; i++) inbag[idx[i]] = 1; other.clear(); for (int i = 0; i < N; i++) if (!inbag[i]) other.push_back(i);
         if (P(HONEST) > 0 || P(OB_HONEST) > 0) { oidx.clear(); for (int q : other) { if (q >= ntr) break; oidx.push_back(q); } otmp.resize(oidx.size()); }
@@ -902,6 +906,7 @@ struct Lab {
         double ps = warm ? 0 : P(PATH_SMOOTH); int nl = 0; for (size_t i = 0; i < T.size(); i++) { Node& nd = T[i]; double raw = nd.H > 0 ? -nd.G / (nd.H + P(L2)) : 0; if (P(LEAF_CLIP) > 0 && task > 0) raw = std::min(std::max(raw, -P(LEAF_CLIP)), P(LEAF_CLIP)); if (P(LEAF_SNR) > 0 && !warm && nd.l < 0 && nd.H > 0) { double t2 = nd.G * nd.G / nd.H; raw *= t2 / std::max(t2 + P(LEAF_SNR) * pooled_noise(nd), 1e-300); } if (ps > 0 && nd.parent >= 0) { double a = nd.len / (nd.len + ps); raw = a * raw + (1 - a) * T[nd.parent].v; } nd.v = raw; if (nd.l < 0) nd.leaf = nl++; else { nsp++; if (nd.s.f >= d) nob++; } }
         nleaves += nl;
         for (Node& nd : T) if (nd.l < 0) for (int i = 0; i < nd.len; i++) leaf_of[idx[nd.start + i]] = nd.leaf;
+        pv[L2] = l2_all; pv[CAT_SMOOTH] = smooth_all;
         vector<double> lv(nl); for (Node& nd : T) if (nd.l < 0) lv[nd.leaf] = nd.v;
         for (int q : other) { int i = 0; while (T[i].l >= 0) i = left(T[i].s, q) ? T[i].l : T[i].r; leaf_of[q] = T[i].leaf; }
         vector<vector<int>> extra(wo > 0 ? nl : 0);  // training rows outside the sample, by leaf
