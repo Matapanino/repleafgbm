@@ -390,6 +390,7 @@ class MultiOutputBooster:
             return self
         finally:
             leaf_model.fit_backend = None
+            splitter.backend.release()  # ``split_backend_`` outlives the fit
 
     # ------------------------------------------------------------------ #
     # Prediction

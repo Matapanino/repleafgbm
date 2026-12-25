@@ -106,6 +106,9 @@ class BaseSplitBackend(ABC):
         LightGBM-style categorical guards.
         """
 
+    def release(self) -> None:
+        """Drop host copies of the last binned matrix; the next call makes them again."""
+
     # ----------------------------------------------------------------- #
     # Multi-output (shared-routing) split search — optional fast paths.
     #
