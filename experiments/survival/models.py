@@ -335,10 +335,10 @@ def fit_sksurv(p, X, cat, y, ntr, nva, seed):
         t = grid[np.searchsorted(grid, t)]
     target = np.array([(v > 0, u) for v, u in zip(ytr, t)], dtype=[("event", bool), ("time", float)])
     if kind == "forest":
-        m = RandomSurvivalForest(**{**dict(n_estimators=300, min_samples_leaf=15, max_features="sqrt", n_jobs=1, random_state=seed), **p}).fit(Z[:ntr], target)
+        m = RandomSurvivalForest(**{**dict(n_estimators=200, min_samples_leaf=15, max_features="sqrt", n_jobs=1, random_state=seed), **p}).fit(Z[:ntr], target)
         curves = lambda r, at: step_curves(m, Z[r], at)  # noqa: E731
         at = S.horizons(ytr)
-        return np.log(np.maximum(m.predict(Z), 1e-12)), dict(rounds=300, curves=curves, valid=S.grouped_nll(y[rows], curves(rows, at), at), either=True)
+        return np.log(np.maximum(m.predict(Z), 1e-12)), dict(rounds=len(m.estimators_), curves=curves, valid=S.grouped_nll(y[rows], curves(rows, at), at), either=True)
     rate = min(1.0, 0.05 * ntr / (ytr > 0).sum())
     m = GradientBoostingSurvivalAnalysis(**{**dict(learning_rate=rate, max_depth=3, subsample=0.8, max_features=0.8, n_estimators=ROUNDS, random_state=seed), **p})
     best = [np.inf, 0]
@@ -369,7 +369,16 @@ def fit_pick(p, X, cat, y, ntr, nva, seed):
     return fits[best][0], dict(fits[best][1], picked=best)
 
 
-MODELS = dict(sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
+def fit_blend(p, X, cat, y, ntr, nva, seed):
+    """A mix of two models of log relative risk; the share is chosen on the validation rows."""
+    (a, one), (b, two) = [MODELS[family](q, X, cat, y, ntr, nva, seed) for family, q in p["members"]]
+    rows = slice(ntr, ntr + nva)
+    share = min(np.linspace(0, 1, 11), key=lambda w: cox_deviance(y[rows], w * a[rows] + (1 - w) * b[rows]))
+    raw = share * a + (1 - share) * b
+    return raw, dict(rounds=two["rounds"], valid=cox_deviance(y[rows], raw[rows]), picked=share)
+
+
+MODELS = dict(blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):
