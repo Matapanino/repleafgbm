@@ -63,6 +63,7 @@ toward `min_samples_leaf`.
 
 `RepLeafSurvival` is the exception to "scaled by `w`": the rows of its loss are compared with
 each other, so weights also count inside the risk sets (`BaseObjective.weighted_grad_hess`).
+They also change its survival curves, which describe the weighted rows.
 
 ## `class_weight` (classifier only)
 

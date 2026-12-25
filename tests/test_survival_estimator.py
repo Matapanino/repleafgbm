@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -198,7 +200,7 @@ def test_time_and_event_as_two_arguments_are_refused():
     model = _model().fit(X, np.where(event, time, -time))
     with pytest.raises(TypeError):
         model.score(X, time, event)
-    with pytest.warns(UserWarning, match="event"):
+    with pytest.warns(UserWarning, match="no row"):
         _model().fit(RepLeafDataset(X, time, event.astype(float)))
 
 
@@ -305,18 +307,14 @@ def test_the_helper_is_safe_where_a_minus_sign_is_not():
 def test_single_precision_times_mean_what_they_say():
     X, time = np.zeros((40, 1)), np.tile(np.array([0.1, 0.7], "float32"), 20)
     event = np.ones(40, bool)
-    for y in (time, pd.DataFrame({"event": event, "time": time}), _signed_dataset(X, event, time)):
-        data = (y,) if isinstance(y, RepLeafDataset) else (X, y)
+    frame = pd.DataFrame({"event": event, "time": time})
+    for data in ((X, time), (X, frame), (RepLeafDataset(X, time),)):
         model = _model(n_estimators=1).fit(*data)
         s = model.predict_survival_function(X[:1], times=[0.1, 0.7])
         assert 0 < s[0, 1] < s[0, 0] < 1
         np.testing.assert_array_equal(
             model.predict_survival_function(X[:1], np.array([0.1, 0.7], "float32")), s
         )
-
-
-def _signed_dataset(X, event, time):
-    return RepLeafDataset(X, encode_survival_target(event, time))
 
 
 def test_targets_that_are_right_are_not_refused():
@@ -351,3 +349,35 @@ def test_messages_name_the_way_out(y, message):
     if y is not None:
         with pytest.raises(ValueError, match=message):
             model.score(X[:n], y)
+
+
+def test_times_without_any_censored_row_are_questioned():
+    X, event, time = _table(80)
+    wrapped = np.where(event, time.astype("uint16"), -time.astype("uint16"))
+    for data in ((X, time), (RepLeafDataset(X, time),), (RepLeafDataset(X, wrapped),)):
+        with pytest.warns(UserWarning, match="no row"):
+            _model(n_estimators=2).fit(*data)
+    y = pd.DataFrame({"event": np.ones(80, bool), "time": time})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _model(n_estimators=2).fit(X, y)  # here it is said that all rows had the event
+        few = np.where(event, time, -time)
+        held = [(X[event][:20], time[event][:20])]
+        _model(n_estimators=2).fit(X, few, eval_set=held)  # chance in a small set
+
+
+@pytest.mark.parametrize("leaf_model", ["constant", "embedded_linear"])
+def test_a_fit_that_fails_leaves_the_earlier_model_whole(leaf_model):
+    X, event, time = _table(200)
+    y = np.where(event, time, -time)
+    model = _model(leaf_model=leaf_model).fit(X, y)
+    raw, curves = model.predict(X), model.predict_survival_function(X)
+    with pytest.raises(ValueError, match="event"):
+        model.fit(X[["b", "a"]], y, sample_weight=1.0 - event)  # all events have weight 0
+    np.testing.assert_array_equal(model.predict(X), raw)
+    np.testing.assert_array_equal(model.predict_survival_function(X), curves)
+
+
+def test_concordance_goes_by_position():
+    y = pd.Series([1.0, 2.0, -3.0], index=[2, 1, 0])
+    assert concordance_index(y, pd.Series([0.0, 2.0, 1.0])) == pytest.approx(1 / 3)

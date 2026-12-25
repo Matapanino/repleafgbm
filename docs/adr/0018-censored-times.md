@@ -18,7 +18,7 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   because zero has no sign.
 - **The estimator is strict at the door.** `RepLeafSurvival.fit` also takes a DataFrame or a
   structured array with one bool and one numeric column. It refuses what could be read in two
-  ways: two numeric columns, flags without times, dates and durations, unsigned numbers without
+  ways: two numeric columns, flags without times, dates and durations, unsigned integers without
   flags, a flag called "censored". Structured arrays may call it "cens" or "censor", because
   scikit-survival does so for the event. `sample_weight` can be given by name only, because
   `fit(X, time, event)` would otherwise drop the censored rows without a word.
@@ -45,6 +45,10 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 
 ## Consequences
 
+- Times without flags are accepted with a warning, because a table without censoring is rare and a
+  forgotten flag is not.
+- A `fit` that fails leaves the earlier model as it was. New trees with the baseline of an earlier
+  fit would give wrong curves without an error.
 - `objective="cox"` belongs to `RepLeafSurvival`; the regressor refuses it.
 - XGBoost's Cox gradient depends on the order of tied rows (seen in our cross-check with ties);
   without ties the two agree.
@@ -54,5 +58,7 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 
 - Defaults (kind of leaf, number of leaves, rounds) are those of the other estimators. They are
   being compared on 30 public tables; 10 more are kept back for one final check.
+- `min_data_per_group=100` hides small categories, which matters more here than elsewhere because
+  survival tables are often small. It needs its own default.
 - `E_i` as the Hessian, exact leaf values, losses beyond Cox, and a correction of the curves
   are compared in the same runs.

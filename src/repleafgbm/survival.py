@@ -9,7 +9,6 @@ from typing import Any
 import numpy as np
 
 from repleafgbm.core.survival import (
-    as_time,
     checked_time,
     concordance_index,
     encode_survival_target,
@@ -26,8 +25,11 @@ _FORMS = (
 )
 _FLAGS = (
     "Flags stored as numbers or text become bool by comparing them with the value that means "
-    "the event happened, for example y['status'] == 'dead', or == 2 in many tables made with R"
+    "the event happened, for example y['status'] == 'dead', or == 2 in many tables made with R; "
+    "drop rows without a status first, because a comparison makes them False"
 )
+#: Times this close are the same: 0.1 in single precision is 0.10000000149.
+_SAME = 1.0 + 1e-7
 
 
 def _column(name: Any, values: Any) -> np.ndarray:
@@ -50,7 +52,7 @@ def _column(name: Any, values: Any) -> np.ndarray:
             return values.astype(bool if any(is_bool) else np.float64)
         except (TypeError, ValueError):
             raise ValueError(f"{name} has missing or non-numeric values. {_FLAGS}") from None
-    return as_time(values) if values.dtype.kind == "f" else values
+    return values
 
 
 def _signed(y: np.ndarray) -> np.ndarray:
@@ -112,8 +114,9 @@ class RepLeafSurvival(BaseRepLeafModel):
     Times must be positive. Rows censored at the time of an event were still at risk then.
 
     ``eval_metric`` is "cox_deviance" by default. "concordance" is available too, but it sees
-    only the order of the rows and is noisy when there are few events. A metric of your own
-    receives the signed times and the scores, but no weights. See
+    only the order of the rows and is noisy when there are few events. A function of your own
+    receives the signed times and the scores, but no weights, and is minimized unless it is
+    wrapped by ``make_metric(f, minimize=False)``. See
     :class:`~repleafgbm.sklearn.BaseRepLeafModel` for all hyperparameters.
 
     Attributes:
@@ -148,12 +151,28 @@ class RepLeafSurvival(BaseRepLeafModel):
         ``sample_weight`` can be given by name only, so that ``fit(X, time, event)`` is an
         error: time and event belong together in ``y``.
         """
-        return super().fit(X, y, sample_weight=sample_weight, eval_set=eval_set)
+        before = dict(vars(self))
+        try:
+            return super().fit(X, y, sample_weight=sample_weight, eval_set=eval_set)
+        except BaseException:  # also Ctrl-C: new trees must not meet the baseline of an old fit
+            vars(self).clear()
+            vars(self).update(before)
+            raise
 
     def _build_dataset(self, X: Any, y: Any | None) -> RepLeafDataset:
+        flags = hasattr(y, "columns") or getattr(getattr(y, "dtype", None), "names", None)
         if isinstance(X, RepLeafDataset):
             self._check_signed(X)
-        return super()._build_dataset(X, None if y is None else _encode(y))
+        dataset = super()._build_dataset(X, None if y is None else _encode(y))
+        if not flags and dataset.y is not None and (dataset.y > 0).all():
+            warnings.warn(
+                "no row of the target is censored (negative). If some rows are, the model "
+                "takes them for events. Weights of 0 leave rows out, they do not censor them. "
+                f"{_FORMS}",
+                UserWarning,
+                stacklevel=4,
+            )
+        return dataset
 
     def _eval_dataset(self, item: RepLeafDataset | tuple, i: int) -> RepLeafDataset:
         if isinstance(item, RepLeafDataset):
@@ -185,20 +204,6 @@ class RepLeafSurvival(BaseRepLeafModel):
             raise ValueError("the target has no event; censored rows alone cannot be learned from")
         return dataset
 
-    def _resolve_sample_weight(
-        self, dataset: RepLeafDataset, sample_weight: Any | None
-    ) -> np.ndarray | None:
-        weight = super()._resolve_sample_weight(dataset, sample_weight)
-        if weight is not None and (dataset.y > 0).all() and set(np.unique(weight)) == {0.0, 1.0}:
-            warnings.warn(
-                "no row is censored and all weights are 0 or 1: were event flags passed as "
-                "weights? Rows of weight 0 are left out. Censored rows belong into the target. "
-                + _FORMS,
-                UserWarning,
-                stacklevel=3,
-            )
-        return weight
-
     def _after_boosting(self, dataset: RepLeafDataset) -> None:
         """Estimate the baseline from the training rows, with the rounds that prediction uses."""
         weight = dataset.sample_weight
@@ -220,13 +225,13 @@ class RepLeafSurvival(BaseRepLeafModel):
         follow-up of the training rows are NaN, because nothing is known there.
         """
         raw = self._predict_raw(X)
-        times = np.atleast_1d(as_time(self.event_times_ if times is None else times))
+        times = np.atleast_1d(np.asarray(self.event_times_ if times is None else times, float))
         if times.ndim != 1 or np.isnan(times).any():
             raise ValueError("times must be a list of numbers")
         log_base = np.r_[-np.inf, self.log_baseline_cumulative_hazard_]
-        at = log_base[np.searchsorted(self.event_times_, times, side="right")]
+        at = log_base[np.searchsorted(self.event_times_, times * _SAME, side="right")]
         out = np.exp(np.minimum(at[None, :] + raw[:, None], 700.0))
-        out[:, times > self.last_time_] = np.nan
+        out[:, times > self.last_time_ * _SAME] = np.nan
         return out
 
     def predict_survival_function(self, X: Any, times: Any | None = None) -> np.ndarray:

@@ -13,21 +13,13 @@ from repleafgbm.core.metrics import _METRIC_REGISTRY, BaseMetric
 from repleafgbm.core.objectives import _OBJECTIVE_REGISTRY, BaseObjective
 
 
-def as_time(values: np.ndarray) -> np.ndarray:
-    """As float64. Single-precision 0.1 becomes 0.1, not 0.10000000149, so that it can be found."""
-    values = np.asarray(values)
-    if values.dtype.kind == "f" and values.itemsize < 8:
-        values = values.astype(str)
-    return values.astype(np.float64)
-
-
 def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
     """One signed number per row: ``time`` where ``event`` is true, ``-time`` where censored.
 
     ``event`` is bool or 0/1. Safer than ``np.where(event, time, -time)``, which takes any
     number but 0 for an event and turns unsigned times into huge ones.
     """
-    event, time = np.asarray(event), as_time(time)
+    event, time = np.asarray(event), np.asarray(time, dtype=np.float64)
     if event.ndim != 1 or event.shape != time.shape:
         raise ValueError("event and time must be one-dimensional and of the same length")
     if not np.isin(event, (0, 1)).all():
@@ -35,7 +27,10 @@ def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
     if not np.isfinite(time).all():
         raise ValueError("time must be finite")
     if not (time > 0).all():
-        raise ValueError("time must be positive; shift or drop rows with time 0")
+        raise ValueError(
+            "time must be positive. Give rows with time 0 a small time below all others; "
+            "only censored ones may be dropped"
+        )
     return np.where(event.astype(bool), time, -time)
 
 
@@ -169,7 +164,10 @@ def concordance_index(
     A pair counts if the earlier time is an event; an event and a censored row at the
     same time are comparable, two events at the same time are not. Equal scores count
     half. ``weight`` weights a pair by the product of its two rows. O(n log n).
+
+    ``y`` holds signed times. Of a model that predicts times, pass minus its predictions.
     """
+    y, score = np.asarray(y, dtype=np.float64), np.asarray(score, dtype=np.float64)
     if not np.isfinite(score).all():
         raise ValueError("scores must be finite")
     w = np.ones(len(y)) if weight is None else np.asarray(weight, dtype=np.float64)

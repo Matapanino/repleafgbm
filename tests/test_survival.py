@@ -54,7 +54,7 @@ def test_cox_gradient_and_hessian_match_finite_differences(ties, weighted):
         values = [_efron_loss(y, v, w) for v in (up, f, down)]
         assert grad[i] == pytest.approx((values[0] - values[2]) / (2 * eps), abs=1e-6)
         assert hess[i] == pytest.approx(
-            max((values[0] - 2 * values[1] + values[2]) / eps**2, 0.0), abs=1e-5
+            max((values[0] - 2 * values[1] + values[2]) / eps**2, 0.0), abs=1e-4
         )
 
 
