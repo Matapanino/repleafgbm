@@ -35,6 +35,15 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   constant.
 - Early stopping no longer settles on the first round when the metric is NaN
   there. Any later number now counts as better than NaN.
+- Predicting now warns when a categorical value was not seen in training but is
+  the same number as a category that was: a column trained as `True`/`False` and
+  passed as `1`/`0`, or trained as `1` and passed as `1.0`. Categories are matched
+  by their text, so such rows counted as missing without a word. Predictions are
+  unchanged.
+- `cat_smooth=0` no longer stops training with a Rust panic when every row of a
+  category has weight 0.
+- `max_cat_threshold=0` turns categorical subset splits off in the NumPy backend
+  too, as it did in the Rust backend, instead of raising an error.
 
 ### Documentation
 
