@@ -5,6 +5,7 @@ A ``fit_*`` returns one score per row (or several) and a dict: ``rounds``; ``val
 from __future__ import annotations
 
 import contextlib
+import copy
 
 import numpy as np
 import pandas as pd
@@ -61,6 +62,15 @@ def plugged(log_leaf, min_events, slope=None):
         sklearn_module.make_leaf_model, booster_module.make_split_backend = make_leaf, make_backend
 
 
+class Censored(RepLeafRegressor):
+    """The estimator with any loss for signed times; the library itself lets only its own Cox loss through."""
+
+    _censored = True
+
+    def _build_objective(self):
+        return copy.deepcopy(self.objective)
+
+
 TREE = dict(learning_rate=0.05, num_leaves=8, min_samples_leaf=10, leaf_model="constant", subsample=0.8, subsample_freq=1, colsample_bytree=0.8, min_data_per_group=20)
 
 
@@ -95,7 +105,7 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     if all(cat) and not see_start:
         p["leaf_model"] = "constant"  # as the library advises: linear leaves need a numerical column
     F = frame(X, cat).assign(**({"start": offset} if see_start else {}))
-    est = RepLeafRegressor(objective=objective, eval_metric=metric, n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed + shift, **p)
+    est = Censored(objective=objective, eval_metric=metric, n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed + shift, **p)
     with plugged(log_leaf, m, slope):
         est.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
     raw = est._predict_raw(F) + offset

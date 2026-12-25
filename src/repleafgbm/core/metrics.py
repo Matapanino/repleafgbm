@@ -14,9 +14,19 @@ class BaseMetric(ABC):
     name: str = "base"
     #: True if smaller values are better.
     minimize: bool = True
+    #: The target holds signed, possibly censored times (see core.survival).
+    censored: bool = False
+    #: ``__call__`` takes the row weights of the eval set as a third argument.
+    weighted: bool = False
 
     @abstractmethod
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float: ...
+
+    def improves(self, score: float, best: float | None) -> bool:
+        """Whether ``score`` beats ``best``; an undefined ``best`` (None, NaN) always loses."""
+        if best is None or np.isnan(best):
+            return True
+        return score < best if self.minimize else score > best
 
 
 class RMSE(BaseMetric):
@@ -169,3 +179,13 @@ def get_metric(name: str) -> BaseMetric:
     if name not in _METRIC_REGISTRY:
         raise ValueError(f"Unknown metric {name!r}. Available: {sorted(_METRIC_REGISTRY)}")
     return _METRIC_REGISTRY[name]()
+
+
+def check_metric_target(metric: BaseMetric, censored: bool) -> BaseMetric:
+    """Refuse a built-in metric that would read the target wrongly; others are trusted."""
+    if type(metric) in _METRIC_REGISTRY.values() and metric.censored != censored:
+        raise ValueError(
+            f"eval_metric {metric.name!r} is {'not ' * censored}for censored times; use "
+            + ("'cox_deviance' or 'concordance'" if censored else "it with RepLeafSurvival")
+        )
+    return metric

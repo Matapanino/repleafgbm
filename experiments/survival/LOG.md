@@ -66,4 +66,11 @@ Same tables, splits, scores and rule as sv1, so the two runs can be read side by
 - AFT curves take sigma from the validation rows (the one of the training rows is too small). This also changes `aft_*` in sv1.
 - `bench.py`: a job repeated after a crash really runs alone. sv1 was built again with this before it was sent.
 - `verdict_sv1.py` now joins all comparisons into "goes on after all", and applies the rule about `placebo` by itself.
+
+**Library changes taken in before sv1 was sent (2026-12-25 10:51, no result seen).** Reviews of the estimator on `feat/survival` found two
+faults that also touched arms here, so both runs were built again.
+
+- The Cox loss is computed in logarithms. Scores more than 300 apart used to be clamped, which froze the gradients of all other rows.
+- `linear_leaf`: the level of a linear leaf was not shrunken. A leaf of rows that leave early has next to no Hessian and moved by
+  hundreds. It is now shrunken like a constant leaf, and such rows no longer set the margin of the gate that chooses linear leaves.
 About one of 15 useless ideas gets through; a next run on new repeats has to confirm it.

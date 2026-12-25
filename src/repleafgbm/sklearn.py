@@ -21,7 +21,7 @@ from sklearn.utils.validation import column_or_1d
 
 from repleafgbm.core.booster import Booster, BoosterParams
 from repleafgbm.core.leaf_models import BaseLeafModel, make_leaf_model
-from repleafgbm.core.metrics import BaseMetric, get_metric, make_metric
+from repleafgbm.core.metrics import BaseMetric, check_metric_target, get_metric, make_metric
 from repleafgbm.core.objectives import BaseObjective, get_objective
 from repleafgbm.core.profiling import PhaseProfiler, profiler_from_env, timed
 from repleafgbm.core.serialization import load_model_dir, save_model_dir
@@ -456,6 +456,7 @@ class BaseRepLeafModel(BaseEstimator):
             leaf_gate=self.leaf_gate,
             leaf_fit_precision=self.leaf_fit_precision,
         )
+        leaf_model.small_hessians = self._censored
         self._validate_leaf_expert_options()
         train = self._fit_leaf_encoder(dataset, leaf_model, profiler)
 
@@ -506,6 +507,7 @@ class BaseRepLeafModel(BaseEstimator):
         )
         self.evals_result_ = self.booster_.evals_result_
         self.linear_leaf_fraction_ = self._linear_leaf_fraction()
+        self._after_boosting(train)
         if profiler is not None:
             #: Per-phase fit wall-clock seconds (only when profiling is enabled);
             #: ``_predict_raw`` adds a "predict" entry. Internal/benchmark aid.
@@ -513,6 +515,9 @@ class BaseRepLeafModel(BaseEstimator):
         if self.refit_factor is not None:
             self._refit(all_rows)
         return self
+
+    def _after_boosting(self, dataset: RepLeafDataset) -> None:
+        """Subclass hook: learn what prediction needs besides the trees."""
 
     def _validate_refit_factor(self) -> None:
         factor = self.refit_factor
@@ -606,8 +611,19 @@ class BaseRepLeafModel(BaseEstimator):
         if objective is None:
             return get_objective(self._objective_name)
         if isinstance(objective, BaseObjective):
-            return copy.deepcopy(objective)
-        return get_objective(objective)
+            objective = copy.deepcopy(objective)
+        else:
+            objective = get_objective(objective)
+        if objective.censored and not self._censored:
+            raise ValueError(
+                f"objective {objective.name!r} is for censored times; use RepLeafSurvival"
+            )
+        if self._censored and not objective.censored:
+            raise ValueError(
+                f"objective {objective.name!r} does not know censored rows; "
+                f"{type(self).__name__} needs one that does, such as 'cox'"
+            )
+        return objective
 
     def _resolve_sample_weight(
         self, dataset: RepLeafDataset, sample_weight: Any | None
@@ -646,15 +662,15 @@ class BaseRepLeafModel(BaseEstimator):
         """Accept a metric name, BaseMetric instance, or plain callable."""
         metric = self.eval_metric
         if metric is None:
-            return get_metric(self._eval_metric_name)
-        if isinstance(metric, BaseMetric):
-            return metric
-        if callable(metric):
-            return make_metric(metric)
-        return get_metric(metric)
+            metric = self._eval_metric_name
+        if not isinstance(metric, BaseMetric):
+            metric = make_metric(metric) if callable(metric) else get_metric(metric)
+        return check_metric_target(metric, self._censored)
 
     #: Regression supports 2-D multi-output targets; the classifier does not.
     _multi_output: bool = True
+    #: Whether the target holds signed, possibly censored times (RepLeafSurvival).
+    _censored: bool = False
 
     @staticmethod
     def _is_dataframe(X: Any) -> bool:
@@ -1038,8 +1054,12 @@ class BaseRepLeafModel(BaseEstimator):
         f0 = np.full(
             dataset.n_rows, objective.init_score(dataset.y, weight=sample_weight)
         )
-        grad0, _ = objective.grad_hess(dataset.y, f0)
-        return -grad0
+        if not objective.censored or sample_weight is None:
+            return -objective.grad_hess(dataset.y, f0)[0]
+        # Here weights shape the risk sets, so they cannot be left out. Encoders weigh
+        # the rows themselves; the row's own weight is taken out again.
+        grad0, _ = objective.weighted_grad_hess(dataset.y, f0, sample_weight)
+        return -grad0 / np.where(sample_weight > 0, sample_weight, 1.0)
 
     # ------------------------------------------------------------------ #
     # Prediction

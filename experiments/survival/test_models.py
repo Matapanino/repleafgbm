@@ -103,7 +103,7 @@ def test_the_linear_model_agrees_with_scikit_survival():
 
 
 def test_the_law_is_mixed_in_like_imaginary_rows():
-    from repleafgbm.core.survival import baseline_hazard
+    from repleafgbm.core.survival import log_baseline_hazard
 
     r = np.random.default_rng(0)
     f = r.normal(size=4000)
@@ -114,10 +114,10 @@ def test_the_law_is_mixed_in_like_imaginary_rows():
     truth = (at / 5) ** 1.7
     np.testing.assert_allclose(weibull_law(y, np.exp(f))(at), truth, rtol=0.12)
     few, g = y[:300], f[:300]
-    times, h = baseline_hazard(np.round(few, 6), g)
+    times, h = log_baseline_hazard(np.round(few, 6), g)
     once = np.unique(np.abs(few)).size == 300  # without ties Efron's and Breslow's methods agree
     assert once
-    np.testing.assert_allclose(law_hazard(few, g, 0, at), np.r_[0.0, h][np.searchsorted(times, at, side="right")], rtol=1e-3)
+    np.testing.assert_allclose(law_hazard(few, g, 0, at), np.r_[0.0, np.exp(h)][np.searchsorted(times, at, side="right")], rtol=1e-3)
     np.testing.assert_allclose(law_hazard(few, g, 1e9, at), weibull_law(few, np.exp(g))(at), rtol=1e-3)
     for k in (0, 5, 1e9):
         assert (np.diff(law_hazard(few, g, k, np.linspace(0, 20, 200))) >= -1e-12).all()

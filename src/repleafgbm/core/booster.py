@@ -288,14 +288,16 @@ class Booster:
 
         # Each eval set keeps an incrementally updated raw-score cache, so
         # per-round evaluation costs one tree, not the whole ensemble.
-        evals: list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, np.ndarray]] = []
+        evals: list[tuple[str, np.ndarray, tuple, np.ndarray | None, np.ndarray]] = []
         if eval_sets:
             for name, ds in eval_sets:
                 if ds.y is None:
                     raise ValueError(f"eval_set {name!r} must contain a target (y)")
                 Ze = ds.get_embeddings(encoder) if leaf_model.uses_embeddings else None
                 Fe = np.full(ds.n_rows, self.init_score_, dtype=np.float64)
-                evals.append((name, ds.get_raw_features(), ds.y, Ze, Fe))
+                we = ds.sample_weight if eval_metric.weighted else None
+                truth = (ds.y,) if we is None else (ds.y, we)
+                evals.append((name, ds.get_raw_features(), truth, Ze, Fe))
             self.evals_result_ = {name: {eval_metric.name: []} for name, *_ in evals}
 
         leaf_idx = np.empty(y.shape[0], dtype=np.int64)
@@ -352,21 +354,19 @@ class Booster:
 
             if evals and eval_metric is not None:
                 with timed(profiler, "eval"):
-                    for name, Xe, ye, Ze, Fe in evals:
+                    for name, Xe, (ye, *we), Ze, Fe in evals:
                         Fe += p.learning_rate * leaf_values.predict(tree.apply(Xe), Ze)
                         # eval_set y is on the raw scale; un-standardize the
                         # std-space score before the metric (identity by default).
                         pred = self.objective.transform(self.target_loc_ + self.target_scale_ * Fe)
                         self.evals_result_[name][eval_metric.name].append(
-                            eval_metric(ye, pred)
+                            eval_metric(ye, pred, *we)
                         )
                 logger.log_round(it + 1, self.evals_result_)
                 if p.early_stopping_rounds is not None:
                     # Monitor the first eval set, honoring the metric direction.
                     score = self.evals_result_[evals[0][0]][eval_metric.name][-1]
-                    improved = best_score is None or (
-                        score < best_score if eval_metric.minimize else score > best_score
-                    )
+                    improved = eval_metric.improves(score, best_score)
                     if improved:
                         best_score = score
                         self.best_iteration_ = self.n_trees

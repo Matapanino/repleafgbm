@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from repleafgbm.core.survival import baseline_hazard, concordance_index, cox_deviance
+from repleafgbm.core.survival import concordance_index, cox_deviance, log_baseline_hazard
 
 
 def kaplan_meier(y, at, censoring=False, left=False):
@@ -117,9 +117,9 @@ def law_strength(ytr, ftr, yva, fva, grid=(0, 1, 3, 10, 30, 100, 1000)):
 
 def breslow_curves(ytr, ftr, f, times):
     """Curves of a risk score under proportional hazards, with the baseline of the training scores."""
-    t, h = baseline_hazard(ytr, ftr)
-    at = np.r_[0.0, h][np.searchsorted(t, times, side="right")]
-    return np.exp(-np.minimum(at[None, :] * np.exp(np.minimum(f, 700.0))[:, None], 700.0))
+    t, h = log_baseline_hazard(ytr, ftr)
+    at = np.r_[-np.inf, h][np.searchsorted(t, times, side="right")]
+    return np.exp(-np.exp(np.minimum(at[None, :] + f[:, None], 6.5)))
 
 
 def law_curves(ytr, ftr, yva, fva, f, times):

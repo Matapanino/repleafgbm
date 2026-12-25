@@ -139,14 +139,14 @@ def test_expected_rank_agrees_with_the_order_of_one_dimensional_scores():
 def test_two_head_curves_fall_and_equal_cox_without_the_second_head():
     from candidates import two_head_curves
 
-    from repleafgbm.core.survival import baseline_hazard
+    from repleafgbm.core.survival import log_baseline_hazard
 
     y, r = data(7, ties=False)
     raw, at = r.normal(size=(60, 2)), np.quantile(np.abs(y), np.linspace(0.1, 0.9, 7))
     c = two_head_curves(y, raw, raw, TwoHeads(0.8, 8), at)
     assert (np.diff(c, axis=1) <= 1e-12).all()
-    t, h = baseline_hazard(y, raw[:, 0])
-    cox = np.exp(-np.r_[0.0, h][np.searchsorted(t, at, side="right")][None, :] * np.exp(raw[:, 0])[:, None])
+    t, h = log_baseline_hazard(y, raw[:, 0])
+    cox = np.exp(-np.r_[0.0, np.exp(h)][np.searchsorted(t, at, side="right")][None, :] * np.exp(raw[:, 0])[:, None])
     np.testing.assert_allclose(two_head_curves(y, raw, raw, TwoHeads(0.0), at), cox, atol=1e-10)
 
 

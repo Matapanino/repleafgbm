@@ -43,12 +43,10 @@ class CoxMM(Stateful):
         s = _RiskSets(y, raw_pred, weight)
         at = np.cumsum(np.bincount(s.group, s.weight, len(s.times))[::-1])[::-1] / s.weight.sum()
         omega = at[s.event_group] ** self.power
-        per_event = omega * s.event_weight / s.denominator
-        hazard = np.cumsum(s.sums(per_event))[s.group]
-        hazard[s.rows] -= s.sums(per_event * s.share)[s.event_group]
+        per_event = np.log(omega * s.event_weight) - s.log_denominator
         observed = np.zeros(len(y))
         observed[s.rows] = omega
-        expected = s.weight * s.risk * hazard
+        expected = np.exp(s.log_risk + s.log_collected(per_event))
         # Rows censored before the first event have no gradient and no Hessian; a zero would turn a linear leaf's check into 0/0.
         return expected - s.weight * observed, np.maximum(expected, 1e-12)
 

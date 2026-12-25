@@ -219,6 +219,10 @@ class EmbeddedLinearLeafModel(BaseLeafModel):
 
     name = "embedded_linear"
     uses_embeddings = True
+    #: Set by the estimator for losses under which a leaf of many rows can have next to no
+    #: Hessian (censored times: rows that leave early). The level of a linear leaf is then
+    #: shrunken like that of a constant leaf.
+    small_hessians = False
 
     def __init__(
         self,
@@ -256,7 +260,9 @@ class EmbeddedLinearLeafModel(BaseLeafModel):
         if margin is None:
             return None
         insample = getattr(self, "leaf_gate", "loo") == "insample"
-        return _LeafGate(Z, grad, hess, order, offsets, leaf_class, margin, insample)
+        return _LeafGate(
+            Z, grad, hess, order, offsets, leaf_class, margin, insample, self.small_hessians
+        )
 
     def fit_leaves(
         self,
@@ -470,7 +476,8 @@ class EmbeddedLinearLeafModel(BaseLeafModel):
         for j, i in enumerate(linear):
             if keep[j]:
                 weights[i] = w[j]
-                bias[i] = t_mean[j] - w[j] @ z_mean[j]
+                centre = bias[i] if self.small_hessians else t_mean[j]
+                bias[i] = centre - w[j] @ z_mean[j]
             else:  # constant fallback: Newton bias kept, guard disabled
                 z_min[i] = -np.inf
                 z_max[i] = np.inf
@@ -721,6 +728,7 @@ def _loo_keep_linear(
     M: np.ndarray,
     margin: float,
     insample: bool,
+    small_hessians: bool = False,
 ) -> bool:
     """Whether a leaf's linear fit beats the constant fit in weighted LOO.
 
@@ -730,6 +738,9 @@ def _loo_keep_linear(
     the leverage correction (a deliberately weak baseline gate). The comparison
     is strict, so an exact tie keeps the constant — the conservative default.
     """
+    used = hl > 0  # rows of weight 0 have no target -g/h and no say
+    if not used.all():
+        Zl, gl, hl = Zl[used], gl[used], hl[used]
     z_tilde = Zl - z_mean
     t = -gl / hl
     H, H0 = _loo_leverages(z_tilde, hl, M)
@@ -740,6 +751,10 @@ def _loo_keep_linear(
     # O(l2/h_sum) gap only makes the constant look marginally better, i.e. it
     # biases the comparison toward demotion — the safe direction.)
     e_const = _weighted_loo_error(hl, t_mean - t, H0, insample=False)
+    if small_hessians:
+        # A row adds g^2 / h to both errors: one on average, but without bound for a row
+        # that hardly was at risk. Such rows must not set the size of the margin.
+        return e_lin < e_const - margin * min(e_const, float(len(hl)))
     return e_lin < (1.0 - margin) * e_const
 
 
@@ -775,6 +790,7 @@ class _LeafGate:
     leaf_class: np.ndarray | None
     margin: float
     insample: bool
+    small_hessians: bool = False
 
     def keep_mask(
         self,
@@ -814,6 +830,7 @@ class _LeafGate:
                 M_batch[j],
                 self.margin,
                 self.insample,
+                self.small_hessians,
             )
         return keep
 
