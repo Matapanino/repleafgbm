@@ -12,7 +12,14 @@ from repleafgbm.core.objectives import BaseObjective
 from repleafgbm.core.survival import CoxPH, _RiskSets, cox_deviance
 
 
-class CoxMM(BaseObjective):
+class Stateful(BaseObjective):
+    """A loss with a number of its own (theta, sigma): the estimator copies objectives, but the metric has to see that number."""
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class CoxMM(Stateful):
     """Cox with the Hessian E, the curvature of a separable upper bound of the loss.
 
     ``power`` weights an event by (share of rows still at risk) ** power: 0 is Cox, 1 is close to
@@ -21,6 +28,7 @@ class CoxMM(BaseObjective):
     name = "cox"
 
     def __init__(self, power: float = 0.0, diagonal: bool = False) -> None:
+        assert not (power and diagonal)
         self.power, self.diagonal = power, diagonal
 
     def init_score(self, y, weight=None):
@@ -33,7 +41,7 @@ class CoxMM(BaseObjective):
         if self.diagonal:
             return CoxPH().weighted_grad_hess(y, raw_pred, weight)
         s = _RiskSets(y, raw_pred, weight)
-        at = np.cumsum(np.bincount(s.group, minlength=len(s.times))[::-1])[::-1] / len(y)
+        at = np.cumsum(np.bincount(s.group, s.weight, len(s.times))[::-1])[::-1] / s.weight.sum()
         omega = at[s.event_group] ** self.power
         per_event = omega * s.event_weight / s.denominator
         hazard = np.cumsum(s.sums(per_event))[s.group]
@@ -48,14 +56,22 @@ class CoxMM(BaseObjective):
 
 
 class LogLeaf(ConstantLeafModel):
-    """Exact minimiser of the upper bound in a leaf, with ``l2`` as a count of prior events: log((O + c) / (E + c))."""
+    """Exact minimiser of the upper bound in a leaf, with ``l2`` as a count of prior events: log((O + c) / (E + c)).
+
+    Only for gradients E - O with the Hessian E. With several scores per row, ``columns`` names those of this kind."""
+
+    columns = (0,)
+
+    def fit_leaves_multiclass(self, leaf_rows_per_class, grad, hess, Z):
+        plain = ConstantLeafModel(l2=self.l2)
+        return [(self if k in self.columns else plain).fit_leaves(rows, grad[:, k], hess[:, k], Z) for k, rows in enumerate(leaf_rows_per_class)]
 
     def fit_leaves(self, leaf_rows, grad, hess, Z=None):
         fit = super().fit_leaves(leaf_rows, grad, hess, Z)
         return LeafValues(bias=np.log1p(np.maximum(fit.bias, -1 + 1e-6)), weights=fit.weights)
 
 
-class AFT(BaseObjective):
+class AFT(Stateful):
     """log T = F + sigma * noise. Gradient and Hessian are multiplied by sigma^2, so that ridge keeps its meaning.
 
     ``sigma=None`` re-estimates it from the present scores in every round."""
@@ -63,7 +79,7 @@ class AFT(BaseObjective):
     name = "aft"
 
     def __init__(self, noise: str = "normal", sigma: float | None = None) -> None:
-        self.noise, self.sigma = noise, sigma
+        self.noise, self.sigma, self.last = noise, sigma, sigma
 
     def init_score(self, y, weight=None):
         t = np.log(np.abs(y))
@@ -122,7 +138,12 @@ class AFT(BaseObjective):
         return -sigma * first, second
 
     def grad_hess(self, y, raw_pred):
-        return self._grad_hess(y, raw_pred, self.scale(y, raw_pred))
+        self.last = self.scale(y, raw_pred)
+        return self._grad_hess(y, raw_pred, self.last)
+
+    def curves(self, raw, sigma, times):
+        z = (np.log(times)[None, :] - raw[:, None]) / sigma
+        return np.exp(-self.parts(z, np.zeros(z.shape, bool))[0])
 
     def transform(self, raw_pred):
         return raw_pred
@@ -137,17 +158,22 @@ class TwoHeads:
     name, integer_labels, n_classes = "cox2", False, 2
 
     def __init__(self, s: float = 0.5, blocks: int = 16) -> None:
-        self.s, self.blocks = s, blocks
+        self.s, self.blocks, self.starts = s, blocks, None
 
     def init_score(self, y, weight=None):
+        self.starts = None  # the clock belongs to the training rows; validation rows are scored with the same one
+        times, _, _, block, _ = self.prepare(y)
+        self.starts = np.array([times[block >= b][0] if (block >= b).any() else np.inf for b in range(self.blocks)])
         return np.zeros(2)
 
     def prepare(self, y):
         """Time groups, events per time, and the block and value of a(t) at every time."""
         times, group = np.unique(np.abs(y), return_inverse=True)
         d = np.bincount(group[y > 0], minlength=len(times)).astype(float)
-        q = (np.cumsum(d) - d / 2) / d.sum()
-        block = np.minimum((q * self.blocks).astype(int), self.blocks - 1)
+        if self.starts is None:
+            block = np.minimum(((np.cumsum(d) - d / 2) / d.sum() * self.blocks).astype(int), self.blocks - 1)
+        else:
+            block = np.maximum(np.searchsorted(self.starts, times, side="right") - 1, 0)
         return times, group, d, block, self.s * np.sqrt(12) * ((np.arange(self.blocks) + 0.5) / self.blocks - 0.5)
 
     def _hazards(self, y, raw):
@@ -211,7 +237,7 @@ class Frailty(CoxMM):
     def __init__(self, theta: float | None = None, every: int = 10) -> None:
         super().__init__()
         self.fixed, self.every = theta, every
-        self.theta, self.calls = theta or 0.0, 0
+        self.theta, self.calls, self.history = theta or 0.0, 0, []  # history: theta of every round
 
     def hazard(self, y, raw, theta, steps=30):
         """Cumulative baseline hazard at every row's own time, by EM from Breslow's estimate; and the log likelihood."""
@@ -240,6 +266,7 @@ class Frailty(CoxMM):
         if self.fixed is None and self.calls % self.every == 0:
             self.theta = max(self.GRID, key=lambda t: self.hazard(y, raw_pred, t)[2])
         self.calls += 1
+        self.history.append(self.theta)
         own, factor, *_, shift = self.hazard(y, raw_pred, self.theta)
         expected = own * np.exp(np.maximum(raw_pred - shift, -300)) * factor
         return expected - (y > 0), np.maximum(expected, 1e-12)
@@ -254,7 +281,7 @@ class Frailty(CoxMM):
         return np.exp(-own) if not self.theta else (1 + self.theta * own) ** (-1 / self.theta)
 
 
-class Offset(BaseObjective):
+class Offset(Stateful):
     """Any loss started from a known score per row, such as a published formula or a penalised linear model.
 
     ``known`` maps the number of rows to that score, because an objective sees only targets and scores."""
@@ -300,7 +327,7 @@ class Cure:
         p = np.clip(1 - never, 0.02, 0.98)
         return np.array([np.log(p / (1 - p)), 0.0])
 
-    def latent(self, y, raw, steps=50):
+    def latent(self, y, raw, steps=300):
         times, group = np.unique(np.abs(y), return_inverse=True)
         event = y > 0
         d = np.bincount(group[event], minlength=len(times)).astype(float)
@@ -315,7 +342,7 @@ class Cure:
             own = np.cumsum(jump)[group] * risk
             s = np.exp(-own)
             new = np.where(event, 1.0, np.where(after, 0.0, p * s / (1 - p + p * s)))
-            done = np.abs(new - q).max() < 1e-6
+            done = np.abs(new - q).max() < 1e-5
             q = new
             if done:
                 break
@@ -330,10 +357,10 @@ class Cure:
         return np.column_stack([p - q, e - (y > 0)]), np.column_stack([np.maximum(p * (1 - p), 1e-12), np.maximum(e, 1e-12)])
 
     def loss(self, y, raw):
-        return -self.latent(y, raw, 300)[3]
+        return -self.latent(y, raw)[3]
 
     def curves(self, y, train_raw, raw, times):
-        *_, at, cumulative, shift = self.latent(y, train_raw, 300)
+        *_, at, cumulative, shift = self.latent(y, train_raw)
         own = np.r_[0.0, cumulative][np.searchsorted(at, times, side="right")][None, :] * np.exp(raw[:, 1] - shift)[:, None]
         p = 0.5 * (1 + np.tanh(0.5 * raw[:, 0]))[:, None]
         return 1 - p + p * np.exp(-own) * (times < np.abs(y[y > 0]).max())

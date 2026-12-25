@@ -19,8 +19,11 @@ def kaplan_meier(y, at, censoring=False, left=False):
 
 
 def horizons(y, k=40):
-    """Times at which curves are compared: quantiles of the training event times, up to the 90th."""
-    return np.unique(np.quantile(y[y > 0], np.linspace(0.05, 0.9, k)))
+    """Times at which curves are compared: quantiles of the training event times up to the 90th, while at least a fifth
+    of the rows would still be uncensored (later rows would get weights above 5, or above 25 in Uno's C)."""
+    at = np.unique(np.quantile(y[y > 0], np.linspace(0.05, 0.9, k)))
+    seen = kaplan_meier(y, at, censoring=True) >= 0.2
+    return at[seen] if seen.sum() >= 5 else at[:5]
 
 
 def brier(ytr, y, curves, times):
@@ -36,16 +39,17 @@ def brier(ytr, y, curves, times):
 
 
 def uno(ytr, y, risk, tau):
-    """Uno's C up to ``tau``: a pair counts 1 / G(t)^2 of its earlier event, so that it does not depend on the censoring."""
+    """Uno's C up to ``tau``: a pair counts 1 / G(t)^2 of its earlier event, so that it does not depend on the censoring.
+    As in Harrell's C, a row censored at the time of an event outlived it."""
     t, e = np.abs(y), y > 0
-    use = e & (t < tau)
+    use = e & (t < tau) if np.isfinite(tau) else e
     w = np.where(use, 1 / np.maximum(kaplan_meier(ytr, t, censoring=True, left=True), 0.05) ** 2, 0.0)
     num = den = 0.0
     order = np.argsort(t)
     for start in range(0, len(order), 512):
         i = order[start:start + 512]
         i = i[w[i] > 0]
-        later = t[i, None] < t[None, :]
+        later = (t[i, None] < t[None, :]) | ((t[i, None] == t[None, :]) & ~e[None, :])
         den += float((w[i, None] * later).sum())
         num += float((w[i, None] * later * ((risk[i, None] > risk[None, :]) + 0.5 * (risk[i, None] == risk[None, :]))).sum())
     return num / den if den else np.nan
@@ -111,31 +115,63 @@ def law_strength(ytr, ftr, yva, fva, grid=(0, 1, 3, 10, 30, 100, 1000)):
     return best[1]
 
 
-def ph_curves(kind, ytr, ftr, yva, fva, fte, times):
-    """Curves of a risk score under proportional hazards. ``train``: Breslow on the training scores; ``slope``: the same with
-    scores rescaled on the validation rows; ``law``: rescaled, with a Weibull law mixed in; ``marginal``: rescaled, and a baseline that makes the mean curve of the
-    validation rows equal to Kaplan-Meier of all known rows."""
-    b = 1.0 if kind == "train" else slope(yva, fva)
-    if kind == "law":
-        c = law_strength(ytr, b * ftr, yva, b * fva)
-        return np.exp(-law_hazard(ytr, b * ftr, c, times)[None, :] * np.exp(b * fte)[:, None])
-    if kind != "marginal":
-        t, h = baseline_hazard(ytr, b * ftr)
-        at = np.r_[0.0, h][np.searchsorted(t, times, side="right")]
-        return np.exp(-at[None, :] * np.exp(b * fte)[:, None])
-    target = np.clip(kaplan_meier(np.r_[ytr, yva], times), 1e-4, 1 - 1e-9)
-    shift = float((b * fva).max())
-    r = np.exp(b * fva - shift)
-    low, high = np.full(len(times), -40.0), np.full(len(times), 40.0)
-    for _ in range(60):
-        mid = 0.5 * (low + high)
-        mean = np.exp(-np.exp(mid)[None, :] * r[:, None]).mean(0)
-        low, high = np.where(mean > target, mid, low), np.where(mean > target, high, mid)
-    return np.exp(-np.exp(0.5 * (low + high))[None, :] * np.exp(b * fte - shift)[:, None])
+def breslow_curves(ytr, ftr, f, times):
+    """Curves of a risk score under proportional hazards, with the baseline of the training scores."""
+    t, h = baseline_hazard(ytr, ftr)
+    at = np.r_[0.0, h][np.searchsorted(t, times, side="right")]
+    return np.exp(-np.minimum(at[None, :] * np.exp(np.minimum(f, 700.0))[:, None], 700.0))
 
 
-def evaluate(ytr, yva, yte, risk, curves, times):
-    out = dict(c=concordance_index(yte, risk), uno=uno(ytr, yte, risk, np.quantile(np.abs(ytr), 0.95)))
-    for k, v in curves.items():
-        out[f"ibs_{k}"] = brier(ytr, yte, v, times)
-    return out
+def law_curves(ytr, ftr, yva, fva, f, times):
+    """The same with scores rescaled on the validation rows and a Weibull law mixed into the baseline."""
+    b = slope(yva, fva)
+    c = law_strength(ytr, b * ftr, yva, b * fva)
+    return np.exp(-law_hazard(ytr, b * ftr, c, times)[None, :] * np.exp(b * f)[:, None])
+
+
+def grouped_nll(y, curves, times):
+    """Mean negative log likelihood of what is known of every row: the slice between two of ``times`` that holds its event,
+    or that it outlived them. A proper score of whole curves that needs no model of the censoring."""
+    t, e = np.abs(y), y > 0
+    s = np.c_[np.ones(len(curves)), curves, np.zeros(len(curves))]
+    n = np.arange(len(y))
+    k = np.searchsorted(times, t, side="left")  # an event lies in (times[k-1], times[k]]
+    past = np.searchsorted(times, t, side="right")  # and a censored row outlived the last time up to its own
+    late = k == len(times)
+    p = np.where(e & ~late, s[n, k] - s[n, np.minimum(k + 1, len(times))], s[n, np.where(late, len(times), past)])
+    return float(-np.log(np.maximum(p, 1e-5)).mean())
+
+
+def recalibrate(val, test, ytr, yva, times, prior=0.5):
+    """The same repair for the curves of every model, learned on the validation rows. Differences between rows (on the scale
+    log(-log S)) are multiplied by one factor, and one shift per time makes the mean curve equal Kaplan-Meier's of all known rows."""
+    target = np.clip(kaplan_meier(np.r_[ytr, yva], times), 1e-4, 1 - 1e-6)
+
+    def logs(s):
+        return np.log(np.clip(-np.log(np.clip(s, 1e-300, 1.0)), 1e-9, 700.0))
+
+    a = logs(val)
+    centre = a.mean(0)
+    a = a - centre
+
+    def curves(b, x=None):
+        low, high = np.full(len(times), -40.0), np.full(len(times), 40.0)
+        for _ in range(36):
+            mid = 0.5 * (low + high)
+            more = np.exp(-np.exp(np.minimum(mid + b * a, 7.0))).mean(0) > target
+            low, high = np.where(more, mid, low), np.where(more, high, mid)
+        return np.exp(-np.exp(np.minimum(0.5 * (low + high) + b * (a if x is None else x), 7.0)))
+
+    def loss(b):
+        return len(yva) * grouped_nll(yva, curves(b), times) + (b - 1) ** 2 / (2 * prior**2)
+
+    best = min(np.arange(0.1, 2.6, 0.2), key=loss)
+    best = min(np.arange(max(best - 0.16, 0.02), best + 0.17, 0.04), key=loss)
+    return curves(best, logs(test) - centre), float(best)
+
+
+def evaluate(ytr, yva, yte, risk, own, main, times):
+    """``ibs`` and ``nll`` score the recalibrated curves, ``ibs_own`` the model's own; ``_km`` is the curve without features."""
+    km = np.tile(kaplan_meier(np.r_[ytr, yva], times), (len(yte), 1))
+    return dict(c=concordance_index(yte, risk), uno=uno(ytr, yte, risk, times[-1]), ibs=brier(ytr, yte, main, times), nll=grouped_nll(yte, main, times),
+                ibs_own=brier(ytr, yte, own, times), ibs_km=brier(ytr, yte, km, times), nll_km=grouped_nll(yte, km, times))

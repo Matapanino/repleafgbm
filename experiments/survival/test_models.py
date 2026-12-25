@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
-from models import crossfit_ridge, fit_hazard
-from scoring import brier, kaplan_meier, law_hazard, uno, weibull_law
+from models import crossfit_ridge, fit_hazard, fit_repleaf, linear_design, ridge_cox
+from scoring import brier, grouped_nll, horizons, kaplan_meier, law_hazard, recalibrate, uno, weibull_law
 from smoke import table
 
 
@@ -35,16 +35,64 @@ def test_without_trees_the_hazard_model_is_cox_with_its_starting_score():
 
 def test_a_starting_score_never_saw_the_row_it_scores():
     X, cat, y = table(3, 400)
-    a = crossfit_ridge(X, cat, y, 300, 0)[0]
+    a, penalty = crossfit_ridge(X, cat, y, 300, 0)
     y2 = y.copy()
-    y2[5] = y2[5] * 3
-    b = crossfit_ridge(X, cat, y2, 300, 0)[0]
-    assert abs(a[5] - b[5]) < 0.05 and np.abs(a[:300] - b[:300]).max() > 0
+    y2[5] = y2[5] * 1.2
+    b, same = crossfit_ridge(X, cat, y2, 300, 0)
+    assert penalty == same and np.abs(a[:300] - b[:300]).max() > 1e-4
+    assert a[5] == pytest.approx(b[5], abs=1e-9)
+
+
+def test_uno_counts_rows_censored_at_the_time_of_an_event():
+    y = np.array([2.0, -2.0, 3.0, -4.0])
+    assert uno(y, y, np.array([1.0, 0.0, 0.5, 0.0]), 9.0) == 1.0
+    assert uno(y, y, np.array([0.0, 1.0, -0.5, -1.0]), 9.0) < 1.0
+
+
+def test_the_linear_model_never_raises_its_loss():
+    """The bound of Cox's loss holds near the present point only, so a full step can overshoot."""
+    from repleafgbm.core.survival import cox_deviance
+
+    Z = np.r_[1.0, 1.0, np.zeros(20)][:, None]
+    y = np.r_[1.0, -5.0, 2.0, 3.0, 4.0, np.full(17, -5.0)]
+    b = ridge_cox(Z, y, 1e-9)
+    around = [4 * cox_deviance(y, Z @ (b + d)) for d in (-0.01, 0.0, 0.01)]
+    assert around[1] < 4 * cox_deviance(y, 0 * y) and around[1] <= min(around[0], around[2]) + 1e-9
+
+
+def test_frequent_levels_and_missing_values_are_seen_by_the_linear_model():
+    r = np.random.default_rng(0)
+    x = np.where(r.random(2000) < 0.3, 180, r.integers(0, 200, 2000)).astype(float)
+    x[:100] = np.nan
+    Z = linear_design(x[:, None], [1], 2000)
+    for special in (x == 180, np.isnan(x)):
+        assert max(abs(np.corrcoef(Z[:, j], special)[0, 1]) for j in range(Z.shape[1])) > 0.999
+
+
+def test_recalibration_repairs_a_wrong_slope_and_a_wrong_baseline():
+    r = np.random.default_rng(1)
+    f = r.normal(size=6000)
+    t, c = r.exponential(size=6000) * np.exp(-f), r.exponential(3, 6000)
+    y = np.where(t <= c, t, -c)
+    at = horizons(y[:2000])
+    truth = np.exp(-at[None, :] * np.exp(f)[:, None])
+    for power, factor in ((2.5, 0.2), (0.6, 3.0), (1.0, 1.0)):
+        wrong = np.exp(-factor * at[None, :] ** 0.7 * np.exp(power * f)[:, None])
+        fixed, b = recalibrate(wrong[2000:4000], wrong[4000:], y[:2000], y[2000:4000], at)
+        assert b == pytest.approx(1 / power, rel=0.15)
+        assert np.abs(fixed - truth[4000:]).mean() < 0.02
+        assert grouped_nll(y[4000:], fixed, at) < grouped_nll(y[4000:], wrong[4000:], at) + 0.003
+
+
+def test_frailty_curves_use_the_theta_of_the_best_round():
+    X, cat, y = table(6, 500)
+    raw, info = fit_repleaf(dict(loss="frailty"), X, cat, y, 300, 100, 0)
+    model = info["objective"]
+    assert model.theta == model.history[info["rounds"] - 1] and len(model.history) >= info["rounds"]
 
 
 def test_the_linear_model_agrees_with_scikit_survival():
     pytest.importorskip("sksurv")
-    from models import linear_design, ridge_cox
     from sksurv.linear_model import CoxPHSurvivalAnalysis
 
     X, cat, y = table(4, 300)

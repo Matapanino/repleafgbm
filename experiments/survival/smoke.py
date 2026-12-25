@@ -10,12 +10,11 @@ ARMS = dict(
     mm_log_events=("repleaf", dict(loss="coxmm", log_leaf=True, min_events=5)), power=("repleaf", dict(loss="coxmm", log_leaf=True, power=0.5)),
     aft=("repleaf", dict(loss="aft", noise="normal")), aft_extreme=("repleaf", dict(loss="aft", noise="extreme")),
     lines=("repleaf", dict(loss="coxmm", log_leaf=True, linear_steps=20)), two=("two_heads", dict(s=0.5, log_leaf=True)), cure=("two_heads", dict(loss="cure")),
-    frailty=("repleaf", dict(loss="frailty", log_leaf=True)), start=("repleaf", dict(loss="coxmm", log_leaf=True, start="ridge")),
-    start_frailty=("repleaf", dict(loss="frailty", log_leaf=True, start="ridge")),
+    frailty=("repleaf", dict(loss="frailty", log_leaf=True)), start_frailty=("repleaf", dict(loss="frailty", log_leaf=True, start="crossfit")),
     start_cv=("repleaf", dict(loss="coxmm", log_leaf=True, start="crossfit")), start_cv_seen=("repleaf", dict(loss="coxmm", log_leaf=True, start="crossfit", see_start=True)),
     odds=("repleaf", dict(loss="frailty", log_leaf=True, theta=1.0)), hazard=("hazard", {}), hazard_start=("hazard", dict(start="ridge")),
-    xgb_cox=("xgboost", dict(objective="survival:cox")), xgb_aft=("xgboost", dict(objective="survival:aft", aft_loss_distribution="normal", aft_loss_distribution_scale=1.0)),
-    cat=("catboost", {}), sk_gb=("sksurv", dict(kind="boosting")), sk_rsf=("sksurv", dict(kind="forest")))
+    xgb_cox=("xgboost", dict(objective="survival:cox")), xgb_aft=("pick", dict(family="xgboost", among=[dict(objective="survival:aft", min_child_weight=5, aft_loss_distribution="normal", aft_loss_distribution_scale=v) for v in (0.3, 0.5, 1.0, 2.0)])),
+    cat=("catboost", {}), sk_gb=("sksurv", dict(kind="boosting")), sk_rsf=("pick", dict(family="sksurv", among=[dict(kind="forest", min_samples_leaf=v) for v in (5, 15, 50)])))
 
 
 def table(seed, n):

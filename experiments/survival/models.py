@@ -1,4 +1,7 @@
-"""Every model of the comparison behind one call: ``fit(name, p, X, cat, y, ntr, nva, seed) -> risk and curves for the test rows``."""
+"""Every model of the comparison behind one call: ``run(family, p, X, cat, y, ntr, nva, seed) -> scores on the test rows``.
+
+A ``fit_*`` returns one score per row (or several) and a dict: ``rounds``; ``valid``, its own loss on the validation rows;
+``curves(rows, times)`` unless the scores are log relative risks under proportional hazards."""
 from __future__ import annotations
 
 import contextlib
@@ -16,7 +19,7 @@ from repleafgbm.backends import make_split_backend
 from repleafgbm.core.booster import BoosterParams
 from repleafgbm.core.leaf_models import ConstantLeafModel
 from repleafgbm.core.multiclass import MulticlassBooster
-from repleafgbm.core.survival import CoxPH, baseline_hazard, concordance_index, cox_deviance
+from repleafgbm.core.survival import CoxPH, concordance_index, cox_deviance
 
 ROUNDS, PATIENCE = 2000, 50
 
@@ -66,7 +69,7 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     kw = {k: p.pop(k) for k in ("power", "diagonal", "noise", "sigma", "theta") if k in p}
     objective = inner = dict(cox=CoxPH, coxmm=CoxMM, aft=AFT, frailty=Frailty)[loss](**kw)
     if loss == "aft":
-        metric = make_metric(lambda a, b: objective.loss(a, b, objective.scale(a, b)) / len(a), "aft_nll")
+        metric = make_metric(lambda a, b: objective.loss(a, b, objective.scale(a, b)) / len(a), "aft_nll")  # sigma of the training rows is too small
     elif loss == "frailty":
         metric = make_metric(objective.loss, "frailty_nll")
     else:
@@ -74,8 +77,8 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     offset = np.zeros(len(y))
     see_start = p.pop("see_start", False)
     if start:
-        assert ntr != nva and loss != "aft"
-        offset = fit_ridge({}, X, cat, y, ntr, nva, seed)[0] if start == "ridge" else crossfit_ridge(X, cat, y, ntr, seed)[0]
+        assert ntr != nva and loss != "aft" and start == "crossfit"
+        offset = crossfit_ridge(X, cat, y, ntr, seed)[0]
         known = {ntr: offset[:ntr], nva: offset[ntr:ntr + nva]}
         objective, score = Offset(inner, known), metric
         metric = make_metric(lambda a, b: score(a, b + known[len(a)]), "offset_loss")
@@ -86,23 +89,37 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     with plugged(log_leaf, m):
         est.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
     raw = est._predict_raw(F) + offset
-    info = dict(rounds=est.best_iteration_, objective=inner)
+    info = dict(rounds=est.best_iteration_, objective=inner, valid=est.best_score_)
     if loss == "frailty":
-        info["theta"] = inner.theta
-    return (-raw if loss == "aft" else raw), info
+        info["theta"] = inner.theta = inner.history[est.best_iteration_ - 1]
+        info["curves"] = lambda rows, at: inner.curves(y[:ntr], raw[:ntr], raw[rows], at)
+    if loss == "aft":
+        sigma = info["sigma"] = inner.scale(y[:ntr], raw[:ntr])
+        info["curves"] = lambda rows, at: inner.curves(raw[rows], sigma, at)
+        return -raw, info
+    return raw, info
 
 
 def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     p = {**TREE, **p}
     model = Cure() if p.pop("loss", None) == "cure" else TwoHeads(p.pop("s", 0.5))
-    leaf = (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.pop("l2_leaf", 1.0))
+    leaf = (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.get("l2_leaf", 1.0))
+    if isinstance(model, Cure):
+        leaf.columns = (1,)
     p.pop("leaf_model")
     F = frame(X, cat)
     train = RepLeafDataset(F.iloc[:ntr], y[:ntr])
     valid = RepLeafDataset(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva], metadata=train.metadata)
     b = MulticlassBooster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), model)
     b.fit(train, None, leaf, eval_sets=[("valid_0", valid)], eval_metric=make_metric(lambda a, r: model.loss(a, r) / (a > 0).sum(), "cox2"))
-    return b.predict_raw(RepLeafDataset(F, metadata=train.metadata).get_raw_features(), None), dict(rounds=b.best_iteration_, model=model)
+    raw = b.predict_raw(RepLeafDataset(F, metadata=train.metadata).get_raw_features(), None)
+
+    def curves(rows, at):
+        if isinstance(model, Cure):
+            return model.curves(y[:ntr], raw[:ntr], raw[rows], at)
+        return two_head_curves(y[:ntr], raw[:ntr], raw[rows], model, at)
+
+    return raw, dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
 
 
 def fit_xgboost(p, X, cat, y, ntr, nva, seed):
@@ -110,7 +127,7 @@ def fit_xgboost(p, X, cat, y, ntr, nva, seed):
 
     F = frame(X, cat)
     for c in F.columns[np.asarray(cat, bool)]:
-        F[c] = F[c].astype("category")
+        F[c] = pd.Categorical(F[c], categories=sorted(F[c].iloc[:ntr].dropna().unique()))
     p = dict(p)
     loss = p.pop("objective")
     q = dict(eta=0.05, max_depth=3, subsample=0.8, colsample_bytree=0.8, seed=seed, nthread=1, tree_method="hist", objective=loss, max_cat_to_onehot=8, **p)
@@ -129,7 +146,12 @@ def fit_xgboost(p, X, cat, y, ntr, nva, seed):
         q["eval_metric"] = "aft-nloglik"
     b = xgb.train(q, d[0], ROUNDS, evals=[(d[1], "v")], early_stopping_rounds=PATIENCE, verbose_eval=False)
     raw = b.predict(d[2], output_margin=True, iteration_range=(0, b.best_iteration + 1)).astype(float)
-    return (raw if loss == "survival:cox" else -raw), dict(rounds=b.best_iteration + 1)
+    info = dict(rounds=b.best_iteration + 1, valid=b.best_score)
+    if loss == "survival:cox":
+        return raw, info
+    law = AFT(q.get("aft_loss_distribution", "normal"))
+    sigma = law.scale(y[:ntr], raw[:ntr])
+    return -raw, dict(info, curves=lambda rows, at: law.curves(raw[rows], sigma, at))
 
 
 def fit_catboost(p, X, cat, y, ntr, nva, seed):
@@ -139,31 +161,42 @@ def fit_catboost(p, X, cat, y, ntr, nva, seed):
     names = [f"f{j}" for j in np.flatnonzero(cat)]
     m = CatBoostRegressor(**{**dict(loss_function="Cox", eval_metric="Cox", iterations=ROUNDS, learning_rate=0.05, depth=4, random_seed=seed, thread_count=1, verbose=False, allow_writing_files=False), **p})
     m.fit(Pool(F.iloc[:ntr], y[:ntr], cat_features=names), eval_set=Pool(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva], cat_features=names), early_stopping_rounds=PATIENCE)
-    return m.predict(F, prediction_type="RawFormulaVal"), dict(rounds=m.tree_count_)
+    return m.predict(F, prediction_type="RawFormulaVal"), dict(rounds=m.tree_count_, valid=next(iter(m.get_best_score()["validation"].values())))
 
 
 def ridge_cox(Z, y, lam, start=None):
-    """Penalised linear Cox by Newton steps on the bound ``Z' E Z``, which can never raise the loss."""
+    """Penalised linear Cox by Newton steps on the bound ``Z' E Z``, halved while they raise the loss."""
     b = np.zeros(Z.shape[1]) if start is None else start.copy()
-    loss = CoxMM()
+    loss, events = CoxMM(), (y > 0).sum()
+
+    def value(b):
+        return events * cox_deviance(y, Z @ b) + 0.5 * lam * b @ b
+
+    now = value(b)
     for _ in range(200):
         g, h = loss.grad_hess(y, Z @ b)
         c = h @ Z / h.sum()
         step = np.linalg.solve((Z * h[:, None]).T @ Z - h.sum() * np.outer(c, c) + lam * np.eye(len(b)), Z.T @ g + lam * b)
-        b -= step
+        new = value(b - step)
+        while new > now + 1e-9 and np.abs(step).max() > 1e-6:
+            step = step / 2
+            new = value(b - step)
+        b, now = b - step, new
         if np.abs(step).max() < 1e-6:
             break
     return b
 
 
 def linear_design(X, cat, ntr):
-    """Standardised columns with medians for missing values, their flags, and one column per level."""
+    """Standardised columns: medians for missing values and their flags; the 50 most frequent levels, the rest, and missing."""
     cols = []
     for j in range(X.shape[1]):
         x = X[:, j]
         if cat[j]:
-            for v in np.unique(x[:ntr][~np.isnan(x[:ntr])])[:50]:
-                cols.append((x == v).astype(float))
+            level, count = np.unique(x[:ntr][~np.isnan(x[:ntr])], return_counts=True)
+            level = level[np.argsort(-count, kind="stable")[:50]]
+            cols += [(x == v).astype(float) for v in level]
+            cols += [(~np.isnan(x) & ~np.isin(x, level)).astype(float), np.isnan(x).astype(float)]
             continue
         known = x[:ntr][~np.isnan(x[:ntr])]
         cols.append(np.where(np.isnan(x), np.median(known) if len(known) else 0.0, x))
@@ -235,7 +268,8 @@ def fit_hazard(p, X, cat, y, ntr, nva, seed):
     f0 = crossfit_ridge(X, cat, y, ntr, seed)[0] if start == "ridge" else np.zeros(len(y))
     f0 = f0 * (S.slope(y[:ntr], f0[:ntr]) if start == "ridge" else 1.0)
     ytr = y[:ntr]
-    times, cumulative = baseline_hazard(ytr, f0[:ntr])
+    times = np.unique(ytr[ytr > 0])
+    cumulative = S.law_hazard(ytr, f0[:ntr], 0, times)  # Breslow's: the slices count tied rows as at risk together
     edges = np.unique(np.quantile(ytr[ytr > 0], np.linspace(0, 1, slices + 1)[1:-1]))
     cut = np.r_[edges, np.inf]
 
@@ -259,7 +293,7 @@ def fit_hazard(p, X, cat, y, ntr, nva, seed):
     loss = HazardLoss(exposure)
     train = RepLeafDataset(*parts[0])
     valid = RepLeafDataset(*parts[1], metadata=train.metadata)
-    b = booster_module.Booster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **{k: v for k, v in p.items() if k != "l2_leaf"}), loss)
+    b = booster_module.Booster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), loss)
     b.fit(train, None, leaf(l2=p.get("l2_leaf", 1.0)), eval_sets=[("valid_0", valid)], eval_metric=make_metric(loss.loss, "hazard"))
     raw = np.column_stack([b.predict_raw(RepLeafDataset(F.assign(slice=float(k)), metadata=train.metadata).get_raw_features(), None) for k in range(len(cut))])
 
@@ -272,7 +306,7 @@ def fit_hazard(p, X, cat, y, ntr, nva, seed):
             total += np.exp(f0[rows] + raw[rows, k])[:, None] * step[None, :]
         return np.exp(-total)
 
-    return raw, dict(rounds=b.best_iteration_, curves=curves)
+    return raw, dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
 
 
 def fit_ridge(p, X, cat, y, ntr, nva, seed):
@@ -282,26 +316,45 @@ def fit_ridge(p, X, cat, y, ntr, nva, seed):
         v = cox_deviance(y[ntr:ntr + nva], Z[ntr:ntr + nva] @ b)
         if best is None or v < best[0]:
             best = (v, lam, b)
-    return Z @ best[2], dict(rounds=best[1])
+    return Z @ best[2], dict(rounds=best[1], valid=best[0])
 
 
 def fit_sksurv(p, X, cat, y, ntr, nva, seed):
-    """scikit-survival's boosted Cox trees (rounds chosen on the validation rows, like everyone else) or survival forest."""
+    """scikit-survival's boosted Cox trees (rounds chosen on the validation rows, like everyone else) or survival forest.
+
+    A boosted leaf holds a mean residual (O - E) / n where the others divide by the Hessian, about E: the learning rate is
+    raised by rows / events to make the steps alike. The forest works on 200 distinct times to bound its memory."""
     from sksurv.ensemble import GradientBoostingSurvivalAnalysis, RandomSurvivalForest
 
     p = dict(p)
     kind = p.pop("kind")
-    Z = linear_design(X, cat, ntr)
-    target = np.array([(v > 0, abs(v)) for v in y[:ntr]], dtype=[("event", bool), ("time", float)])
+    Z, ytr, rows = linear_design(X, cat, ntr), y[:ntr], slice(ntr, ntr + nva)
+    t = np.abs(ytr)
     if kind == "forest":
-        m = RandomSurvivalForest(**{**dict(n_estimators=300, min_samples_leaf=15, max_features="sqrt", n_jobs=1, random_state=seed, low_memory=False), **p}).fit(Z[:ntr], target)
-        return m.predict(Z), dict(rounds=300, curves=lambda rows, at: step_curves(m, Z[rows], at))
-    m = GradientBoostingSurvivalAnalysis(**{**dict(learning_rate=0.05, max_depth=3, subsample=0.8, max_features=0.8, n_estimators=600, random_state=seed), **p}).fit(Z[:ntr], target)
-    loss = [cox_deviance(y[ntr:ntr + nva], f) for f in m.staged_predict(Z[ntr:ntr + nva])]
-    best = int(np.argmin(loss))
-    for i, f in enumerate(m.staged_predict(Z)):
-        if i == best:
-            return np.asarray(f, float), dict(rounds=best + 1)
+        grid = np.unique(np.quantile(t, np.linspace(0, 1, 201), method="higher"))
+        t = grid[np.searchsorted(grid, t)]
+    target = np.array([(v > 0, u) for v, u in zip(ytr, t)], dtype=[("event", bool), ("time", float)])
+    if kind == "forest":
+        m = RandomSurvivalForest(**{**dict(n_estimators=300, min_samples_leaf=15, max_features="sqrt", n_jobs=1, random_state=seed), **p}).fit(Z[:ntr], target)
+        curves = lambda r, at: step_curves(m, Z[r], at)  # noqa: E731
+        at = S.horizons(ytr)
+        return np.log(np.maximum(m.predict(Z), 1e-12)), dict(rounds=300, curves=curves, valid=S.grouped_nll(y[rows], curves(rows, at), at), either=True)
+    rate = min(1.0, 0.05 * ntr / (ytr > 0).sum())
+    m = GradientBoostingSurvivalAnalysis(**{**dict(learning_rate=rate, max_depth=3, subsample=0.8, max_features=0.8, n_estimators=ROUNDS, random_state=seed), **p})
+    best = [np.inf, 0]
+
+    def stop(i, model, scope):  # early stopping with patience, as everywhere else
+        if i == 0:
+            stop.f = np.zeros(nva)
+        stop.f += model.learning_rate * model.estimators_[i, 0].predict(Z[rows].astype(np.float32))
+        loss = cox_deviance(y[rows], stop.f)
+        if loss < best[0]:
+            best[:] = [loss, i]
+        return i - best[1] >= PATIENCE
+
+    m.fit(Z[:ntr], target, monitor=stop)
+    raw = sum(m.learning_rate * e[0].predict(Z.astype(np.float32)) for e in m.estimators_[:best[1] + 1])
+    return raw, dict(rounds=best[1] + 1, valid=best[0])
 
 
 def step_curves(m, Z, at):
@@ -309,33 +362,37 @@ def step_curves(m, Z, at):
     return np.c_[np.ones(len(s)), s][:, np.searchsorted(m.unique_times_, at, side="right")]
 
 
-MODELS = dict(sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge)
+def fit_pick(p, X, cat, y, ntr, nva, seed):
+    """The best of several settings of one family by its own loss on the validation rows."""
+    fits = [MODELS[p["family"]](q, X, cat, y, ntr, nva, seed) for q in p["among"]]
+    best = int(np.argmin([info["valid"] for _, info in fits]))
+    return fits[best][0], dict(fits[best][1], picked=best)
+
+
+MODELS = dict(sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):
-    """All scores of one model on one split."""
+    """All scores of one model on one split. Times are divided by their median, because XGBoost's AFT starts near time 1."""
+    y = y / np.median(np.abs(y[:ntr]))
     raw, info = MODELS[family](p, X, cat, y, ntr, nva, seed)
-    tr, va, te = slice(0, ntr), slice(ntr, ntr + nva), slice(ntr + nva, None)
+    if not np.isfinite(raw).all():
+        raise FloatingPointError("scores are not finite")
+    tr, va, te = np.arange(ntr), np.arange(ntr, ntr + nva), np.arange(ntr + nva, len(y))
     times = S.horizons(y[tr])
-    if family == "hazard":
-        everyone = info["curves"](np.arange(ntr), times).mean(0)
-        own = info["curves"](np.arange(ntr + nva, len(y)), times)
-        risk, curves = expected_rank(own, times, everyone), dict(own=own)
-    elif family == "two_heads":
-        m = info["model"]
-        own = [m.curves(y[tr], raw[tr], raw[r], times) if isinstance(m, Cure) else two_head_curves(y[tr], raw[tr], raw[r], m, times) for r in (tr, te)]
-        risk, curves = expected_rank(own[1], times, own[0].mean(0)), dict(own=own[1])
-    else:
-        risk = raw[te]
-        curves = {} if "theta" not in info else dict(frailty=info["objective"].curves(y[tr], raw[tr], raw[te], times))
-        if "curves" in info:
-            curves["own"] = info["curves"](np.arange(ntr + nva, len(y)), times)
-        curves |= {k: S.ph_curves(k, y[tr], raw[tr], y[va], raw[va], raw[te], times) for k in ("train", "slope", "law", "marginal")}
-    out = S.evaluate(y[tr], y[va], y[te], risk, curves, times)
-    if family not in ("two_heads", "hazard"):
-        out["deviance"] = cox_deviance(y[te], S.slope(y[va], raw[va]) * raw[te])
-        out["slope"] = S.slope(y[va], raw[va])
-    return {**out, "rounds": info["rounds"], **({"theta": info["theta"]} if "theta" in info else {})}
+    ph = "curves" not in info
+    curves = info.get("curves", lambda rows, at: S.breslow_curves(y[tr], raw[tr], raw[rows], at))
+    own = curves(te, times)
+    main, b = S.recalibrate(curves(va, times), own, y[tr], y[va], times)
+    risk = raw[te] if raw.ndim == 1 else None
+    if raw.ndim > 1 or info.get("either"):  # curves that cross have no single score
+        everyone = curves(tr, times).mean(0)
+        if risk is None or concordance_index(y[va], expected_rank(curves(va, times), times, everyone)) > concordance_index(y[va], raw[va]):
+            risk = expected_rank(own, times, everyone)
+    out = S.evaluate(y[tr], y[va], y[te], risk, own, main, times)
+    if ph:
+        out["ibs_law"] = S.brier(y[tr], y[te], S.law_curves(y[tr], raw[tr], y[va], raw[va], raw[te], times), times)
+    return {**out, "slope": b, "valid": float(info["valid"]), "rounds": float(info["rounds"]), **{k: float(info[k]) for k in ("theta", "sigma", "picked") if k in info}}
 
 
 __all__ = ["MODELS", "concordance_index", "multiclass_module", "run"]

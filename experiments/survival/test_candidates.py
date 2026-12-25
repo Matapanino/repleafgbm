@@ -119,8 +119,7 @@ def test_cure_gradient_is_the_slope_of_its_likelihood():
 
     y, r = data(6, ties=False)
     raw, m = r.normal(size=(60, 2)), Cure()
-    p, q, own, *_ = m.latent(y, raw, 3000)
-    g = np.column_stack([p - q, q * own - (y > 0)])
+    g, _ = m.grad_hess(y, raw)
     for i in range(0, 60, 11):
         for k in (0, 1):
             d = np.zeros((60, 2))
@@ -149,3 +148,18 @@ def test_two_head_curves_fall_and_equal_cox_without_the_second_head():
     t, h = baseline_hazard(y, raw[:, 0])
     cox = np.exp(-np.r_[0.0, h][np.searchsorted(t, at, side="right")][None, :] * np.exp(raw[:, 0])[:, None])
     np.testing.assert_allclose(two_head_curves(y, raw, raw, TwoHeads(0.0), at), cox, atol=1e-10)
+
+
+def test_the_second_head_gets_newton_steps_and_the_first_exact_ones():
+    rows, g, h = [np.arange(4)], np.full((4, 2), 0.75), np.full((4, 2), 0.25)
+    first, second = LogLeaf(l2=1.0).fit_leaves_multiclass([rows, rows], g, h, None)
+    assert first.bias[0] < -1.5 and second.bias[0] == pytest.approx(-1.5)
+
+
+def test_the_clock_of_two_heads_is_learned_once():
+    m, y = TwoHeads(0.5, 16), np.arange(1.0, 101.0)
+    m.init_score(y)
+    train = m.prepare(y)[3]
+    late = m.prepare(y[50:])
+    np.testing.assert_array_equal(late[3], train[50:])
+    assert late[3][0] == 8
