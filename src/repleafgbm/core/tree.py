@@ -46,10 +46,10 @@ class Tree:
     gain: np.ndarray  # float64, split gain (feature importance); 0.0 for leaves
     #: Per-node categorical subset splits: ``left_categories[i]`` is the
     #: float64 array of ordinal codes routed left at node i, or None for
-    #: numerical threshold nodes (and leaves). Codes not in the set —
-    #: including categories never seen at fit time after NaN-mapping — go
-    #: right; missing values follow ``missing_left``. None for trees without
-    #: any categorical split.
+    #: numerical threshold nodes (and leaves). Codes not in the set go right;
+    #: missing values, and categories never seen at fit time (they become
+    #: NaN), follow ``missing_left``. None for trees without any categorical
+    #: split.
     left_categories: list | None = None
 
     @property
