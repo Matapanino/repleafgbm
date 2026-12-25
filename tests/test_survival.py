@@ -131,6 +131,23 @@ def test_concordance_needs_a_comparable_pair():
         concordance_index(encode_survival_target([False, False], [1.0, 2.0]), np.zeros(2))
 
 
+@pytest.mark.parametrize("ties", [True, False])
+def test_baseline_hazard_matches_direct_sums(ties):
+    y, f, w = _data(9, ties=ties)
+    w[[3, 8]] = 0.0
+    time, event = np.abs(y), (y > 0) & (w > 0)
+    times, total, want = np.unique(time[event]), 0.0, []
+    for t in times:
+        tied = event & (time == t)
+        d, risk = int(tied.sum()), (w * np.exp(f))[time >= t].sum()
+        tied_risk = (w * np.exp(f))[tied].sum()
+        total += sum(w[tied].mean() / (risk - k / d * tied_risk) for k in range(d))
+        want.append(total)
+    at, log_h = log_baseline_hazard(y, f, w)
+    np.testing.assert_array_equal(at, times)
+    np.testing.assert_allclose(np.exp(log_h), want, rtol=1e-12)
+
+
 def test_baseline_hazard_without_scores_is_the_tie_corrected_nelson_aalen():
     y = encode_survival_target([True, True, False, True], [1.0, 1.0, 2.0, 3.0])
     times, hazard = log_baseline_hazard(y, np.zeros(4))

@@ -26,12 +26,12 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   Case weights count inside the risk sets, not only as factors of the gradient. That is what
   `BaseObjective.weighted_grad_hess` is for: other losses keep the old rule, factor times
   gradient.
-- **The Hessian is the expected number of events of the row**, `E_i`, an upper bound of the
-  true diagonal. The loss is not a sum over rows, and the diagonal alone promises too large
-  steps when few rows are at risk.
+- **The Hessian is the diagonal of the true one**, as in XGBoost. The loss is not a sum over
+  rows, so the diagonal can promise too large steps where few rows are at risk. The expected
+  number of events of a row, `E_i`, is an upper bound that avoids this; see "Open".
 - **All risk sums are kept in logarithms.** Scores can be any distance apart, and rows that
   remain after a high score has left are still compared with each other.
-- **Leaves with next to no Hessian.** Rows that leave early have `E_i` near 0. A linear leaf
+- **Leaves with next to no Hessian.** Rows that leave early have a Hessian near 0. A linear leaf
   did not shrink its level, so a leaf of such rows moved by hundreds.
   `EmbeddedLinearLeafModel.small_hessians` shrinks the level as in a constant leaf
   ([math](../math.md)). It is on for censored times only; other losses are unchanged bit for bit.
@@ -54,4 +54,5 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 
 - Defaults (kind of leaf, number of leaves, rounds) are those of the other estimators. They are
   being compared on 30 public tables; 10 more are kept back for one final check.
-- Losses beyond Cox, and a correction of the curves, are compared in the same runs.
+- `E_i` as the Hessian, exact leaf values, losses beyond Cox, and a correction of the curves
+  are compared in the same runs.
