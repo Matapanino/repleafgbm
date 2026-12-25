@@ -4,10 +4,12 @@
 LOG = dict(loss="coxmm", log_leaf=True)
 ARMS = [
     ("log", "repleaf", LOG),
+    ("placebo", "repleaf", dict(LOG, shift=1000)),  # the same model with other random numbers
     # loss and leaf
     ("newton", "repleaf", dict(loss="cox")),
     ("mm", "repleaf", dict(loss="coxmm")),
     ("events5", "repleaf", dict(LOG, min_events=5)),
+    ("rows5", "repleaf", dict(LOG, min_samples_leaf=5, min_data_per_group=5)),  # control of events5, which also loosens the rule for categories
     ("prior5", "repleaf", dict(LOG, l2_leaf=5.0)),
     ("prior20", "repleaf", dict(LOG, l2_leaf=20.0)),
     ("power", "repleaf", dict(LOG, power=0.5)),
@@ -29,6 +31,7 @@ ARMS = [
     ("two_heads", "two_heads", dict(s=0.5, log_leaf=True)),
     ("cure", "two_heads", dict(loss="cure", log_leaf=True)),
     ("hazard", "hazard", {}),
+    ("hazard1", "hazard", dict(slices=1)),  # control of hazard: the same loss, nothing changes with time
     ("hazard_start", "hazard", dict(start="ridge")),
     # models of the time itself
     ("aft_normal", "repleaf", dict(loss="aft", noise="normal")),

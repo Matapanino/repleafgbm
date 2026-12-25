@@ -65,7 +65,7 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     """One score per row. ``loss``: cox, coxmm, aft; every other key is a parameter of the library or of the loss."""
     p = {**TREE, **p}
     loss, log_leaf, m = p.pop("loss"), p.pop("log_leaf", False), p.pop("min_events", 0)
-    start = p.pop("start", None)
+    start, shift = p.pop("start", None), p.pop("shift", 0)
     kw = {k: p.pop(k) for k in ("power", "diagonal", "noise", "sigma", "theta") if k in p}
     objective = inner = dict(cox=CoxPH, coxmm=CoxMM, aft=AFT, frailty=Frailty)[loss](**kw)
     if loss == "aft":
@@ -84,8 +84,10 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
         metric = make_metric(lambda a, b: score(a, b + known[len(a)]), "offset_loss")
     if m:
         p["min_samples_leaf"], p["min_data_per_group"] = m, max(m, 5)
+    if all(cat):
+        p["leaf_model"] = "constant"  # as the library advises: linear leaves need a numerical column
     F = frame(X, cat).assign(**({"start": offset} if see_start else {}))
-    est = RepLeafRegressor(objective=objective, eval_metric=metric, n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p)
+    est = RepLeafRegressor(objective=objective, eval_metric=metric, n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed + shift, **p)
     with plugged(log_leaf, m):
         est.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
     raw = est._predict_raw(F) + offset
@@ -291,6 +293,8 @@ def fit_hazard(p, X, cat, y, ntr, nva, seed):
         exposure[len(i)] = e
         parts.append((F.iloc[rows[i]].assign(slice=k.astype(float)).reset_index(drop=True), event.astype(float)))
     loss = HazardLoss(exposure)
+    for limit in ("min_samples_leaf", "min_data_per_group"):  # given in people, counted in slices
+        p[limit] = round(p[limit] * len(parts[0][0]) / ntr)
     train = RepLeafDataset(*parts[0])
     valid = RepLeafDataset(*parts[1], metadata=train.metadata)
     b = booster_module.Booster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), loss)

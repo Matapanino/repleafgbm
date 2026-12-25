@@ -43,7 +43,9 @@ def cell(job):
         ix, ntr, nva = one_split(y, seed, fold)
         try:
             s = run(family, params, X[ix], cat, y[ix], ntr, nva, seed * 10 + fold)
-        except Exception:  # noqa: BLE001 - a model that cannot be fitted is scored as the curve without features
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:  # noqa: BLE001 - also a panic in Rust: a model that cannot be fitted is scored as the curve without features
             from scoring import evaluate, horizons, kaplan_meier
 
             yy = y[ix] / np.median(np.abs(y[ix][:ntr]))
@@ -72,9 +74,18 @@ def run_all(data, units, arms, budget, workers=4, parent=None, work=WORK):
     ex = ProcessPoolExecutor(workers)
     with path.open("a") as fh:
         while live or (jobs and time.time() - start < budget):
-            while jobs and len(live) < workers and time.time() - start < budget:
+            # A job that was running when a worker died is repeated alone, so that it cannot take others with it.
+            while jobs and len(live) < (1 if lost.get(jobs[-1][1:4]) else workers) and time.time() - start < budget:
                 job = jobs.pop()
-                live[ex.submit(cell, job)] = job
+                try:
+                    live[ex.submit(cell, job)] = job
+                except BrokenProcessPool:  # found broken before anything ran in it
+                    jobs.append(job)
+                    if not live:
+                        ex = ProcessPoolExecutor(workers)
+                    break
+            if not live:
+                continue
             f = next(as_completed(live))
             job = live.pop(f)
             try:

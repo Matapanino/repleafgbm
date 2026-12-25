@@ -16,7 +16,7 @@ from push import ACCOUNT, OUTPUTS, config_sha, library_zip, sha  # noqa: E402
 DATA = f"{ACCOUNT}/repleaf-survival-dev"
 CODE = ("bench.py", "models.py", "candidates.py", "scoring.py")
 TEMPLATE = '''import base64, glob, gzip, io, json, os, pathlib, subprocess, sys, warnings, zipfile
-for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):  # read once, when numpy is imported; one thread per worker
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "RAYON_NUM_THREADS"):  # read once, when numpy is imported; one thread per worker
     os.environ[v] = "1"
 os.environ["PYTHONWARNINGS"] = "ignore"
 warnings.filterwarnings("ignore")

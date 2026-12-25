@@ -30,9 +30,10 @@ def compare(d, base):
     return pd.concat(out).set_index("arm", append=True).swaplevel()
 
 
-def p_value(x):
+def p_better(x):
+    """One-sided signed-rank test that ``x`` (negative = better) lies below zero."""
     x = x[x != 0]
-    return wilcoxon(x).pvalue if len(x) > 5 else 1.0
+    return wilcoxon(x, alternative="less").pvalue if len(x) > 5 else 0.5
 
 
 def summary(x):
@@ -40,29 +41,43 @@ def summary(x):
     out = {}
     for arm, g in x.groupby(level=0):
         ci = np.percentile(g.dI.to_numpy()[r.integers(0, len(g), (4000, len(g)))].mean(1), [2.5, 97.5])
-        out[arm] = dict(dI=g.dI.mean(), lo=ci[0], hi=ci[1], median=g.dI.median(), better=(g.dI < 0).mean(), pI=p_value(g.dI),
-                        dC=g.dC.mean(), betterC=(g.dC > 0).mean(), pC=p_value(g.dC), dN=g.dN.mean(), dU=g.dU.mean())
+        out[arm] = dict(dI=g.dI.mean(), lo=ci[0], hi=ci[1], median=g.dI.median(), better=(g.dI < 0).mean(), pI=p_better(g.dI), pIworse=p_better(-g.dI),
+                        dC=g.dC.mean(), betterC=(g.dC > 0).mean(), pC=p_better(-g.dC), pCworse=p_better(g.dC), dN=g.dN.mean(), dU=g.dU.mean())
     return pd.DataFrame(out).T
 
 
 def passes(s, level):
-    return (s.dI < 0) & (s.dC > 0) & ((s.pI < level) | (s.pC < level))
+    return ((s.pI < level) & (s.pCworse >= 0.025)) | ((s.pC < level) & (s.pIworse >= 0.025))
+
+
+SECOND = dict(start_seen=["start"], start_frailty=["start"], hazard_start=["start", "hazard"], linear_leaf=["mm"], events5=["rows5"], hazard=["hazard1"])
+DIGITS = dict(dI=2, lo=2, hi=2, median=2, better=2, pI=4, pIworse=4, dC=2, betterC=2, pC=4, pCworse=4, dN=2, dU=2)
 
 
 if __name__ == "__main__":
-    pd.set_option("display.width", 220)
-    base = sys.argv[2] if len(sys.argv) > 2 else "log"
-    d = load(sys.argv[1:2])
-    print("failed fits by arm:", d.groupby("arm").failed.sum().loc[lambda v: v > 0].to_dict(), "of", int(d.groupby("arm").size().iloc[0]))
+    pd.set_option("display.width", 240)
+    pd.set_option("display.max_columns", 40)
+    d = load(sys.argv[1:])
+    base = "log"
+    f = d[d.failed].groupby(["arm", "table"]).size()
+    print("failed fits:", {f"{a} on {t}": int(n) for (a, t), n in f.items()}, "of", len(d))
     x = compare(d, base)
     events = d.groupby("table").events.first()
     small = x[x.index.get_level_values(1).map(events) < 500]
-    for name, part, level in (("all tables", x, 0.05), ("under 500 events", small, 0.01), ("500 events or more", x.drop(small.index), 0.01)):
+    for name, part, level in (("all tables", x, 0.025), ("under 500 events", small, 0.005), ("500 events or more (reported only)", x.drop(small.index), None)):
         s = summary(part)
-        s["goes on"] = passes(s, level)
+        if level:
+            s["goes on"] = passes(s, level)
+            for arm, others in SECOND.items():
+                for other in others:
+                    keep = part.index.get_level_values(1).unique()
+                    s.loc[arm, f"beats {other}"] = passes(summary(compare(d[d.arm.isin([arm, other]) & d.table.isin(keep)], other)), level).iloc[0]
         print(f"\n{name}: {part.index.get_level_values(1).nunique()} tables, against {base}")
-        print(s.sort_values("dI").round(dict(dI=2, lo=2, hi=2, median=2, better=2, pI=4, dC=2, betterC=2, pC=4, dN=2, dU=2)).to_string())
-    own = [a for a in d.arm.unique() if a not in RIVALS]
+        print(s.sort_values("dI").round(DIGITS).to_string(na_rep="", float_format=lambda v: f"{v:g}"))
     k = d[d.arm == base].groupby("table")[["ibs", "ibs_km", "c"]].mean()
     print("\nskill of the base over the curve without features, percent:", (100 * (1 - k.ibs / k.ibs_km)).round(1).to_dict())
-    print("own arms", len(own))
+    d["own"] = 100 * np.log(d.ibs_own / d.ibs)  # what the common repair changed: positive = the model's own curves were worse
+    d["cap"] = d.rounds >= 2000
+    d["no theta"] = (d.theta == 0).where(d.theta.notna())
+    print("\nabout the fits: rounds, share stopped by the limit of rounds, slope of the repair, own curves against repaired ones, share of theta = 0")
+    print(d.groupby("arm")[["rounds", "cap", "slope", "own", "no theta"]].mean().round(2).to_string(na_rep=""))

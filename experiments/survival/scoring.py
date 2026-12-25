@@ -160,7 +160,8 @@ def recalibrate(val, test, ytr, yva, times, prior=0.5):
             mid = 0.5 * (low + high)
             more = np.exp(-np.exp(np.minimum(mid + b * a, 7.0))).mean(0) > target
             low, high = np.where(more, mid, low), np.where(more, high, mid)
-        return np.exp(-np.exp(np.minimum(0.5 * (low + high) + b * (a if x is None else x), 7.0)))
+        s = np.exp(-np.exp(np.minimum(0.5 * (low + high) + b * (a if x is None else x), 7.0)))
+        return np.minimum.accumulate(s, axis=1)  # a factor on curves of different shapes can make one of them rise
 
     def loss(b):
         return len(yva) * grouped_nll(yva, curves(b), times) + (b - 1) ** 2 / (2 * prior**2)

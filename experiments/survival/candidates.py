@@ -49,7 +49,8 @@ class CoxMM(Stateful):
         observed = np.zeros(len(y))
         observed[s.rows] = omega
         expected = s.weight * s.risk * hazard
-        return expected - s.weight * observed, expected
+        # Rows censored before the first event have no gradient and no Hessian; a zero would turn a linear leaf's check into 0/0.
+        return expected - s.weight * observed, np.maximum(expected, 1e-12)
 
     def transform(self, raw_pred):
         return raw_pred
