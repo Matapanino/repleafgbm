@@ -1120,3 +1120,26 @@ x1: the 24 classification tables of the development set, splits 13 and 14. x2: t
 - **Question**: `shipped_level` against `shipped` on tables with a numeric column. It pays if the signed-rank test gives p < 0.05 and mean, median and both splits are below zero. Then a change of the default for the log loss is proposed with this report; the user decides.
 - `adaptive` (a gate chooses between linear and constant leaves) and its version with a shrunken level, and `constant`, are descriptive. In `adaptive_level` single surprising rows also no longer set the margin of the gate.
 - The switch is `EmbeddedLinearLeafModel.small_hessians`, off in the library except for censored times.
+
+### A second reading of the final comparison, written 2026-12-25 13:43 while it runs; no score has been collected or looked at
+
+An independent expert split the older results by how well the rival itself does. The lead of the recipe sits in *quiet* regression tables, those that tuned CatBoost predicts with less than 0.2 of the loss of a guess. Recomputed here on u1 (35 tables, `E_slow_refit` against `C_tuned_slow_refit`):
+
+| u1 tables | n | mean | median | better on |
+|---|---|---|---|---|
+| quiet regression | 6 | -10.1 [-20.5, -2.3] | -4.7 | 5 |
+| all others | 29 | -1.5 [-3.8, +0.7] | -0.7 | 17 |
+
+- **The rule above decides and does not change.** The second reading is printed by `verdict_final.py` next to it and can neither turn a failure into a win nor the other way round.
+- *Holds* if at least 8 of the 50 tables are quiet, their median is at most -3%, their mean and both splits are below zero, and at least 75% of them are better. The rival's loss draws the line, not ours.
+- The line at 0.2 was drawn after seeing u1, so u1 is no evidence for it. The 50 tables are.
+- With 8 or 9 such tables and differences from -28 to +13 this is a weak test. If it holds, the next goal is "clearly better on measurements, simulations and performance data", to be tested on fresh tables of that kind.
+
+### Two shapes, one race: closed without a new fit (2026-12-25 13:43)
+
+The same expert proposed to grow the recipe and `L_full_node` (leaf-wise) side by side and to switch only if validation is better by 2%. Replayed from finished runs:
+
+- i1 -2.0 (p 0.03), e1 -0.5 (p 0.02), and for a related pair f2 -1.0 (p 0.004) looked good. These were seen first.
+- The confirmation is v1 and v2, where both shapes ran with the final parts on 72 tables; margin fixed at 2% beforehand: **-0.69 [-2.1, +0.2], median 0, p 0.14**, better on 9 tables, worse on 3 (splice +10.4, vehicle +4.7). naval_propulsion_plant alone gives -33 on its own table; quiet regression -4.4 with one table better out of 9.
+- The expert's own kill rule (mean of the low-loss tables not below -3%) is met by one table only, so this is a remark about naval_propulsion_plant, not a part. Closed.
+

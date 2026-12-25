@@ -34,6 +34,13 @@ def main():
     s = v.sort_values()
     print("without the three best and the three worst tables:", round(f(s[3:-3].mean()), 2), "| per split", [round(f(g.mean()), 2) for _, g in x.groupby(level=1)])
     print("best", s.head(5).map(f).round(1).to_dict(), "worst", s.tail(5).map(f).round(1).to_dict())
+    task, rival = info.task.reindex(v.index), d[d.arm == RIVAL].groupby("dataset")
+    quiet = (task == "regression") & ((rival.test.mean() / rival.guess.mean()).reindex(v.index) < 0.2)
+    print("== SECOND READING, fixed 2026-12-25 13:43 before any score was seen: regression that CatBoost itself predicts well (loss below 0.2 of a guess)")
+    q = v[quiet]
+    held = len(q) >= 8 and f(q.median()) <= -3 and q.mean() < 0 and (q < 0).mean() >= 0.75 and all(m < 0 for m in x[x.index.get_level_values(0).isin(q.index)].groupby(level=1).mean())
+    print("  ", "HOLDS" if held else "does not hold", "|", len(q), "tables, mean", round(f(q.mean()), 2), "median", round(f(q.median()), 2), "better on", int((q < 0).sum()), q.map(f).round(1).to_dict())
+    print("   all others:", len(v) - len(q), "tables, mean", round(f(v[~quiet].mean()), 2), "median", round(f(v[~quiet].median()), 2), "better on", int((v[~quiet] < 0).sum()))
     print("== only descriptive")
     for a, b in (("E_slow", "C_half"), ("E_base", "C_best"), ("E_slow", "C_top5"), ("E_slow_refit", "E_slow"), ("C_half_refit", "C_half"), ("C_half", "C_best"), ("C_top5", "C_best")):
         V.line(f"{a} against {b}", t[a] - t[b])
