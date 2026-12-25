@@ -134,7 +134,9 @@ class LinearSteps:
         self._n_bins = [len(t) + 1 for t in self._thresholds]
         self._width = max(self._n_bins, default=0) + 1
         self._codes = self.codes(X_raw)
-        self._binned = np.ascontiguousarray(self._codes.T)
+        #: The same bins, one line per row, as the kernels expect them. A view: the Rust
+        #: kernel turns it back and so needs no copy either.
+        self._binned = self._codes.T
         m = len(self.features)
         #: Scores of all candidates, (2 * m, width): values first, then ranks.
         self._scores = np.zeros((2 * m, self._width), dtype=np.float64)

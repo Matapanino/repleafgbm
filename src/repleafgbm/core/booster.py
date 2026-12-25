@@ -206,6 +206,7 @@ class Booster:
             )
         finally:
             leaf_model.fit_backend = None
+            splitter.backend.release()  # ``split_backend_`` outlives the fit
 
     def fit_with_routes(
         self,

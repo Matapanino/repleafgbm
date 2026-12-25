@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from repleafgbm import RepLeafClassifier, RepLeafRegressor
+from repleafgbm.backends import make_split_backend
 from repleafgbm.core.linear_terms import LinearSteps, LinearTerms
 from repleafgbm.core.serialization import FORMAT_VERSION
 
@@ -424,3 +425,14 @@ def test_a_booster_pickled_before_lines_existed_still_predicts():
     expected = m.predict(X)
     del m.booster_.__dict__["linear_terms_"]
     np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict(X), expected)
+
+
+def test_the_bins_of_the_lines_are_held_once():
+    """Rows of bins for the kernel and columns of bins for the steps are one array."""
+    X, y = _data()
+    for name in ("numpy", "auto"):
+        steps = LinearSteps(X, np.arange(4), 5, 0.1, 1.0, backend=make_split_backend(name))
+        steps.step(0, -y, np.ones(len(y)), np.arange(600), LinearTerms())
+        assert np.shares_memory(steps._binned, steps._codes)
+        kernel_copy = getattr(steps._backend, "_binned_fmajor", None)
+        assert kernel_copy is None or np.shares_memory(kernel_copy, steps._codes)

@@ -12,7 +12,7 @@ import pytest
 from repleafgbm import RepLeafClassifier, RepLeafRegressor
 from repleafgbm.core.pair_growth import PairTreeGrower
 from repleafgbm.core.serialization import FORMAT_VERSION
-from repleafgbm.core.split_pairs import PairPool
+from repleafgbm.core.split_pairs import PairPool, SplitPairs
 from repleafgbm.core.splitter import Splitter
 from repleafgbm.core.tree import TreeGrower
 
@@ -189,3 +189,24 @@ def test_pool_keeps_the_useful_pairs_and_replaces_the_rest():
         np.testing.assert_array_equal(after.compute(X)[:, k], before.compute(X)[:, k])
     same = (after.compute(X) == before.compute(X)).all(axis=0)
     assert same.sum() <= 5
+
+
+def test_no_joined_matrix_is_alive_while_the_next_pairs_are_computed(monkeypatch):
+    """The pair values are the largest array of a fit; the last tree's matrices must be gone."""
+    pytest.importorskip("repleafgbm_native")
+    X, y = _product_data()
+    splitters, seen = [], []
+    init, compute = Splitter.__init__, SplitPairs.compute
+
+    def record(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        splitters.append(self)
+
+    def check(self, X_raw):
+        seen.append((splitters[0].binned.shape[1], splitters[0].backend._binned_fmajor))
+        return compute(self, X_raw)
+
+    monkeypatch.setattr(Splitter, "__init__", record)
+    monkeypatch.setattr(SplitPairs, "compute", check)
+    RepLeafRegressor(**{**KW, "n_estimators": 3}, split_pairs=1.0, split_backend="rust").fit(X, y)
+    assert seen == [(4, None)] * 3

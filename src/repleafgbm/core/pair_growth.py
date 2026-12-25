@@ -45,6 +45,8 @@ class PairTreeGrower:
         # Column sampling applies to raw features; the pool is random already.
         active = np.concatenate([raw, np.arange(n_raw, n_raw + len(pairs), dtype=np.int64)])
         tree, leaf_rows = self.grower.grow(grad, hess, rows, active)
+        # Before the next pairs are computed: together they would be the peak of the fit.
+        self.grower.splitter.drop_extra_columns()
 
         internal = tree.feature >= 0
         gain = np.bincount(
