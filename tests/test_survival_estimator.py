@@ -7,7 +7,8 @@ import pandas as pd
 import pytest
 
 from repleafgbm import RepLeafDataset, RepLeafRegressor, RepLeafSurvival
-from repleafgbm.core.survival import concordance_index
+from repleafgbm.core.metrics import make_metric
+from repleafgbm.core.survival import concordance_index, log_baseline_hazard
 
 
 def _table(n: int = 500, seed: int = 0):
@@ -172,3 +173,103 @@ def test_scores_far_from_zero_give_finite_curves():
     model.fit(X, np.where(event, time, -time))
     h = model.predict_cumulative_hazard_function(X)
     assert np.isfinite(h).all() and np.isfinite(model.predict(X)).all()
+
+
+@pytest.mark.parametrize("leaf_model", ["constant", "embedded_linear", "adaptive"])
+def test_rows_that_all_die_first_do_not_stop_the_learning_of_the_others(leaf_model):
+    """Such rows have next to no Hessian, so an unshrunken leaf would move by hundreds."""
+    rng = np.random.default_rng(0)
+    n = 40_000
+    X = pd.DataFrame({"first": np.arange(n) < 40, "b": rng.integers(0, 2, n)}).astype(float)
+    time = 2 + rng.exponential(size=n) * np.exp(-X.b.to_numpy())
+    time[:40] = 1.0
+    X.loc[X["first"] == 1, "b"] = 0.0
+    model = RepLeafSurvival(leaf_model=leaf_model, num_leaves=4, n_estimators=40).fit(X, time)
+    raw = model.predict(pd.DataFrame({"first": [0.0, 0.0, 1.0], "b": [0.0, 1.0, 0.0]}))
+    assert raw[1] - raw[0] == pytest.approx(1.0, abs=0.15)
+    assert raw[2] - raw[0] < 30
+
+
+def test_time_and_event_as_two_arguments_are_refused():
+    X, event, time = _table(80)
+    with pytest.raises(TypeError):
+        _model().fit(X, time, event)
+    model = _model().fit(X, np.where(event, time, -time))
+    with pytest.raises(TypeError):
+        model.score(X, time, event)
+    with pytest.warns(UserWarning, match="event"):
+        _model().fit(RepLeafDataset(X, time, event.astype(float)))
+
+
+def test_kinds_of_columns_people_have():
+    X, event, time = _table(80)
+    want = _model().fit(X, np.where(event, time, -time)).predict(X)
+    for flag in (pd.array(event, dtype="boolean"), event.astype(object)):
+        y = pd.DataFrame({"event": flag, "days": pd.array(time.astype(int), dtype="Int64")})
+        np.testing.assert_array_equal(_model().fit(X, y).predict(X), want)
+    gaps = event.astype(object)
+    gaps[3] = None
+    waited = pd.to_timedelta(time, unit="D")
+    for y, message in (
+        (pd.DataFrame({"event": pd.array(gaps, dtype="boolean"), "days": time}), "missing"),
+        (pd.DataFrame({"event": event, "days": waited}), "number"),
+        (pd.Series(waited), "number"),
+        (pd.DataFrame({"censored": ~event, "days": time}), "censored"),
+        (pd.DataFrame({"event": event, "days": time, "id": 1}), "id"),
+        (np.where(event, 1, -1), "flags"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            _model().fit(X, y)
+    with pytest.raises(ValueError, match="flags"):
+        _model().fit(RepLeafDataset(X, np.where(event, 1, -1)))
+    with pytest.raises(ValueError, match="signed"):
+        _model().fit(RepLeafDataset(X, _structured(event, time)))
+    with pytest.raises(ValueError, match="length|rows"):
+        _model().fit(X, _structured(event, time)).score(X, _structured(event, time)[1:])
+
+
+def test_metrics_must_fit_the_target():
+    X, event, time = _table(80)
+    y = np.where(event, time, -time)
+    with pytest.raises(ValueError, match="rmse"):
+        _model(eval_metric="rmse").fit(X, y, eval_set=[(X, y)])
+    with pytest.raises(ValueError, match="concordance"):
+        RepLeafRegressor(eval_metric="concordance").fit(X, time, eval_set=[(X, time)])
+    own = make_metric(lambda a, b: float(np.mean(b)), "own")
+    assert "own" in _model(eval_metric=own).fit(X, y, eval_set=[(X, y)]).evals_result_["valid_0"]
+
+
+@pytest.mark.parametrize("metric", ["cox_deviance", "concordance"])
+def test_weights_of_an_evaluation_set_count(metric):
+    X, event, time = _table(300)
+    y, weight = np.where(event, time, -time), np.r_[np.ones(60), np.zeros(40)]
+    train = RepLeafDataset(X[:200], y[:200])
+    held = RepLeafDataset(X[200:], y[200:], sample_weight=weight)
+    fewer = RepLeafDataset(X[200:260], y[200:260])
+    a, b = (
+        _model(eval_metric=metric).fit(train, eval_set=[e]).evals_result_["valid_0"][metric]
+        for e in (held, fewer)
+    )
+    np.testing.assert_allclose(a, b)
+
+
+def test_supervised_encoders_see_weights_once():
+    X, event, time = _table(200)
+    y = np.where(event, time, -time)
+    model = _model()
+    data = model._prepare_target(RepLeafDataset(X, y), is_train=True)
+    plain = model._pretrain_target(data)
+    np.testing.assert_allclose(model._pretrain_target(data, np.full(200, 7.0)), plain, atol=1e-12)
+    zero = model._pretrain_target(data, np.r_[0.0, np.ones(199)])
+    assert zero[0] == 0 and np.isfinite(zero).all()
+
+
+def test_the_baseline_uses_the_scores_the_training_saw():
+    """With target encoding, a training row's own outcome must stay out of its score."""
+    X, event, time = _table(400)
+    y = np.where(event, time, -time)
+    X["key"] = pd.Categorical(np.arange(400) % 100)
+    kw = dict(leaf_model="embedded_linear", encoder="target_encoding", min_samples_leaf=20)
+    model = _model(**kw).fit(X, y)
+    # A second look at the same rows encodes them with their own outcomes.
+    assert not np.allclose(log_baseline_hazard(y, model.predict(X))[1], model.log_baseline_hazard_)

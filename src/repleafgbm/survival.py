@@ -2,18 +2,51 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
 
 from repleafgbm.core.survival import (
-    baseline_hazard,
     checked_time,
     concordance_index,
     encode_survival_target,
+    log_baseline_hazard,
 )
 from repleafgbm.data import RepLeafDataset
 from repleafgbm.sklearn import BaseRepLeafModel
+from repleafgbm.utils.validation import as_sample_weight
+
+_FORMS = (
+    "Pass a DataFrame or a structured array with one bool column (True = the event happened) "
+    "and one numeric column (the time), or one signed time per row: "
+    "np.where(event, time, -time)"
+)
+
+
+def _column(name: Any, values: Any) -> np.ndarray:
+    """One column of the target as bool or float, or an error that says what is wrong with it."""
+    values = np.asarray(values)
+    if values.dtype.kind in "mM":
+        raise ValueError(
+            f"{name} holds dates or durations; convert it to a number first, "
+            "for example (end - start).dt.days"
+        )
+    if values.dtype == object:  # also what pandas makes of its nullable types
+        is_bool = [isinstance(v, (bool, np.bool_)) for v in values]
+        if any(is_bool) and not all(is_bool):
+            raise ValueError(f"{name} has missing values or mixes flags with other values")
+        try:
+            return values.astype(bool if any(is_bool) else np.float64)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} has missing or non-numeric values") from None
+    return values
+
+
+def _signed(y: np.ndarray) -> np.ndarray:
+    if y.dtype == bool or np.isin(y, (-1, 0, 1)).all():
+        raise ValueError(f"the target holds event flags but no times. {_FORMS}")
+    return y
 
 
 def _encode(y: Any) -> np.ndarray:
@@ -22,25 +55,28 @@ def _encode(y: Any) -> np.ndarray:
     Forms in which event flags and times could be swapped without an error are refused.
     """
     if hasattr(y, "columns"):  # a DataFrame
-        names = list(y.columns)
-        columns = {name: np.asarray(y[name]) for name in names}
+        names, frame = list(y.columns), True
     elif getattr(getattr(y, "dtype", None), "names", None):  # a structured array
-        columns = {name: y[name] for name in y.dtype.names}
+        names, frame = list(y.dtype.names), False
     else:
-        y = np.asarray(y)
+        y = _column("the target", y)
         if y.ndim != 1:
-            raise ValueError(
-                "it is not clear which column of y is the time and which the event; pass a "
-                "DataFrame or a structured array with one bool and one numeric column, or "
-                "one signed time per row (minus for censored rows)"
-            )
-        if y.dtype == bool or np.isin(y, (-1, 0, 1)).all():
-            raise ValueError("y looks like event flags; it must hold times")
-        return y.astype(np.float64)
+            raise ValueError(f"it is not clear which column is the time. {_FORMS}")
+        return _signed(y).astype(np.float64)
+    columns = {name: _column(f"column {name!r} of the target", y[name]) for name in names}
     flags = [k for k, v in columns.items() if v.dtype == bool]
     times = [k for k, v in columns.items() if np.issubdtype(v.dtype, np.number)]
-    if len(columns) != 2 or len(flags) != 1 or len(times) != 1:
-        raise ValueError("y must have exactly two columns: a bool one (event) and the time")
+    if len(names) != 2 or len(flags) != 1 or len(times) != 1:
+        found = ", ".join(f"{k!r} ({v.dtype})" for k, v in columns.items())
+        raise ValueError(
+            f"the target has the columns {found}. {_FORMS}. "
+            "Flags stored as numbers become bool by comparison, for example y['event'] == 1"
+        )
+    if frame and "cens" in str(flags[0]).lower():
+        raise ValueError(
+            f"it is not clear whether True in {flags[0]!r} means censored or not censored; "
+            "pass a column named 'event' that is True where the event happened"
+        )
     return encode_survival_target(columns[flags[0]], columns[times[0]])
 
 
@@ -49,7 +85,8 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     The model learns ``F(x)``, the log of a row's hazard relative to a common baseline, by
     Cox's partial likelihood with Efron's treatment of ties. After training, the baseline is
-    estimated from the training rows (Breslow's method), which gives survival curves.
+    estimated from the training rows (Breslow's estimate, with ties
+    treated as in the loss), which gives survival curves.
 
     The target ``y`` says for every row when it was last seen and whether the event happened
     then. It may be
@@ -67,6 +104,8 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     Attributes:
         event_times_: Distinct times at which training rows had the event.
+        log_baseline_hazard_: Log cumulative hazard of a row with score 0 at those times.
+        last_time_: End of the follow-up of the training rows.
 
     Example:
         >>> model = RepLeafSurvival(n_estimators=100, leaf_model="constant")
@@ -80,6 +119,21 @@ class RepLeafSurvival(BaseRepLeafModel):
     _multi_output = False
     _censored = True
 
+    def fit(
+        self,
+        X: Any,
+        y: Any | None = None,
+        *,
+        sample_weight: Any | None = None,
+        eval_set: list[RepLeafDataset | tuple] | None = None,
+    ) -> RepLeafSurvival:
+        """Fit on (X, y) or on a RepLeafDataset; the class describes the forms of ``y``.
+
+        ``sample_weight`` can be given by name only, so that ``fit(X, time, event)`` is an
+        error: time and event belong together in ``y``.
+        """
+        return super().fit(X, y, sample_weight=sample_weight, eval_set=eval_set)
+
     def _build_dataset(self, X: Any, y: Any | None) -> RepLeafDataset:
         return super()._build_dataset(X, None if y is None else _encode(y))
 
@@ -89,22 +143,39 @@ class RepLeafSurvival(BaseRepLeafModel):
         return super()._eval_tuple_to_dataset(item)
 
     def _prepare_target(self, dataset: RepLeafDataset, is_train: bool) -> RepLeafDataset:
+        y = dataset.y
+        if y is not None and (y.ndim != 1 or not np.issubdtype(y.dtype, np.number)):
+            raise ValueError(
+                "inside a RepLeafDataset the target is one signed time per row: "
+                "np.where(event, time, -time)"
+            )
         dataset = super()._prepare_target(dataset, is_train)
-        if dataset.y.ndim != 1:
-            raise ValueError("the target of a RepLeafDataset must be one signed time per row")
-        checked_time(dataset.y)
+        checked_time(_signed(dataset.y))
         if not (dataset.y > 0).any():
             raise ValueError("the target has no event; censored rows alone cannot be learned from")
         return dataset
 
+    def _resolve_sample_weight(
+        self, dataset: RepLeafDataset, sample_weight: Any | None
+    ) -> np.ndarray | None:
+        weight = super()._resolve_sample_weight(dataset, sample_weight)
+        if weight is not None and (dataset.y > 0).all() and set(np.unique(weight)) == {0.0, 1.0}:
+            warnings.warn(
+                "no row is censored and all weights are 0 or 1: were event flags passed as "
+                "weights? Rows of weight 0 are left out. Censored rows belong into the target "
+                "as np.where(event, time, -time)",
+                UserWarning,
+                stacklevel=3,
+            )
+        return weight
+
     def _after_boosting(self, dataset: RepLeafDataset) -> None:
         """Estimate the baseline from the training rows, with the rounds that prediction uses."""
-        raw, weight = self._predict_raw(dataset), dataset.sample_weight
+        weight = dataset.sample_weight
         used = slice(None) if weight is None else weight > 0
-        #: Scores are measured from the largest one, so that the baseline cannot underflow.
-        self.score_shift_ = float(raw[used].max())
-        self.event_times_, self.baseline_hazard_ = baseline_hazard(
-            dataset.y, raw - self.score_shift_, weight
+        #: Log cumulative hazard, at every one of ``event_times_``, of a row with score 0.
+        self.event_times_, self.log_baseline_hazard_ = log_baseline_hazard(
+            dataset.y, self._predict_raw(dataset), weight
         )
         self.last_time_ = float(np.abs(dataset.y[used]).max())
 
@@ -122,10 +193,9 @@ class RepLeafSurvival(BaseRepLeafModel):
         times = np.atleast_1d(np.asarray(self.event_times_ if times is None else times, float))
         if times.ndim != 1 or np.isnan(times).any():
             raise ValueError("times must be a list of numbers")
-        with np.errstate(divide="ignore"):
-            log_base = np.log(np.r_[0.0, self.baseline_hazard_])
+        log_base = np.r_[-np.inf, self.log_baseline_hazard_]
         at = log_base[np.searchsorted(self.event_times_, times, side="right")]
-        out = np.exp(np.minimum(at[None, :] + (raw - self.score_shift_)[:, None], 700.0))
+        out = np.exp(np.minimum(at[None, :] + raw[:, None], 700.0))
         out[:, times > self.last_time_] = np.nan
         return out
 
@@ -133,19 +203,20 @@ class RepLeafSurvival(BaseRepLeafModel):
         """Chance of no event up to each time; see :meth:`predict_cumulative_hazard_function`."""
         return np.exp(-self.predict_cumulative_hazard_function(X, times))
 
-    def score(self, X: Any, y: Any, sample_weight: Any | None = None) -> float:
+    def score(self, X: Any, y: Any, *, sample_weight: Any | None = None) -> float:
         """Harrell's concordance index of :meth:`predict`; 0.5 is no better than chance."""
+        if sample_weight is not None:
+            sample_weight = as_sample_weight(sample_weight, n_rows=len(y))
         return concordance_index(_encode(y), self.predict(X), sample_weight)
 
     def _extra_config(self) -> dict:
         return {
             "event_times_": self.event_times_.tolist(),
-            "baseline_hazard_": self.baseline_hazard_.tolist(),
-            "score_shift_": self.score_shift_,
+            "log_baseline_hazard_": self.log_baseline_hazard_.tolist(),
             "last_time_": self.last_time_,
         }
 
     def _restore_extra_config(self, config: dict) -> None:
         self.event_times_ = np.asarray(config["event_times_"], dtype=np.float64)
-        self.baseline_hazard_ = np.asarray(config["baseline_hazard_"], dtype=np.float64)
-        self.score_shift_, self.last_time_ = config["score_shift_"], config["last_time_"]
+        self.log_baseline_hazard_ = np.asarray(config["log_baseline_hazard_"], dtype=np.float64)
+        self.last_time_ = config["last_time_"]

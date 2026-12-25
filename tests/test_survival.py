@@ -7,10 +7,10 @@ import pytest
 
 from repleafgbm.core.survival import (
     CoxPH,
-    baseline_hazard,
     concordance_index,
     cox_deviance,
     encode_survival_target,
+    log_baseline_hazard,
 )
 
 
@@ -133,7 +133,8 @@ def test_concordance_needs_a_comparable_pair():
 
 def test_baseline_hazard_without_scores_is_the_tie_corrected_nelson_aalen():
     y = encode_survival_target([True, True, False, True], [1.0, 1.0, 2.0, 3.0])
-    times, hazard = baseline_hazard(y, np.zeros(4))
+    times, hazard = log_baseline_hazard(y, np.zeros(4))
+    hazard = np.exp(hazard)
     np.testing.assert_allclose(times, [1.0, 3.0])
     np.testing.assert_allclose(hazard, [1 / 4 + 1 / 3, 1 / 4 + 1 / 3 + 1])
 
@@ -163,7 +164,7 @@ def test_targets_that_hide_an_event_are_refused(bad):
         lambda: CoxPH().init_score(y),
         lambda: cox_deviance(y, np.zeros(3)),
         lambda: concordance_index(y, np.zeros(3)),
-        lambda: baseline_hazard(y, np.zeros(3)),
+        lambda: log_baseline_hazard(y, np.zeros(3)),
     ):
         with pytest.raises(ValueError, match="non-zero"):
             use()
@@ -190,3 +191,33 @@ def test_rows_outside_every_risk_set_do_not_divide_by_zero():
     grad, hess = CoxPH().grad_hess(np.array([-1.0, -2.0, 3.0, -4.0]), np.zeros(4))
     assert (grad[:2] == 0).all() and (hess > 0).all()
     assert -grad[:2].sum() / hess[:2].sum() == 0.0
+
+
+def test_cox_is_exact_when_one_row_towers_over_all_others():
+    """After it has left, the others are compared with each other, however far below."""
+    y, raw = np.array([1.0, 2.0, 3.0]), np.array([400.0, 50.0, 0.0])
+    grad, hess = CoxPH().weighted_grad_hess(y, raw, None)
+    # Next to nothing is left to learn: the third row dies before the second with chance e^-50.
+    np.testing.assert_allclose(grad, 0, atol=1e-12)
+    np.testing.assert_allclose(hess, 0, atol=1e-12)
+    times, log_hazard = log_baseline_hazard(y, raw)
+    np.testing.assert_array_equal(times, y)
+    np.testing.assert_allclose(log_hazard, [-400.0, -50.0, np.log1p(np.exp(-50.0))], rtol=1e-12)
+    far = CoxPH().weighted_grad_hess(y, raw * 1e4, None)
+    assert np.isfinite(far).all()
+
+
+def test_the_scale_of_the_weights_only_scales_the_loss():
+    y, f, _ = _data(9)
+    grad, hess = CoxPH().weighted_grad_hess(y, f, None)
+    for c in (1e-9, 1e9):
+        g, h = CoxPH().weighted_grad_hess(y, f, np.full(len(y), c))
+        np.testing.assert_allclose(g / c, grad, atol=1e-10)
+        np.testing.assert_allclose(h / c, hess, atol=1e-10)
+
+
+def test_concordance_refuses_unequal_lengths():
+    with pytest.raises(ValueError, match="length"):
+        concordance_index(np.array([1.0, 2.0, 3.0]), np.zeros(4))
+    with pytest.raises(ValueError, match="length"):
+        concordance_index(np.array([1.0, 2.0, 3.0]), np.zeros(3), np.ones(5))

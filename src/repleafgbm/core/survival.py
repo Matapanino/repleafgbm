@@ -12,10 +12,6 @@ import numpy as np
 from repleafgbm.core.metrics import _METRIC_REGISTRY, BaseMetric
 from repleafgbm.core.objectives import _OBJECTIVE_REGISTRY, BaseObjective
 
-#: Scores this far below the largest one count as equally small, which keeps
-#: the inverse squares of the risk sums within the range of floats.
-_MAX_SPREAD = 300.0
-
 
 def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
     """``time`` where ``event`` is true, ``-time`` where the row is censored."""
@@ -42,35 +38,55 @@ def checked_time(y: np.ndarray) -> np.ndarray:
 
 
 class _RiskSets:
-    """Weighted risk sums at every event, with Efron's correction for ties."""
+    """Weighted risk sums at every event, with Efron's correction for ties.
+
+    Kept in logarithms: after a row with a high score has left, the rows that remain are
+    compared with each other only, however far below they are.
+    """
 
     def __init__(self, y: np.ndarray, raw: np.ndarray, weight: np.ndarray | None) -> None:
         w = np.ones(len(y)) if weight is None else weight
         time = checked_time(y)
-        self.event = (y > 0) & (w > 0)
-        #: Relative risks; the partial likelihood does not see the shift.
-        self.shift = float(raw.max())
-        self.risk = np.exp(np.maximum(raw - self.shift, -_MAX_SPREAD))
-        at_risk = w * self.risk
-        self.times, group = np.unique(time, return_inverse=True)
+        self.weight, self.event = w, (y > 0) & (w > 0)
+        with np.errstate(divide="ignore"):
+            self.log_risk = np.log(w) + raw
+        self.times, self.group = np.unique(time, return_inverse=True)
         n = len(self.times)
-        by_time = np.bincount(group, at_risk, n)
-        total = np.cumsum(by_time[::-1])[::-1]
+        latest_first = np.argsort(-self.group, kind="stable")
+        n_at_risk = np.cumsum(np.bincount(self.group, minlength=n)[::-1])[::-1]
+        total = np.logaddexp.accumulate(self.log_risk[latest_first])[n_at_risk - 1]
         rows = np.flatnonzero(self.event)
         #: Time index of each event, and its place k among the d events tied with it.
-        rows = rows[np.argsort(group[rows], kind="stable")]
-        g = group[rows]
+        self.rows = rows = rows[np.argsort(self.group[rows], kind="stable")]
+        self.event_group = g = self.group[rows]
         self.n_tied = np.bincount(g, minlength=n)
         first = np.cumsum(self.n_tied) - self.n_tied
         self.share = (np.arange(len(rows)) - first[g]) / self.n_tied[g]
-        tied = np.bincount(g, at_risk[rows], n)
-        self.denominator = total[g] - self.share * tied[g]
+        tied = np.minimum(self.log_sums(self.log_risk[rows])[g] - total[g], 0.0)
+        self.log_denominator = total[g] + np.log1p(-self.share * np.exp(tied))
         self.event_weight = (np.bincount(g, w[rows], n) / np.maximum(self.n_tied, 1))[g]
-        self.group, self.event_group, self.rows, self.weight = group, g, rows, w
 
-    def sums(self, values: np.ndarray) -> np.ndarray:
-        """Per time, the sum over its tied events."""
-        return np.bincount(self.event_group, values, len(self.times))
+    def log_sums(self, values: np.ndarray) -> np.ndarray:
+        """Per time, the logarithm of the sum of ``exp(values)`` over its tied events."""
+        top = np.full(len(self.times), -np.inf)
+        np.maximum.at(top, self.event_group, values)
+        sums = np.bincount(
+            self.event_group, np.exp(values - top[self.event_group]), len(self.times)
+        )
+        with np.errstate(divide="ignore"):
+            return top + np.log(sums)
+
+    def log_collected(self, values: np.ndarray, power: int = 1) -> np.ndarray:
+        """Per row, log of the sum of ``exp(values)`` over all events up to its own time.
+
+        Of the k-th of d events tied with it, an event row collects only (1 - k/d)**power.
+        """
+        upto = np.logaddexp.accumulate(self.log_sums(values))
+        out = upto[self.group]
+        own = self.log_sums(values + power * np.log1p(-self.share))
+        before = np.r_[-np.inf, upto[:-1]]
+        out[self.rows] = np.logaddexp(before, own)[self.event_group]
+        return out
 
 
 class CoxPH(BaseObjective):
@@ -97,19 +113,11 @@ class CoxPH(BaseObjective):
         self, y: np.ndarray, raw_pred: np.ndarray, weight: np.ndarray | None
     ) -> tuple[np.ndarray, np.ndarray]:
         s = _RiskSets(y, raw_pred, weight)
-        per_event = s.event_weight / s.denominator
-        per_event2 = per_event / s.denominator
-        # Everybody at risk collects the terms of all event times up to the own time;
-        # a tied event leaves the k-th term of its own time with only 1 - k/d.
-        hazard = np.cumsum(s.sums(per_event))[s.group]
-        square = np.cumsum(s.sums(per_event2))[s.group]
-        own, keep = s.event_group, 1.0 - s.share
-        hazard[s.rows] -= s.sums(per_event * s.share)[own]
-        square[s.rows] -= s.sums(per_event2 * (1.0 - keep**2))[own]
-        at_risk = s.weight * s.risk
-        grad = at_risk * hazard - s.weight * s.event
-        hess = at_risk * hazard - at_risk**2 * square
-        return grad, np.maximum(hess, 1e-12)
+        per_event = np.log(s.event_weight) - s.log_denominator
+        expected = np.exp(s.log_risk + s.log_collected(per_event))
+        square = np.exp(2 * s.log_risk + s.log_collected(per_event - s.log_denominator, power=2))
+        grad = expected - s.weight * s.event
+        return grad, np.maximum(expected - square, 1e-12 * s.weight.max())
 
     def transform(self, raw_pred: np.ndarray) -> np.ndarray:
         return raw_pred
@@ -122,29 +130,21 @@ def cox_deviance(y: np.ndarray, raw: np.ndarray, weight: np.ndarray | None = Non
     s = _RiskSets(y, raw, weight)
     if not len(s.rows):
         raise ValueError("the partial likelihood needs at least one event")
-    # In logarithms throughout, so that scores may be any distance apart.
-    with np.errstate(divide="ignore"):
-        at_risk = np.log(s.weight) + raw
-    latest_first = np.argsort(-s.group, kind="stable")
-    n_at_risk = np.cumsum(np.bincount(s.group)[::-1])[::-1]
-    total = np.logaddexp.accumulate(at_risk[latest_first])[n_at_risk - 1]
-    top = np.full(len(s.times), -np.inf)
-    np.maximum.at(top, s.event_group, at_risk[s.rows])
-    g = s.event_group
-    tied = top[g] + np.log(s.sums(np.exp(at_risk[s.rows] - top[g]))[g])
-    denominator = total[g] + np.log1p(-s.share * np.exp(np.minimum(tied - total[g], 0.0)))
     w = s.weight[s.rows]
-    return float((s.event_weight @ denominator - w @ raw[s.rows]) / w.sum())
+    return float((s.event_weight @ s.log_denominator - w @ raw[s.rows]) / w.sum())
 
 
-def baseline_hazard(
+def log_baseline_hazard(
     y: np.ndarray, raw: np.ndarray, weight: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Event times and the cumulative hazard of a row with score 0 at those times."""
+    """Event times and the log cumulative hazard of a row with score 0 at those times.
+
+    Breslow's estimate, with the treatment of ties that the loss has (Efron).
+    """
     s = _RiskSets(y, raw, weight)
-    jumps = s.sums(s.event_weight / s.denominator)
+    jumps = s.log_sums(np.log(s.event_weight) - s.log_denominator)
     held = s.n_tied > 0
-    return s.times[held], np.cumsum(jumps[held]) * np.exp(-s.shift)
+    return s.times[held], np.logaddexp.accumulate(jumps[held])
 
 
 def concordance_index(
@@ -159,6 +159,8 @@ def concordance_index(
     if not np.isfinite(score).all():
         raise ValueError("scores must be finite")
     w = np.ones(len(y)) if weight is None else np.asarray(weight, dtype=np.float64)
+    if not len(y) == len(score) == len(w):
+        raise ValueError("the target, the scores and the weights must have the same length")
     time, event = checked_time(y), y > 0
     # Later rows first; at one time the censored rows come before the events.
     order = np.lexsort((event, -time))
@@ -221,9 +223,12 @@ class CoxDeviance(BaseMetric):
 
     name = "cox_deviance"
     minimize = True
+    censored = weighted = True
 
-    def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
-        return cox_deviance(y_true, y_pred)
+    def __call__(
+        self, y_true: np.ndarray, y_pred: np.ndarray, weight: np.ndarray | None = None
+    ) -> float:
+        return cox_deviance(y_true, y_pred, weight)
 
 
 class Concordance(BaseMetric):
@@ -231,9 +236,12 @@ class Concordance(BaseMetric):
 
     name = "concordance"
     minimize = False
+    censored = weighted = True
 
-    def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
-        return concordance_index(y_true, y_pred)
+    def __call__(
+        self, y_true: np.ndarray, y_pred: np.ndarray, weight: np.ndarray | None = None
+    ) -> float:
+        return concordance_index(y_true, y_pred, weight)
 
 
 _OBJECTIVE_REGISTRY[CoxPH.name] = CoxPH
