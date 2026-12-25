@@ -1,3 +1,5 @@
+import contextlib
+
 import cat_rule
 import numpy as np
 import pandas as pd
@@ -46,3 +48,44 @@ def test_small_nodes_can_use_a_category_and_the_patch_goes_away():
     with cat_rule.lightgbm_rule():
         assert 0 < len(first_left(c, y)) < len(np.unique(c))
     assert len(first_left(c, y)) in (0, len(np.unique(c)))
+
+
+def small(kind=None, seed=0, missing=False):
+    """A True/False column that is True in 90 of 400 rows and adds 1 to the target."""
+    r = np.random.default_rng(seed)
+    b = np.arange(400) < 90
+    df = pd.DataFrame({"b": pd.Series(np.where(b, "yes", "no")), "x": r.normal(size=400)})
+    if missing:
+        df.loc[r.random(400) < 0.1, "b"] = None
+    y = b + 0.1 * r.normal(size=400)
+    with cat_rule.few_levels(kind) if kind else contextlib.nullcontext():
+        m = RepLeafRegressor(n_estimators=60, leaf_model="constant", split_backend="numpy").fit(df, y)
+    p = m.predict(pd.DataFrame({"b": ["yes", "no"], "x": [0.0, 0.0]}))
+    return p[0] - p[1]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_two_levels_need_no_guard_of_their_own(missing):
+    assert abs(small(missing=missing)) < 0.2  # the library as it is never uses the column
+    for kind in ("column", "node", "rest"):
+        assert small(kind, missing=missing) > 0.9
+
+
+def fits(levels, kind=None, n=900, seed=1, rare=0):
+    r = np.random.default_rng(seed)
+    c = np.r_[r.integers(0, levels, n - rare), np.full(rare, levels)]
+    y = (c == levels) * 5.0 + (c == 0) * 0.5 + 0.3 * r.normal(size=n)
+    df = pd.DataFrame({"c": pd.Categorical(c), "x": r.normal(size=n)})
+    with cat_rule.few_levels(kind) if kind else contextlib.nullcontext():
+        return RepLeafRegressor(n_estimators=20, leaf_model="constant", split_backend="numpy").fit(df, y).predict(df), y, c
+
+
+def test_more_than_two_levels_are_left_as_they_are_unless_all_rare_ones_are_split_off():
+    """Three levels of 300 rows and one of 30 with a large effect: only ``rest`` can reach it."""
+    plain, y, c = fits(3, rare=30)
+    assert np.array_equal(fits(3, "column", rare=30)[0], plain)
+    out = c == 3
+    assert abs(plain[out].mean() - 5) > 1 and abs(fits(3, "rest", rare=30)[0][out].mean() - 5) < 0.6
+    # enough rows everywhere: nothing to change
+    assert all(np.array_equal(fits(4, k)[0], fits(4)[0]) for k in ("column",))
+

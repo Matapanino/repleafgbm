@@ -64,3 +64,38 @@ def lightgbm_rule():
         yield
     finally:
         NumPySplitBackend._best_categorical_split = old
+
+
+@contextmanager
+def few_levels(kind):
+    """The library's scan, but two categories are split like two bins of a number: `min_samples_leaf` is the only guard.
+
+    ``column``: columns with two categories. ``node``: every node in which two categories are left. ``rest``: as ``node``, and with
+    more categories the split "all that pass the guard against all that do not" is tried as well; it looks at no gradient."""
+    from repleafgbm.backends.numpy_backend import NumPySplitBackend, SplitCandidate, _leaf_score
+
+    old = NumPySplitBackend._best_categorical_split
+
+    def split(self, feature, hist_f, n_bins, g_total, h_total, n_total, parent_score, min_samples_leaf, l2, cat_smooth, min_data_per_group, max_cat_threshold):
+        count = hist_f[:n_bins, 2]
+        here = np.flatnonzero(count > 0)
+        two = n_bins == 2 if kind == "column" else here.size == 2
+        best = old(self, feature, hist_f, n_bins, g_total, h_total, n_total, parent_score, min_samples_leaf, l2, cat_smooth, 1 if two else min_data_per_group, max_cat_threshold)
+        common = here[count[here] >= max(min_data_per_group, 1)]
+        if kind != "rest" or two or not 0 < common.size < here.size:
+            return best
+        for left in (common, here[count[here] < max(min_data_per_group, 1)]):
+            lg, lh, ln = hist_f[left].sum(axis=0) + hist_f[n_bins]
+            if min(ln, n_total - ln) < max(min_samples_leaf, 1):
+                continue
+            gain = _leaf_score(lg, lh, l2) + _leaf_score(g_total - lg, h_total - lh, l2) - parent_score
+            if gain > 1e-12 and (best is None or gain > best.gain):
+                best = SplitCandidate(feature=feature, bin=-1, gain=float(gain), n_left=int(ln), n_right=int(n_total - ln), left_categories=left.astype(np.int64))
+        return best
+
+    NumPySplitBackend._best_categorical_split = split
+    try:
+        yield
+    finally:
+        NumPySplitBackend._best_categorical_split = old
+

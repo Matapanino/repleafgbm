@@ -7,6 +7,7 @@ processes with one thread each; each finished cell is appended to a JSONL file.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import time
@@ -140,6 +141,10 @@ def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
     rule, p = contextlib.nullcontext, dict(p)
     if p.pop("lgb_rule", False):  # LightGBM's rule for categories exists for the NumPy scan only
         from cat_rule import lightgbm_rule as rule
+        p["split_backend"] = "numpy"
+    if "few_levels" in p:  # likewise
+        from cat_rule import few_levels
+        rule = functools.partial(few_levels, p.pop("few_levels"))
         p["split_backend"] = "numpy"
     if p.pop("shrunken_level", False) and task != "regression":
         rule = _shrunken_level

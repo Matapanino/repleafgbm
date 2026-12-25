@@ -1143,3 +1143,19 @@ The same expert proposed to grow the recipe and `L_full_node` (leaf-wise) side b
 - The confirmation is v1 and v2, where both shapes ran with the final parts on 72 tables; margin fixed at 2% beforehand: **-0.69 [-2.1, +0.2], median 0, p 0.14**, better on 9 tables, worse on 3 (splice +10.4, vehicle +4.7). naval_propulsion_plant alone gives -33 on its own table; quiet regression -4.4 with one table better out of 9.
 - The expert's own kill rule (mean of the low-loss tables not below -3%) is met by one table only, so this is a remark about naval_propulsion_plant, not a part. Closed.
 
+### o1 and o2: a column with two categories, written 2026-12-25 13:53 before launch
+
+The library asks for 100 rows in every category of a node. A True/False column that is True in 90 of 400 rows is therefore never used, in any node, without a warning (effect found below 0.2 where 1.0 was put in; checked in `test_cat_rule.py`).
+pandas bool columns count as categories, so this meets ordinary users. An independent statistician derived what the guard is good for: under no effect the best split of m equal categories sorted by gradient gains about 0.64 m times the noise of one row group,
+so the guard limits **m**; with m = 2 there is nothing to sort, and the luck is that of a number with one cut (1.0 against 1.0; m = 3: 1.8 against 1.55).
+Checked against q1/q2: house_sales has 10,000 rows and still loses 3.5 to 4.1% to 10 rows per category; connect_4 (three categories everywhere) gains 2.3 to 3.1% from the guard.
+
+Released settings and three rules, NumPy scan (`cat_rule.few_levels`): `two_column` (columns with two categories need only `min_samples_leaf`), `two_node` (nodes in which two categories are left), `two_rest` (as `two_node`, and with more categories also "all that pass against all that do not").
+o1: the 19 development tables with categories, splits 15 to 17. o2: the 21 of the second set, splits 13 to 15. `python3 verdict_o1.py o1.jsonl o2.jsonl`, read once, after both.
+
+- **This is a repair, so the question is harm, not gain.** On the tables whose predictions change: (1) mean log ratio, each table cut at 5%, has a one-sided 95% upper bound of at most +0.5%; (2) the mean over tables with 8000 rows or more is at most +0.5%;
+  (3) no table is worse on all three splits and by more than 2% on average.
+- `two_column` is the smallest change and the first choice. `two_node` replaces it if it is harmless and lower in the mean. `two_rest` is something new, not a repair: it also has to beat `two_node` with p < 0.05.
+- A pass is a proposal to change the default, with this report; the user decides. If only connect_4 speaks against `two_node`, that is what `two_column` is for: no further run.
+- My guess: `two_column` -2% in the mean, carried by kr_vs_kp and house_sales, 0 in the median; `two_node` a little worse because of connect_4; `two_rest` no better.
+
