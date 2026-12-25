@@ -1244,3 +1244,27 @@ Rules, written 2026-12-25 18:00 before launch (`verdict_y1.py`, tried on made-up
 **The gap, said plainly**: if the lead on heavy tables became as large as elsewhere, the mean over the 50 tables would move from -0.9% to about -1.5%. That is not "clearly better than CatBoost" (I put that at -3% in the mean and 70% of the tables). This part closes a weakness; it does not reach the target alone.
 
 A look at the records before launch: on car, CatBoost's winning trials used l2 of 3.8 and 0.5, two or more leaf iterations and 6,000 to 10,000 rounds. That does not support "a smaller ridge is what car needs"; the ridge arms are a cheap test, not a favourite.
+
+### z1 read by its rules, once, 2026-12-26 08:30: LightGBM's lines do not do what the recipe does
+
+70 of 70 cells (58 in the first run, 12 in its continuation), no failed fit; the library repeats its u1 result in 70 of 70. Records: `results_z1.jsonl`. Recipe (one setting) against the best of 20 LightGBM settings, both with half the rate and refit:
+
+| tables | with a line in every leaf | without |
+|---|---|---|
+| all 35 | -4.5 [-10.5, +1.8], median -0.7, p 0.14, better on 20 | -4.6 [-8.5, -0.4], median -1.0, p 0.017, better on 23 |
+| quiet regression (6) | -16.8 [-42.9, +21.2], median -8.8, better on 4 | -18.7 [-30.2, -5.3], median -14.0, better on 6 |
+
+- **The rule**: mean and median on the quiet tables are both below -2%, so the switch does not do what the recipe does there. On all tables the recipe is ahead in the mean, the median and both splits, so LightGBM with lines does not join CatBoost as the opponent to beat.
+- **What this is not**: evidence of a lead. These cells helped to choose the recipe, and against the lines the interval holds zero.
+- The switch is erratic: on naval_propulsion_plant it cuts LightGBM's loss by 45%, on video_transcoding it doubles it. On average it adds nothing (-0.0).
+- **Behind by more than 5% on both splits: sarcos and wall_robot_navigation.** To be looked at by hand, as written before launch. wall_robot_navigation is also the table with the largest loss to CatBoost in u1.
+- 7 to 18 fits per arm of LightGBM ended at the round limit, so its losses are a little too high.
+
+### The unsent runs were built again after a reboot (2026-12-26 08:31, before any of them was sent)
+
+The machine restarted on 2026-12-26 and the temporary folder with the launcher and all unsent kernels was lost. No result was: they are in the ledger's folder. Launcher, kernels and results now live in a folder that survives a restart (`notes/lane/` of the main checkout, not in git).
+
+- y1b, w1, w2, o1, o2, x1 and x2 were packed again with the same arms, tables, splits and budgets, from commit 7111d6f. As a check, y1a and sv1 were packed again too: both have the hash that was sent.
+- **w1 and w2 now hold the library of 7111d6f instead of 22fae99**: main with #79 to #85 and the fixes of the joint review. Arms and rule are unchanged. This is the version that would go to main.
+- sv2 was packed from c09c3aa, the commit of sv1, because the prototypes have changed since.
+- a2 and f1, planned on 2026-12-23, stay unsent: their kernels are lost and later runs have answered or replaced their questions.
