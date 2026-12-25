@@ -76,6 +76,8 @@ def fit_lightgbm(X, y, cat, ntr, nva, task, k, seed, p):
     import lightgbm as lgb
 
     c = np.flatnonzero(cat).tolist()
+    p = dict(p)
+    rounds, patience = p.pop("rounds", ROUNDS), p.pop("patience", PATIENCE)
     par = {"objective": {"regression": "l2", "binary": "binary", "multiclass": "multiclass"}[task],
            "metric": {"regression": "rmse", "binary": "binary_logloss", "multiclass": "multi_logloss"}[task],
            "num_threads": 1, "verbosity": -1, "seed": seed, "learning_rate": 0.05, **p}
@@ -84,7 +86,7 @@ def fit_lightgbm(X, y, cat, ntr, nva, task, k, seed, p):
     Xi = np.where(np.isnan(X) & cat, -1, X)
     tr = lgb.Dataset(Xi[:ntr], y[:ntr], categorical_feature=c, params={"max_bin": par.pop("max_bin", 255), "verbosity": -1})
     va = lgb.Dataset(Xi[ntr:ntr + nva], y[ntr:ntr + nva], reference=tr, categorical_feature=c)
-    m = lgb.train(par, tr, ROUNDS, valid_sets=[va], callbacks=[lgb.early_stopping(PATIENCE, verbose=False)])
+    m = lgb.train(par, tr, rounds, valid_sets=[va], callbacks=[lgb.early_stopping(patience, verbose=False)])
     return np.asarray(m.predict(Xi[ntr:], raw_score=True)).reshape(len(X) - ntr, -1), m.best_iteration
 
 
@@ -339,7 +341,7 @@ def draw(space, rng):
 
 
 def fit_search(X, y, cat, ntr, nva, task, k, seed, p):
-    """CatBoost, the best of ``n`` settings on validation. The draws depend on the table and the split (``key``).
+    """CatBoost (or another ``family``), the best of ``n`` settings on validation. The draws depend on the table and the split (``key``).
 
     ``then``: "" keeps that model, "half" trains the setting again at half its rate, "refit" on all labelled rows, "half refit" both;
     "top5" averages the five best models.
@@ -347,7 +349,9 @@ def fit_search(X, y, cat, ntr, nva, task, k, seed, p):
     rng = np.random.default_rng(zlib.crc32(p["key"].encode()))
     settings = [resolve(q, task) for q in p["first"]]
     settings += [draw(p["space"], rng) for _ in range(p["n"] - len(settings))]
-    long = lambda q, rate, rounds: ["catboost", {**q, "learning_rate": rate, "iterations": rounds, "od_wait": round(5 / rate)}]  # noqa: E731
+    family = p.get("family", "catboost")
+    limit, wait = ("iterations", "od_wait") if family == "catboost" else ("rounds", "patience")
+    long = lambda q, rate, rounds: [family, {**q, "learning_rate": rate, limit: rounds, wait: round(5 / rate)}]  # noqa: E731
     rate = lambda q: q.get("learning_rate", 0.05)  # noqa: E731
     fits = [member_fit(X, y, cat, ntr, nva, task, k, seed, long(q, rate(q), p["rounds"])) for q in settings]
     losses = [score(task, y[ntr:ntr + nva], raw[:nva])[0] for raw, _ in fits]

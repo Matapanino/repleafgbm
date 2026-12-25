@@ -1161,3 +1161,17 @@ o1: the 19 development tables with categories, splits 15 to 17. o2: the 21 of th
 - A pass is a proposal to change the default, with this report; the user decides. If only connect_4 speaks against `two_node`, that is what `two_column` is for: no further run.
 - My guess: `two_column` -2% in the mean, carried by kr_vs_kp and house_sales, 0 in the median; `two_node` a little worse because of connect_4; `two_rest` no better.
 
+### z1: can one switch of LightGBM do what the recipe does? Written 2026-12-25 14:03 before launch
+
+LightGBM can fit a line in every leaf (`linear_tree`). It was never among the rivals. On a made-up table with one linear column it cut LightGBM's error by a third to a half, and the lead of the recipe sits where lines matter.
+
+The 70 cells of u1 (35 tables of the second set, splits 3 and 4), where `E_slow_refit` and `C_tuned_slow_refit` exist. New: `G_lin` (20 settings of LightGBM, all with `linear_tree`, `linear_lambda` searched) and `G_plain` (20 without),
+each also refitted, and at half its rate and refitted. Limits as in the final comparison (10000 rounds, patience 5 / rate, rates from 0.005). `L_shipped` is repeated to show that the cells are the same. `python3 verdict_z1.py z1.jsonl u1.jsonl`, once.
+
+- **What counts**: `E_slow_refit` against `G_lin_half_refit` on the 6 quiet regression tables (CatBoost's loss below 0.2 of a guess). If its mean or its median is above -2%, one switch does what the recipe does there, and that lead may not be claimed against "other GBDTs", only against CatBoost.
+- On all 35 tables the recipe should be ahead in the mean, the median and both splits; otherwise LightGBM with lines joins CatBoost as the opponent to beat, also in the next comparison on fresh tables.
+- A table on which the recipe is behind by more than 5% on both splits is looked at by hand: what does a full line in a leaf do there that ours does not?
+- These cells helped to choose parts of the recipe, so a win here is no evidence of a lead. A defeat is evidence of a gap.
+- The final comparison is not touched: its rival was agreed before launch.
+- My guess: 0.6 that the recipe stays ahead by 2% or more on the quiet tables, 0.9 on all.
+

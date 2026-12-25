@@ -294,6 +294,38 @@ def test_search_keeps_the_best_trial_and_treats_it_further(monkeypatch):
 
 
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
+def test_the_search_treats_lightgbm_like_catboost(monkeypatch, task):
+    """z1: 20 LightGBM settings, the best again at half its rate and on all labelled rows, with lines in the leaves where asked."""
+    import arms_z1
+    import lightgbm as lgb
+
+    r = np.random.default_rng(0)
+    X, k = r.normal(size=(500, 4)), 3 if task == "multiclass" else 1
+    X[:, 3], cat = r.integers(0, 3, 500), np.array([False] * 3 + [True])
+    y = X[:, 0] * 2 + X[:, 1] + 0.1 * r.normal(size=500)
+    y = y if task == "regression" else np.digitize(y, [-1, 1] if k == 3 else [0]).astype(float)
+    calls, train = [], lgb.train
+
+    def spy(par, tr, rounds, **kw):
+        m = train(par, tr, min(rounds, 40), **kw)
+        calls.append((par, rounds, m.model_to_string().count("is_linear=1")))
+        return m
+
+    monkeypatch.setattr(lgb, "train", spy)
+    bench._FITS.clear()
+    arms = {a: (f, {**p, "key": "t/0", "n": 4} if f == "search" else p) for a, f, p in arms_z1.ARMS}
+    for name, lines in (("G_lin", True), ("G_plain", False)):
+        calls.clear()
+        for then, new in (("", 4), ("_half_refit", 2)):
+            family, p = arms[name + then]
+            raw, it, *_ = bench.fit_search(X, y, cat, 300, 100, task, k, 0, p)
+            assert raw.shape == (200, k) and np.isfinite(raw).all() and len(calls) == new + (4 if then else 0)
+        rate = [par["learning_rate"] for par, _, _ in calls]
+        assert rate[0] == 0.05 and all(n == 10000 for _, n, _ in calls[:4]) and calls[4][1] == 20000 and rate[4] == rate[5] in [v / 2 for v in rate[:4]]
+        assert all((c > 0) == lines for _, _, c in calls)
+
+
+@pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_the_arms_of_the_final_comparison_run(tmp_path, monkeypatch, task):
     import arms_final
 
