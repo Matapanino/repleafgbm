@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import scoring as S
 from candidates import AFT, CoxMM, Cure, Frailty, LogLeaf, Offset, TwoHeads, expected_rank, two_head_curves
+from theories import FirstHitting, OwnLaw, Pull, SlopeLeaf, TimedChance, seen_by
 
 import repleafgbm.core.booster as booster_module
 import repleafgbm.core.multiclass as multiclass_module
@@ -29,11 +30,13 @@ def frame(X, cat):
 
 
 @contextlib.contextmanager
-def plugged(log_leaf, min_events):
+def plugged(log_leaf, min_events, slope=None):
     """Let the library use exact leaf values, and count expected events (sums of the Hessian) instead of rows per leaf."""
     make_leaf, make_backend = sklearn_module.make_leaf_model, booster_module.make_split_backend
 
     def leaf(name, l2, **kw):
+        if slope is not None:
+            return SlopeLeaf(l2, slope)
         return LogLeaf(l2=l2) if name == "constant" else make_leaf(name, l2=l2, **kw)
 
     def backend(name="auto"):
@@ -49,7 +52,7 @@ def plugged(log_leaf, min_events):
         return b
 
     try:
-        if log_leaf:
+        if log_leaf or slope is not None:
             sklearn_module.make_leaf_model = leaf
         if min_events:
             booster_module.make_split_backend = backend
@@ -65,7 +68,7 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     """One score per row. ``loss``: cox, coxmm, aft; every other key is a parameter of the library or of the loss."""
     p = {**TREE, **p}
     loss, log_leaf, m = p.pop("loss"), p.pop("log_leaf", False), p.pop("min_events", 0)
-    start, shift = p.pop("start", None), p.pop("shift", 0)
+    start, shift, pull, slope = p.pop("start", None), p.pop("shift", 0), p.pop("pull", 0), p.pop("slope", None)
     kw = {k: p.pop(k) for k in ("power", "diagonal", "noise", "sigma", "theta") if k in p}
     objective = inner = dict(cox=CoxPH, coxmm=CoxMM, aft=AFT, frailty=Frailty)[loss](**kw)
     if loss == "aft":
@@ -76,19 +79,24 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
         metric = make_metric(cox_deviance, "cox_deviance")
     offset = np.zeros(len(y))
     see_start = p.pop("see_start", False)
+    if start or pull:
+        assert ntr != nva and loss != "aft" and start in (None, "crossfit")
+        formula = crossfit_ridge(X, cat, y, ntr, seed)[0]
+        known = {ntr: formula[:ntr], nva: formula[ntr:ntr + nva]}
+    if pull:
+        assert loss == "coxmm"
+        objective = inner = Pull(pull, known)
     if start:
-        assert ntr != nva and loss != "aft" and start == "crossfit"
-        offset = crossfit_ridge(X, cat, y, ntr, seed)[0]
-        known = {ntr: offset[:ntr], nva: offset[ntr:ntr + nva]}
+        offset = formula
         objective, score = Offset(inner, known), metric
         metric = make_metric(lambda a, b: score(a, b + known[len(a)]), "offset_loss")
     if m:
         p["min_samples_leaf"], p["min_data_per_group"] = m, max(m, 5)
-    if all(cat):
+    if all(cat) and not see_start:
         p["leaf_model"] = "constant"  # as the library advises: linear leaves need a numerical column
     F = frame(X, cat).assign(**({"start": offset} if see_start else {}))
     est = RepLeafRegressor(objective=objective, eval_metric=metric, n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed + shift, **p)
-    with plugged(log_leaf, m):
+    with plugged(log_leaf, m, slope):
         est.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
     raw = est._predict_raw(F) + offset
     info = dict(rounds=est.best_iteration_, objective=inner, valid=est.best_score_)
@@ -104,7 +112,8 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
 
 def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     p = {**TREE, **p}
-    model = Cure() if p.pop("loss", None) == "cure" else TwoHeads(p.pop("s", 0.5))
+    kind, start = p.pop("loss", None), p.pop("start", None)
+    model = dict(cure=Cure, hitting=FirstHitting).get(kind, lambda: OwnLaw(p.pop("s", 0.5), clock=p.pop("clock")) if kind == "law" else TwoHeads(p.pop("s", 0.5)))()
     leaf = (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.get("l2_leaf", 1.0))
     if isinstance(model, Cure):
         leaf.columns = (1,)
@@ -112,13 +121,19 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     F = frame(X, cat)
     train = RepLeafDataset(F.iloc[:ntr], y[:ntr])
     valid = RepLeafDataset(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva], metadata=train.metadata)
-    b = MulticlassBooster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), model)
-    b.fit(train, None, leaf, eval_sets=[("valid_0", valid)], eval_metric=make_metric(lambda a, r: model.loss(a, r) / (a > 0).sum(), "cox2"))
-    raw = b.predict_raw(RepLeafDataset(F, metadata=train.metadata).get_raw_features(), None)
+    offset = np.zeros((len(y), 2))
+    if start:
+        offset[:, 0] = crossfit_ridge(X, cat, y, ntr, seed)[0]
+    boosted = OffsetHeads(model, {ntr: offset[:ntr], nva: offset[ntr:ntr + nva]}) if start else model
+    b = MulticlassBooster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), boosted)
+    b.fit(train, None, leaf, eval_sets=[("valid_0", valid)], eval_metric=make_metric(lambda a, r: boosted.loss(a, r) / (a > 0).sum(), "cox2"))
+    raw = b.predict_raw(RepLeafDataset(F, metadata=train.metadata).get_raw_features(), None) + offset
 
     def curves(rows, at):
         if isinstance(model, Cure):
             return model.curves(y[:ntr], raw[:ntr], raw[rows], at)
+        if kind == "hitting":
+            return model.curves(raw[rows], at)
         return two_head_curves(y[:ntr], raw[:ntr], raw[rows], model, at)
 
     return raw, dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
@@ -234,6 +249,27 @@ def crossfit_ridge(X, cat, y, ntr, seed, folds=5):
     return score, LAMBDAS[best]
 
 
+class OffsetHeads:
+    """A loss with several scores per row, started from known ones."""
+
+    integer_labels = False
+
+    def __init__(self, inner, known):
+        self.inner, self.known, self.name, self.n_classes = inner, known, inner.name, inner.n_classes
+
+    def init_score(self, y, weight=None):
+        return self.inner.init_score(y, weight)
+
+    def grad_hess(self, y, raw):
+        return self.inner.grad_hess(y, raw + self.known[len(y)])
+
+    def loss(self, y, raw):
+        return self.inner.loss(y, raw + self.known[len(y)])
+
+    def transform(self, raw):
+        return raw
+
+
 class HazardLoss:
     """Poisson loss of events in time slices; ``exposure`` is what the starting model expects there."""
 
@@ -313,6 +349,42 @@ def fit_hazard(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
 
 
+def fit_timed(p, X, cat, y, ntr, nva, seed):
+    """Learn "had the event by time z" directly, at several z at once, under the weights of the Brier score. Boosting starts from
+    the curves of the cross-fitted linear Cox model (``start``) or of the whole table; trees may split on z."""
+    p = {**TREE, **p}
+    k, start = p.pop("times", 8), p.pop("start", True)
+    p.pop("leaf_model")
+    ytr = y[:ntr]
+    at = np.unique(np.quantile(ytr[ytr > 0], (np.arange(k) + 0.5) / k * 0.9 + 0.02))
+    f0 = crossfit_ridge(X, cat, y, ntr, seed)[0] if start else np.zeros(len(y))
+    f0 = f0 * (S.slope(ytr, f0[:ntr]) if start else 1.0)
+    chance = lambda rows, times: S.breslow_curves(ytr, f0[:ntr], f0[rows], times)  # noqa: E731
+    logit = lambda s: np.clip(np.log(np.maximum(1 - s, 1e-9)) - np.log(np.maximum(s, 1e-9)), -12, 12)  # noqa: E731
+    loss, F, sets = TimedChance(), frame(X, cat), []
+    for rows in (np.arange(ntr), np.arange(ntr, ntr + nva)):
+        i, j, state, w = seen_by(y[rows], ytr, at)
+        assert len(i) not in loss.known
+        loss.known[len(i)] = (w, logit(chance(rows, at))[i, j])
+        sets.append((F.iloc[rows[i]].assign(slice=j.astype(float)).reset_index(drop=True), state))
+    for limit in ("min_samples_leaf", "min_data_per_group"):  # given in people, counted in repeats
+        p[limit] = round(p[limit] * len(sets[0][0]) / ntr)
+    train = RepLeafDataset(*sets[0])
+    b = booster_module.Booster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), loss)
+    b.fit(train, None, ConstantLeafModel(l2=p.get("l2_leaf", 1.0)), eval_sets=[("valid_0", RepLeafDataset(*sets[1], metadata=train.metadata))],
+          eval_metric=make_metric(loss.loss, "timed"))
+    raw = np.column_stack([b.predict_raw(RepLeafDataset(F.assign(slice=float(j)), metadata=train.metadata).get_raw_features(), None) for j in range(len(at))])
+
+    def curves(rows, times):  # the correction on the logit scale, linear between the learned times in units of the common hazard
+        clock = lambda t: np.log(-np.log(np.clip(S.kaplan_meier(ytr, t), 1e-6, 1 - 1e-6)))  # noqa: E731
+        knots, u = clock(at), clock(times)
+        change = np.array([np.interp(u, knots, r) for r in raw[rows]])
+        s = 0.5 * (1 - np.tanh(0.5 * (logit(chance(rows, times)) + change)))
+        return np.minimum.accumulate(s, axis=1)
+
+    return raw, dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
+
+
 def fit_ridge(p, X, cat, y, ntr, nva, seed):
     Z, best, b = linear_design(X, cat, ntr), None, None
     for lam in LAMBDAS:
@@ -382,7 +454,24 @@ def fit_blend(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=two["rounds"], valid=cox_deviance(y[rows], raw[rows]), picked=share)
 
 
-MODELS = dict(blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
+def fit_mixture(p, X, cat, y, ntr, nva, seed):
+    """The curves of several theories, mixed. The shares maximise the likelihood of the validation rows (EM), with ``prior``
+    imaginary rows that no theory explains better than another."""
+    fits = [MODELS[family](q, X, cat, y, ntr, nva, seed) for family, q in p["members"]]
+    parts = [info.get("curves", lambda rows, at, raw=raw: S.breslow_curves(y[:ntr], raw[:ntr], raw[rows], at)) for raw, info in fits]
+    rows, times = np.arange(ntr, ntr + nva), S.horizons(y[:ntr])
+    chance = np.column_stack([S.grouped_chance(y[rows], c(rows, times), times) for c in parts])
+    k, prior = len(parts), p.get("prior", 30.0)
+    share = np.full(k, 1 / k)
+    for _ in range(300):
+        own = share * chance
+        share = ((own / own.sum(1, keepdims=True)).sum(0) + prior / k) / (nva + prior)
+    curves = lambda r, at: sum(w * c(r, at) for w, c in zip(share, parts))  # noqa: E731
+    raw = np.column_stack([r for r, _ in fits])
+    return raw, dict(rounds=max(i["rounds"] for _, i in fits), valid=S.grouped_nll(y[rows], curves(rows, times), times), picked=share.max(), curves=curves)
+
+
+MODELS = dict(mixture=fit_mixture, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):

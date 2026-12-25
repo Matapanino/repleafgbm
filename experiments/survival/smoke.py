@@ -13,6 +13,10 @@ ARMS = dict(
     frailty=("repleaf", dict(loss="frailty", log_leaf=True)), start_frailty=("repleaf", dict(loss="frailty", log_leaf=True, start="crossfit")),
     start_cv=("repleaf", dict(loss="coxmm", log_leaf=True, start="crossfit")), start_cv_seen=("repleaf", dict(loss="coxmm", log_leaf=True, start="crossfit", see_start=True)),
     odds=("repleaf", dict(loss="frailty", log_leaf=True, theta=1.0)), hazard=("hazard", {}), hazard_start=("hazard", dict(start="ridge")),
+    own_shape=("two_heads", dict(loss="law", clock="log", log_leaf=True)), own_ageing=("two_heads", dict(loss="law", clock="time", log_leaf=True)),
+    start_two=("two_heads", dict(s=0.5, log_leaf=True, start=True)), hitting=("two_heads", dict(loss="hitting")), timed=("timed", dict(start=False)), start_timed=("timed", {}),
+    pull=("repleaf", dict(loss="coxmm", log_leaf=True, pull=100)), start_pull=("repleaf", dict(loss="coxmm", log_leaf=True, pull=100, start="crossfit")),
+    start_slope=("repleaf", dict(loss="coxmm", start="crossfit", see_start=True, leaf_model="embedded_linear", encoder="identity", slope=10.0)),
     xgb_cox=("xgboost", dict(objective="survival:cox")), xgb_aft=("pick", dict(family="xgboost", among=[dict(objective="survival:aft", min_child_weight=5, aft_loss_distribution="normal", aft_loss_distribution_scale=v) for v in (0.3, 0.5, 1.0, 2.0)])),
     cat=("catboost", {}), sk_gb=("sksurv", dict(kind="boosting")), sk_rsf=("pick", dict(family="sksurv", among=[dict(kind="forest", min_samples_leaf=v) for v in (5, 15, 50)])))
 

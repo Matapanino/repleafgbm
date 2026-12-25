@@ -1,9 +1,13 @@
 """Every arm of the comparison must run on the awkward shapes of the real tables: a failure there would count against an idea."""
+import arms_sv1
+import arms_sv2
 import numpy as np
 import pytest
-from arms_sv1 import ARMS
 from bench import cell
 from smoke import table
+
+
+ARMS = list({a[0]: a for a in arms_sv1.ARMS + arms_sv2.ARMS}.values())
 
 
 def shape(kind):

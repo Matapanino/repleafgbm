@@ -35,3 +35,20 @@ comparisons were missing; the hazard arms counted slices instead of people in th
 the tables are used for choices. The comparison with tuned rivals comes later, with one frozen model, on the kept-back tables too.
 
 **What would change my mind about the base.** If `newton` or `mm` beats `log` by the same rule, the exact leaf value goes.
+
+## sv2: laws from theory, and formulas that exist already (rules written 2026-12-25 10:08, before any result of sv1 or sv2)
+
+**Question.** Does a law of hazards or an existing formula add something to boosted Cox, beyond serving as a starting point?
+Same tables, splits, scores and rule as sv1, so the two runs can be read side by side. `arms_sv2.py`, losses in `theories.py`.
+
+- `own_shape`, `own_ageing`: every row bends the common hazard by a Weibull or a Gompertz factor of its own. This is the limit of
+  a physics-style penalty on whatever breaks the law, at no cost for the penalty weight.
+- `hitting`: health drifts and trembles, and the event is the first time it reaches zero. On the clock of the whole table.
+- `timed`: "has it happened by time z" learned directly under the weights of the Brier score; `start_timed` corrects Cox's curves.
+- `pull30/100/300`: imaginary events that follow the linear Cox model; `start_slope`: leaves change how much the formula counts.
+- `theories`: curves of five theories mixed by their likelihood on the validation rows. `same_five`: five copies of one model.
+
+**Which comparison counts.** `log` for `own_*`, `hitting`, `timed`, `pull*`. Everything that begins with the linear model must beat
+`start`: `start_seen`, `start_own_shape`, `start_two_heads`, `start_timed`, `start_pull100`, `start_slope` and also `pull*`.
+`theories` must beat `same_five`; otherwise only averaging helped, which any model can have. `start_placebo` is read against `start`.
+About one of 15 useless ideas gets through; a next run on new repeats has to confirm it.

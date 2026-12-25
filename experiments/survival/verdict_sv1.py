@@ -50,7 +50,9 @@ def passes(s, level):
     return ((s.pI < level) & (s.pCworse >= 0.025)) | ((s.pC < level) & (s.pIworse >= 0.025))
 
 
-SECOND = dict(start_seen=["start"], start_frailty=["start"], hazard_start=["start", "hazard"], linear_leaf=["mm"], events5=["rows5"], hazard=["hazard1"])
+SECOND = dict(start_seen=["start"], start_frailty=["start"], hazard_start=["start", "hazard"], linear_leaf=["mm"], events5=["rows5"], hazard=["hazard1"],
+              start_placebo=["start"], start_own_shape=["start", "own_shape"], start_two_heads=["start"], start_timed=["start", "timed"], start_pull100=["start", "pull100"],
+              start_slope=["start", "start_seen"], pull30=["start"], pull100=["start"], pull300=["start"], theories=["start", "same_five"], same_five=["start"])
 DIGITS = dict(dI=2, lo=2, hi=2, median=2, better=2, pI=4, pIworse=4, dC=2, betterC=2, pC=4, pCworse=4, dN=2, dU=2)
 
 
@@ -68,8 +70,9 @@ if __name__ == "__main__":
         s = summary(part)
         if level:
             s["goes on"] = passes(s, level)
-            for arm, others in SECOND.items():
-                for other in others:
+            here = set(d.arm)
+            for arm, others in ((a, o) for a, o in SECOND.items() if a in here):
+                for other in (o for o in others if o in here):
                     keep = part.index.get_level_values(1).unique()
                     s.loc[arm, f"beats {other}"] = passes(summary(compare(d[d.arm.isin([arm, other]) & d.table.isin(keep)], other)), level).iloc[0]
         print(f"\n{name}: {part.index.get_level_values(1).nunique()} tables, against {base}")

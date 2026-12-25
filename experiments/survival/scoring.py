@@ -130,8 +130,12 @@ def law_curves(ytr, ftr, yva, fva, f, times):
 
 
 def grouped_nll(y, curves, times):
-    """Mean negative log likelihood of what is known of every row: the slice between two of ``times`` that holds its event,
-    or that it outlived them. A proper score of whole curves that needs no model of the censoring."""
+    """Mean negative log likelihood of what is known of every row. A proper score of whole curves that needs no model of the censoring."""
+    return float(-np.log(grouped_chance(y, curves, times)).mean())
+
+
+def grouped_chance(y, curves, times):
+    """The chance a curve gave to what is known of its row: the slice between two of ``times`` that holds its event, or that it outlived them."""
     t, e = np.abs(y), y > 0
     s = np.c_[np.ones(len(curves)), curves, np.zeros(len(curves))]
     n = np.arange(len(y))
@@ -139,7 +143,7 @@ def grouped_nll(y, curves, times):
     past = np.searchsorted(times, t, side="right")  # and a censored row outlived the last time up to its own
     late = k == len(times)
     p = np.where(e & ~late, s[n, k] - s[n, np.minimum(k + 1, len(times))], s[n, np.where(late, len(times), past)])
-    return float(-np.log(np.maximum(p, 1e-5)).mean())
+    return np.maximum(p, 1e-5)
 
 
 def recalibrate(val, test, ytr, yva, times, prior=0.5):
