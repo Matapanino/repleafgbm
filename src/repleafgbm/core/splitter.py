@@ -51,7 +51,9 @@ class Splitter:
     ) -> None:
         self.min_samples_leaf = min_samples_leaf
         self.l2 = l2
-        self.cat_smooth = cat_smooth
+        # A category whose rows all have weight zero sums to g = h = 0; without
+        # smoothing its place in the order would be 0 / 0 (Rust panics on it).
+        self.cat_smooth = max(cat_smooth, 1e-300)
         self.min_data_per_group = min_data_per_group
         self.max_cat_threshold = max_cat_threshold
         self.level_cat_subsets = level_cat_subsets

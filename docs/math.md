@@ -120,6 +120,20 @@ b_l = - sum_{i in I_l} g_i / ( sum_{i in I_l} h_i + λ )
 
 the classic XGBoost-style Newton step with L2 damping `λ = l2_leaf`.
 
+For censored times (`RepLeafSurvival`), let `O_l` be the observed and `E_l` the expected events of
+the leaf, `g_i = e_i - o_i` and `h_i = e_i`. Moving every leaf by `b_l` changes Cox's loss by at most
+
+```text
+sum_l ( E_l (exp(b_l) - 1) - O_l b_l )
+```
+
+(`log x <= x - 1`, applied to every risk set). The smallest value of this bound, with `λ` events added
+to both counts, is
+
+```text
+b_l = log( (O_l + λ) / (E_l + λ) ) = log( 1 - G_l / (H_l + λ) )
+```
+
 ## Embedded linear leaf model
 
 For leaf `l`, an affine model over the representation `z_i = z_theta(x_i)`:
@@ -135,6 +149,15 @@ their h-weighted means, then solve the ridge normal equations
 ( Z_c^T H Z_c + λ I ) w = Z_c^T H t_c ,
 b = t_mean - w^T z_mean .
 ```
+
+For censored times (`RepLeafSurvival`) a leaf of many rows can have next to no Hessian, so its
+level is penalized as well. With `z_mean` the h-weighted mean of the leaf,
+
+```text
+min_{c, w}  sum_{i in I_l} h_i ( c + w^T (z_i - z_mean) - t_i )^2  +  λ ( c^2 + ||w||^2 )
+```
+
+gives the same `w` and the level `c = -G / (H + λ)` of a constant leaf.
 
 ### Extrapolation guard (prediction time)
 

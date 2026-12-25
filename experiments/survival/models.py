@@ -10,13 +10,15 @@ import copy
 import numpy as np
 import pandas as pd
 import scoring as S
-from candidates import AFT, CoxMM, Cure, Frailty, LogLeaf, Offset, SlicedCox, TwoHeads, expected_rank, two_head_curves
+from scipy.special import ndtri
+from candidates import AFT, CoxMM, Cure, Frailty, LogLeaf, Offset, PlainLeaf, SlicedCox, TwoHeads, expected_rank, two_head_curves
 from theories import FirstHitting, OneHead, OwnLaw, Pull, SlopeLeaf, TimedChance, seen_by, widths
 
 import repleafgbm.core.booster as booster_module
+import repleafgbm.core.linear_cox as linear_cox
 import repleafgbm.core.multiclass as multiclass_module
 import repleafgbm.sklearn as sklearn_module
-from repleafgbm import RepLeafDataset, RepLeafRegressor, make_metric
+from repleafgbm import RepLeafDataset, RepLeafRegressor, RepLeafSurvival, make_metric
 from repleafgbm.backends import make_split_backend
 from repleafgbm.core.booster import BoosterParams
 from repleafgbm.core.leaf_models import ConstantLeafModel
@@ -38,7 +40,9 @@ def plugged(log_leaf, min_events, slope=None):
     def leaf(name, l2, **kw):
         if slope is not None:
             return SlopeLeaf(l2, slope)
-        return LogLeaf(l2=l2) if name == "constant" else make_leaf(name, l2=l2, **kw)
+        if name != "constant":
+            return make_leaf(name, l2=l2, **kw)
+        return LogLeaf(l2=l2) if log_leaf else PlainLeaf(l2=l2)
 
     def backend(name="auto"):
         b = make_split_backend(name)
@@ -53,8 +57,7 @@ def plugged(log_leaf, min_events, slope=None):
         return b
 
     try:
-        if log_leaf or slope is not None:
-            sklearn_module.make_leaf_model = leaf
+        sklearn_module.make_leaf_model = leaf
         if min_events:
             booster_module.make_split_backend = backend
         yield
@@ -79,7 +82,7 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     p = {**TREE, **p}
     loss, log_leaf, m = p.pop("loss"), p.pop("log_leaf", False), p.pop("min_events", 0)
     start, shift, pull, slope = p.pop("start", None), p.pop("shift", 0), p.pop("pull", 0), p.pop("slope", None)
-    kw = {k: p.pop(k) for k in ("power", "diagonal", "noise", "sigma", "theta") if k in p}
+    kw = {k: p.pop(k) for k in ("power", "noise", "sigma", "theta") if k in p}
     objective = inner = dict(cox=CoxPH, coxmm=CoxMM, aft=AFT, frailty=Frailty)[loss](**kw)
     if loss == "aft":
         metric = make_metric(lambda a, b: objective.loss(a, b, objective.scale(a, b)) / len(a), "aft_nll")  # sigma of the training rows is too small
@@ -88,10 +91,10 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     else:
         metric = make_metric(cox_deviance, "cox_deviance")
     offset = np.zeros(len(y))
-    see_start = p.pop("see_start", False)
+    see_start, design = p.pop("see_start", False), p.pop("design", "plain")
     if start or pull:
         assert ntr != nva and loss != "aft" and start in (None, "crossfit")
-        formula = crossfit_ridge(X, cat, y, ntr, seed)[0]
+        formula = crossfit_ridge(X, cat, y, ntr, seed, design=design)[0]
         known = {ntr: formula[:ntr], nva: formula[ntr:ntr + nva]}
     if pull:
         assert loss == "coxmm"
@@ -167,12 +170,16 @@ def fit_xgboost(p, X, cat, y, ntr, nva, seed):
     for c in F.columns[np.asarray(cat, bool)]:
         F[c] = pd.Categorical(F[c], categories=sorted(F[c].iloc[:ntr].dropna().unique()))
     p = dict(p)
-    loss = p.pop("objective")
+    loss, start = p.pop("objective"), p.pop("start", False)
     q = dict(eta=0.05, max_depth=3, subsample=0.8, colsample_bytree=0.8, seed=seed, nthread=1, tree_method="hist", objective=loss, max_cat_to_onehot=8, **p)
     rows = [slice(0, ntr), slice(ntr, ntr + nva), slice(0, len(y))]
     if loss == "survival:cox":
         d = [xgb.DMatrix(F.iloc[r], label=y[r], enable_categorical=True) for r in rows]
         q["eval_metric"] = "cox-nloglik"
+        if start:  # the linear start that our own model has
+            offset = crossfit_ridge(X, cat, y, ntr, seed)[0]
+            for m, r in zip(d, rows):
+                m.set_base_margin(offset[r])
     else:
         d = []
         for r in rows:
@@ -197,37 +204,26 @@ def fit_catboost(p, X, cat, y, ntr, nva, seed):
 
     F = frame(X, cat).fillna({f"f{j}": "missing" for j in np.flatnonzero(cat)})
     names = [f"f{j}" for j in np.flatnonzero(cat)]
+    p, rows = dict(p), [slice(0, ntr), slice(ntr, ntr + nva)]
+    offset = crossfit_ridge(X, cat, y, ntr, seed)[0] if p.pop("start", False) else np.zeros(len(y))
+    train, valid = (Pool(F.iloc[r], y[r], cat_features=names, baseline=offset[r]) for r in rows)
     m = CatBoostRegressor(**{**dict(loss_function="Cox", eval_metric="Cox", iterations=ROUNDS, learning_rate=0.05, depth=4, random_seed=seed, thread_count=1, verbose=False, allow_writing_files=False), **p})
-    m.fit(Pool(F.iloc[:ntr], y[:ntr], cat_features=names), eval_set=Pool(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva], cat_features=names), early_stopping_rounds=PATIENCE)
-    return m.predict(F, prediction_type="RawFormulaVal"), dict(rounds=m.tree_count_, valid=next(iter(m.get_best_score()["validation"].values())))
+    m.fit(train, eval_set=valid, early_stopping_rounds=PATIENCE)
+    return m.predict(F, prediction_type="RawFormulaVal") + offset, dict(rounds=m.tree_count_, valid=next(iter(m.get_best_score()["validation"].values())))
 
 
 def ridge_cox(Z, y, lam, start=None):
-    """Penalised linear Cox by Newton steps on the bound ``Z' E Z``, halved while they raise the loss."""
-    b = np.zeros(Z.shape[1]) if start is None else start.copy()
-    loss, events = CoxMM(), (y > 0).sum()
-
-    def value(b):
-        return events * cox_deviance(y, Z @ b) + 0.5 * lam * b @ b
-
-    now = value(b)
-    for _ in range(200):
-        g, h = loss.grad_hess(y, Z @ b)
-        c = h @ Z / h.sum()
-        step = np.linalg.solve((Z * h[:, None]).T @ Z - h.sum() * np.outer(c, c) + lam * np.eye(len(b)), Z.T @ g + lam * b)
-        new = value(b - step)
-        while new > now + 1e-9 and np.abs(step).max() > 1e-6:
-            step = step / 2
-            new = value(b - step)
-        b, now = b - step, new
-        if np.abs(step).max() < 1e-6:
-            break
-    return b
+    return linear_cox.ridge_cox(Z, y, np.ones(len(y)), lam, start)
 
 
-def linear_design(X, cat, ntr):
-    """Standardised columns: medians for missing values and their flags; the 50 most frequent levels, the rest, and missing."""
-    cols = []
+def linear_design(X, cat, ntr, design="plain"):
+    """Standardised columns: medians for missing values and their flags; the 50 most frequent levels, the rest, and missing.
+    "rank" adds the normal scores of every number, "bends" lets its line bend at the quartiles."""
+    return _design(X, cat, ntr, design)[0]
+
+
+def _design(X, cat, ntr, design):
+    cols, levels = [], []
     for j in range(X.shape[1]):
         x = X[:, j]
         if cat[j]:
@@ -235,23 +231,42 @@ def linear_design(X, cat, ntr):
             level = level[np.argsort(-count, kind="stable")[:50]]
             cols += [(x == v).astype(float) for v in level]
             cols += [(~np.isnan(x) & ~np.isin(x, level)).astype(float), np.isnan(x).astype(float)]
+            levels += [True] * (len(cols) - len(levels))
             continue
         known = x[:ntr][~np.isnan(x[:ntr])]
-        cols.append(np.where(np.isnan(x), np.median(known) if len(known) else 0.0, x))
+        full = np.where(np.isnan(x), np.median(known) if len(known) else 0.0, x)
+        cols.append(full)
+        values = len(np.unique(known))
+        if design == "rank" and values > 2:
+            order = np.sort(known)
+            place = (np.searchsorted(order, full, "left") + np.searchsorted(order, full, "right")) / 2
+            cols.append(ndtri((place + 0.5) / (len(known) + 1)))
+        if design == "bends" and values > 8:
+            cols += [np.maximum(full - q, 0.0) for q in np.unique(np.quantile(known, [0.25, 0.5, 0.75]))]
         if np.isnan(x[:ntr]).any():
             cols.append(np.isnan(x).astype(float))
+        levels += [False] * (len(cols) - len(levels))
     Z = np.column_stack(cols)
     mean, sd = Z[:ntr].mean(0), Z[:ntr].std(0)
     keep = sd > 1e-9
-    return np.clip((Z[:, keep] - mean[keep]) / sd[keep], -5, 5)
+    return np.clip((Z[:, keep] - mean[keep]) / sd[keep], -5, 5), np.array(levels)[keep]
 
 
 LAMBDAS = np.geomspace(3000, 0.3, 14)
 
 
-def crossfit_ridge(X, cat, y, ntr, seed, folds=5):
-    """Ridge Cox scores that no training row helped to fit, the full fit for all other rows, and the chosen penalty."""
-    Z, fold = linear_design(X, cat, ntr), np.empty(ntr, int)
+def crossfit_ridge(X, cat, y, ntr, seed, folds=5, design="plain"):
+    """Ridge Cox scores that no training row helped to fit, the full fit for all other rows, and the chosen penalty.
+    "groups": levels are penalised ten times less, as much, or ten times more than numbers, whichever predicts held-out rows best."""
+    Z, levels = _design(X, cat, ntr, design)
+    if design == "groups" and levels.any() and not levels.all():
+        fits = [_crossfit(Z * np.where(levels, 10.0**e, 1.0), y, ntr, seed, folds) for e in (0, 0.5, -0.5)]
+        return min(fits, key=lambda f: cox_deviance(y[:ntr], f[0][:ntr]))
+    return _crossfit(Z, y, ntr, seed, folds)
+
+
+def _crossfit(Z, y, ntr, seed, folds):
+    fold = np.empty(ntr, int)
     r = np.random.default_rng(seed)
     for rows in (np.flatnonzero(y[:ntr] > 0), np.flatnonzero(y[:ntr] < 0)):
         fold[r.permutation(rows)] = np.arange(len(rows)) % folds
@@ -379,6 +394,9 @@ def fit_timed(p, X, cat, y, ntr, nva, seed):
 
 
 def fit_ridge(p, X, cat, y, ntr, nva, seed):
+    if "design" in p:  # exactly the linear part of a model that starts from it: no validation row is used
+        raw, lam = crossfit_ridge(X, cat, y, ntr, seed, design=p["design"])
+        return raw, dict(rounds=lam, valid=cox_deviance(y[ntr:ntr + nva], raw[ntr:ntr + nva]))
     Z, best, b = linear_design(X, cat, ntr), None, None
     for lam in LAMBDAS:
         b = ridge_cox(Z[:ntr], y[:ntr], lam, b)
@@ -438,6 +456,14 @@ def fit_pick(p, X, cat, y, ntr, nva, seed):
     return fits[best][0], dict(fits[best][1], picked=best)
 
 
+def fit_library(p, X, cat, y, ntr, nva, seed):
+    """The estimator as its users call it, with its own defaults, its own linear start and its own curves."""
+    F = frame(X, cat)
+    m = RepLeafSurvival(**{**dict(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed), **p})
+    m.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
+    return m.predict(F), dict(rounds=m.best_iteration_, valid=m.best_score_, curves=lambda rows, at: m.predict_survival_function(F.iloc[rows], at))
+
+
 def fit_blend(p, X, cat, y, ntr, nva, seed):
     """A mix of two models of log relative risk; the share is chosen on the validation rows."""
     (a, one), (b, two) = [MODELS[family](q, X, cat, y, ntr, nva, seed) for family, q in p["members"]]
@@ -484,7 +510,7 @@ def fit_mixture(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=max(i["rounds"] for _, i in fits), valid=S.grouped_nll(y[rows], curves(rows, times), times), picked=share.max(), curves=curves)
 
 
-MODELS = dict(mixture=fit_mixture, rotate=fit_rotate, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
+MODELS = dict(library=fit_library, mixture=fit_mixture, rotate=fit_rotate, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):

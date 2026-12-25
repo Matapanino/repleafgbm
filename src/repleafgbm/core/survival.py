@@ -14,7 +14,11 @@ from repleafgbm.core.objectives import _OBJECTIVE_REGISTRY, BaseObjective
 
 
 def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
-    """``time`` where ``event`` is true, ``-time`` where the row is censored."""
+    """One signed number per row: ``time`` where ``event`` is true, ``-time`` where censored.
+
+    ``event`` is bool or 0/1. Safer than ``np.where(event, time, -time)``, which takes any
+    number but 0 for an event and turns unsigned times into huge ones.
+    """
     event, time = np.asarray(event), np.asarray(time, dtype=np.float64)
     if event.ndim != 1 or event.shape != time.shape:
         raise ValueError("event and time must be one-dimensional and of the same length")
@@ -23,7 +27,10 @@ def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
     if not np.isfinite(time).all():
         raise ValueError("time must be finite")
     if not (time > 0).all():
-        raise ValueError("time must be positive; shift or drop rows with time 0")
+        raise ValueError(
+            "time must be positive. Give rows with time 0 a small time below all others; "
+            "only censored ones may be dropped"
+        )
     return np.where(event.astype(bool), time, -time)
 
 
@@ -76,17 +83,18 @@ class _RiskSets:
         with np.errstate(divide="ignore"):
             return top + np.log(sums)
 
-    def log_collected(self, values: np.ndarray, power: int = 1) -> np.ndarray:
-        """Per row, log of the sum of ``exp(values)`` over all events up to its own time.
+    def expected_events(self) -> np.ndarray:
+        """Per row, its cumulative hazard up to its own time, times its weight.
 
-        Of the k-th of d events tied with it, an event row collects only (1 - k/d)**power.
+        Of the k-th of d events tied with it, an event row collects only 1 - k/d.
         """
-        upto = np.logaddexp.accumulate(self.log_sums(values))
+        hazard = np.log(self.event_weight) - self.log_denominator
+        upto = np.logaddexp.accumulate(self.log_sums(hazard))
         out = upto[self.group]
-        own = self.log_sums(values + power * np.log1p(-self.share))
+        own = self.log_sums(hazard + np.log1p(-self.share))
         before = np.r_[-np.inf, upto[:-1]]
         out[self.rows] = np.logaddexp(before, own)[self.event_group]
-        return out
+        return np.exp(self.log_risk + out)
 
 
 class CoxPH(BaseObjective):
@@ -94,7 +102,9 @@ class CoxPH(BaseObjective):
 
     The raw score is the log relative risk; higher means earlier events. Rows are
     coupled through the risk sets, so case weights enter there as well and the
-    gradient cannot be computed row by row. The Hessian is the diagonal.
+    gradient cannot be computed row by row. The Hessian is the expected number of events of
+    a row: the curvature of an upper bound of the loss that is a sum over rows, so that a leaf
+    (``ConstantLeafModel.log_steps``) never raises the loss.
     """
 
     name = "cox"
@@ -113,11 +123,10 @@ class CoxPH(BaseObjective):
         self, y: np.ndarray, raw_pred: np.ndarray, weight: np.ndarray | None
     ) -> tuple[np.ndarray, np.ndarray]:
         s = _RiskSets(y, raw_pred, weight)
-        per_event = np.log(s.event_weight) - s.log_denominator
-        expected = np.exp(s.log_risk + s.log_collected(per_event))
-        square = np.exp(2 * s.log_risk + s.log_collected(per_event - s.log_denominator, power=2))
-        grad = expected - s.weight * s.event
-        return grad, np.maximum(expected - square, 1e-12 * s.weight.max())
+        expected = s.expected_events()
+        # Of a row that hardly is at risk, so that a leaf of such rows never divides by zero.
+        least = 1e-12 * np.where(s.weight > 0, s.weight, s.weight[s.weight > 0].min())
+        return expected - s.weight * s.event, np.maximum(expected, least)
 
     def transform(self, raw_pred: np.ndarray) -> np.ndarray:
         return raw_pred
@@ -155,7 +164,10 @@ def concordance_index(
     A pair counts if the earlier time is an event; an event and a censored row at the
     same time are comparable, two events at the same time are not. Equal scores count
     half. ``weight`` weights a pair by the product of its two rows. O(n log n).
+
+    ``y`` holds signed times. Of a model that predicts times, pass minus its predictions.
     """
+    y, score = np.asarray(y, dtype=np.float64), np.asarray(score, dtype=np.float64)
     if not np.isfinite(score).all():
         raise ValueError("scores must be finite")
     w = np.ones(len(y)) if weight is None else np.asarray(weight, dtype=np.float64)

@@ -23,13 +23,12 @@ class CoxMM(Stateful):
     """Cox with the Hessian E, the curvature of a separable upper bound of the loss.
 
     ``power`` weights an event by (share of rows still at risk) ** power: 0 is Cox, 1 is close to
-    what Harrell's C rewards. ``diagonal`` restores the true diagonal, as XGBoost uses it."""
+    what Harrell's C rewards."""
 
     name = "cox"
 
-    def __init__(self, power: float = 0.0, diagonal: bool = False) -> None:
-        assert not (power and diagonal)
-        self.power, self.diagonal = power, diagonal
+    def __init__(self, power: float = 0.0) -> None:
+        self.power = power
 
     def init_score(self, y, weight=None):
         return 0.0
@@ -38,15 +37,13 @@ class CoxMM(Stateful):
         return self.weighted_grad_hess(y, raw_pred, None)
 
     def weighted_grad_hess(self, y, raw_pred, weight):
-        if self.diagonal:
-            return CoxPH().weighted_grad_hess(y, raw_pred, weight)
         s = _RiskSets(y, raw_pred, weight)
         at = np.cumsum(np.bincount(s.group, s.weight, len(s.times))[::-1])[::-1] / s.weight.sum()
         omega = at[s.event_group] ** self.power
-        per_event = np.log(omega * s.event_weight) - s.log_denominator
+        s.event_weight = omega * s.event_weight
         observed = np.zeros(len(y))
         observed[s.rows] = omega
-        expected = np.exp(s.log_risk + s.log_collected(per_event))
+        expected = s.expected_events()
         # Rows censored before the first event have no gradient and no Hessian; a zero would turn a linear leaf's check into 0/0.
         return expected - s.weight * observed, np.maximum(expected, 1e-12)
 
@@ -54,7 +51,13 @@ class CoxMM(Stateful):
         return raw_pred
 
 
-class LogLeaf(ConstantLeafModel):
+class PlainLeaf(ConstantLeafModel):
+    """The library takes logarithms in the constant leaves of every censored loss; here each arm says so itself."""
+
+    log_steps = property(lambda self: False, lambda self, value: None)
+
+
+class LogLeaf(PlainLeaf):
     """Exact minimiser of the upper bound in a leaf, with ``l2`` as a count of prior events: log((O + c) / (E + c)).
 
     Only for gradients E - O with the Hessian E. With several scores per row, ``columns`` names those of this kind."""
@@ -62,7 +65,7 @@ class LogLeaf(ConstantLeafModel):
     columns = (0,)
 
     def fit_leaves_multiclass(self, leaf_rows_per_class, grad, hess, Z):
-        plain = ConstantLeafModel(l2=self.l2)
+        plain = PlainLeaf(l2=self.l2)
         return [(self if k in self.columns else plain).fit_leaves(rows, grad[:, k], hess[:, k], Z) for k, rows in enumerate(leaf_rows_per_class)]
 
     def fit_leaves(self, leaf_rows, grad, hess, Z=None):
