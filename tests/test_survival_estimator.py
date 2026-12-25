@@ -99,10 +99,11 @@ def test_curves_fall_from_one_and_stop_where_follow_up_ends():
 
 
 def test_expected_events_add_up_to_the_observed_ones():
-    """Breslow's identity on the training rows. It is exact only without ties."""
+    """Breslow's identity on the training rows. It is exact only without ties, and for the
+    scores the trees saw: a linear start gives training rows those of a model blind to them."""
     X, event, time = _table()
     time = time + np.random.default_rng(1).random(len(time))
-    model = _model().fit(X, _structured(event, time))
+    model = _model(linear_start=False).fit(X, _structured(event, time))
     every = np.sort(time)
     own = model.predict_cumulative_hazard_function(X, every)
     assert own[np.arange(len(X)), np.searchsorted(every, time)].sum() == pytest.approx(event.sum())
@@ -156,7 +157,9 @@ def test_linear_leaves_learn_a_straight_effect(leaf_model):
 def test_concordance_can_stop_the_training():
     X, event, time = _table(600)
     y = _structured(event, time)
-    model = _model(eval_metric="concordance", early_stopping_rounds=10, n_estimators=200)
+    model = _model(
+        eval_metric="concordance", early_stopping_rounds=10, n_estimators=200, linear_start=False
+    )
     model.fit(X[:400], y[:400], eval_set=[(X[400:], y[400:])])
     history = model.evals_result_["valid_0"]["concordance"]
     assert model.best_score_ == max(history) == pytest.approx(model.score(X[400:], y[400:]))

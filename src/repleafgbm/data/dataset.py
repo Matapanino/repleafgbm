@@ -94,6 +94,9 @@ class RepLeafDataset:
             if sample_weight is None
             else as_sample_weight(sample_weight, n_rows=self._X_raw.shape[0])
         )
+        #: Optional score per row that boosting starts from, on top of the
+        #: objective's initial score. Set by an estimator on its own view.
+        self.start: np.ndarray | None = None
         # Embedding cache: at most one encoder's output in v0. The encoder is
         # held by strong reference and compared with `is` — id()-keyed caching
         # would break if a dead encoder's id were reused by a new object.

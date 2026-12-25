@@ -234,6 +234,8 @@ class BaseRepLeafModel(BaseEstimator):
             the first eval_set must stay unseen (a test set, or rows for
             calibration). Needs ``early_stopping_rounds``. None (default)
             keeps the early-stopped model.
+        linear_start: :class:`~repleafgbm.RepLeafSurvival` only, where None
+            (default) means True; other estimators refuse True. See there.
     """
 
     _objective_name: str = "squared_error"
@@ -310,6 +312,7 @@ class BaseRepLeafModel(BaseEstimator):
         leaf_experts: list[dict | LeafExpert] | None = None,
         leaf_only_features: list[str | int] | None = None,
         refit_factor: float | None = None,
+        linear_start: bool | None = None,
     ) -> None:
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
@@ -326,6 +329,7 @@ class BaseRepLeafModel(BaseEstimator):
         self.leaf_experts = leaf_experts
         self.leaf_only_features = leaf_only_features
         self.refit_factor = refit_factor
+        self.linear_start = linear_start
         self.freeze_encoder = freeze_encoder
         self.max_leaf_emb_dim = max_leaf_emb_dim
         self.leaf_reduction = leaf_reduction
@@ -423,6 +427,8 @@ class BaseRepLeafModel(BaseEstimator):
             w = dataset.sample_weight
             leaf_model.small_hessians = 1.0 if w is None else float(w.mean())
         self._validate_leaf_expert_options()
+        with timed(profiler, "linear_start"):
+            dataset.start = self._fit_start(dataset)
         train = self._fit_leaf_encoder(dataset, leaf_model, profiler)
 
         eval_sets = self._prepare_eval_sets(eval_set)
@@ -479,6 +485,16 @@ class BaseRepLeafModel(BaseEstimator):
             self._refit(all_rows)
         return self
 
+    def _fit_start(self, dataset: RepLeafDataset) -> np.ndarray | None:
+        """Subclass hook: one score per training row that boosting starts from."""
+        if self.linear_start:
+            raise ValueError("linear_start is available in RepLeafSurvival only")
+        return None
+
+    def _start_scores(self, dataset: RepLeafDataset) -> np.ndarray | None:
+        """Subclass hook: what :meth:`_fit_start` learned, for rows that are not trained on."""
+        return None
+
     def _after_boosting(self, dataset: RepLeafDataset) -> None:
         """Subclass hook: learn what prediction needs besides the trees."""
 
@@ -510,7 +526,10 @@ class BaseRepLeafModel(BaseEstimator):
 
     def _refit(self, all_rows: RepLeafDataset) -> None:
         """Replace the early-stopped model by one trained on ``all_rows``."""
-        rounds = max(1, round(self.refit_factor * self.best_iteration_))
+        # 0 rounds stay 0: the first training found that trees do not help.
+        rounds = round(self.refit_factor * self.best_iteration_)
+        if self.best_iteration_ > 0:
+            rounds = max(1, rounds)
         best_score, evals_result = self.best_score_, self.evals_result_
         final = clone(self).set_params(
             n_estimators=rounds, early_stopping_rounds=None, refit_factor=None
@@ -539,7 +558,10 @@ class BaseRepLeafModel(BaseEstimator):
 
     @property
     def best_iteration_(self) -> int | None:
-        """Best number of trees found by early stopping (None if unused/unfitted)."""
+        """Best number of trees found by early stopping (None if unused/unfitted).
+
+        0 is possible with ``linear_start``, if no tree improved on the linear model.
+        """
         booster = getattr(self, "booster_", None)
         return None if booster is None else booster.best_iteration_
 
@@ -695,6 +717,11 @@ class BaseRepLeafModel(BaseEstimator):
         eval_sets = []
         for i, item in enumerate(eval_set or []):
             ds = self._prepare_target(self._eval_dataset(item, i), is_train=False)
+            start = self._start_scores(ds)
+            if start is not None:
+                ds.get_raw_features()  # materialize once; the view shares it
+                ds = copy.copy(ds)
+                ds.start = start
             eval_sets.append((f"valid_{i}", ds))
         return eval_sets
 
@@ -1016,6 +1043,8 @@ class BaseRepLeafModel(BaseEstimator):
         f0 = np.full(
             dataset.n_rows, objective.init_score(dataset.y, weight=sample_weight)
         )
+        if dataset.start is not None:
+            f0 = f0 + dataset.start
         if not objective.censored or sample_weight is None:
             return -objective.grad_hess(dataset.y, f0)[0]
         # Here weights shape the risk sets, so they cannot be left out. Encoders weigh
@@ -1058,10 +1087,13 @@ class BaseRepLeafModel(BaseEstimator):
         X_raw = dataset.get_raw_features()
         Z = dataset.get_embeddings(self.encoder_) if self.encoder_ is not None else None
         profiler = profiler_from_env()
-        if profiler is None:
-            return self.booster_.predict_raw(X_raw, Z)
-        with profiler.phase("predict"):
+        with timed(profiler, "predict"):
             out = self.booster_.predict_raw(X_raw, Z)
+            start = self._start_scores(dataset)
+            if start is not None:
+                out = out + start
+        if profiler is None:
+            return out
         # Merge into any fit-time phases so a profiled fit+predict reports both.
         self.phase_seconds_ = {**getattr(self, "phase_seconds_", {}), **profiler.as_dict()}
         return out
@@ -1130,13 +1162,13 @@ class BaseRepLeafModel(BaseEstimator):
         n_classes = getattr(booster, "n_classes", None)
         if n_classes is not None:  # multiclass: best_iteration_ counts rounds
             n_rounds = n_trees // n_classes
-            used_rounds = booster.best_iteration_ or n_rounds
+            used_rounds = n_rounds if booster.best_iteration_ is None else booster.best_iteration_
             used = (
                 f"trees: {n_trees} grown ({n_rounds} rounds x {n_classes} "
                 f"classes), {used_rounds * n_classes} used for prediction"
             )
         else:
-            n_used = booster.best_iteration_ or n_trees
+            n_used = n_trees if booster.best_iteration_ is None else booster.best_iteration_
             used = f"trees: {n_trees} grown, {n_used} used for prediction"
         if booster.best_iteration_ is not None:
             used += f" (early stopping, best_score={booster.best_score_:.6g})"

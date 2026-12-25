@@ -75,6 +75,20 @@ signed = encode_survival_target(y["event"], y["time"])   # the same target as on
 - `Pipeline` and `GridSearchCV` pass on `predict` and `score` only. For curves use
   `search.best_estimator_` or `pipe[-1].predict_survival_function(pipe[:-1].transform(X))`.
 
+## The linear start
+
+Before the first tree the model fits a linear Cox model with a ridge penalty, and the trees learn
+what it misses (`linear_start=True`, the default). On 30 public tables this lowered the integrated
+Brier score by 1.3% on average, and by 2.3% on the 13 tables with fewer than 500 events. On those
+small tables the trees added nothing to the linear model on average; so with few events, pass an
+`eval_set` with `early_stopping_rounds`. If no tree helps, `best_iteration_` is 0 and the
+prediction is the linear model alone.
+
+- `model.linear_start_.penalty_` is the penalty that five-fold cross-fitting chose. Each training row
+  gives the trees the score of a linear model that did not see it.
+- Feature importances and the leaves describe the trees only, not the linear part.
+- `linear_start=False` gives plain boosting.
+
 ## Settings
 
 - What counts is the number of **events**, not of rows. With fewer than a few hundred events use

@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from repleafgbm.core.linear_cox import LinearCox
 from repleafgbm.core.survival import (
     checked_time,
     concordance_index,
@@ -113,6 +114,13 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     Times must be positive. Rows censored at the time of an event were still at risk then.
 
+    With ``linear_start`` (the default) boosting starts from the scores of a linear Cox model
+    with a ridge penalty, and the trees learn what it misses. The model sees numbers
+    standardized and cut at 5 standard deviations, and the 50 most frequent levels of a
+    category; five-fold cross-fitting chooses its penalty and gives the training rows scores
+    of models that did not see them. If early stopping finds that trees do not help,
+    ``best_iteration_`` is 0; ``evals_result_`` begins after the first tree.
+
     ``eval_metric`` is "cox_deviance" by default. "concordance" is available too, but it sees
     only the order of the rows and is noisy when there are few events. A function of your own
     receives the signed times and the scores, but no weights, and is minimized unless it is
@@ -124,6 +132,7 @@ class RepLeafSurvival(BaseRepLeafModel):
         log_baseline_cumulative_hazard_: Log cumulative hazard of a row with score 0 at
             those times.
         last_time_: End of the follow-up of the training rows.
+        linear_start_: The linear model boosting started from, or None.
 
     Example:
         >>> y_train = pd.DataFrame({"event": status == "dead", "time": days})
@@ -204,15 +213,42 @@ class RepLeafSurvival(BaseRepLeafModel):
             raise ValueError("the target has no event; censored rows alone cannot be learned from")
         return dataset
 
+    def _fit_start(self, dataset: RepLeafDataset) -> np.ndarray | None:
+        self.linear_start_ = None
+        if self.linear_start is not None and not isinstance(self.linear_start, (bool, np.bool_)):
+            raise ValueError(f"linear_start must be True, False or None, got {self.linear_start!r}")
+        if self.linear_start is not None and not self.linear_start:
+            return None
+        self.linear_start_ = LinearCox()
+        return self.linear_start_.fit(
+            dataset._X_raw,
+            dataset.metadata.categorical_indices,
+            dataset.y,
+            dataset.sample_weight,
+            seed=self.random_state,
+        )
+
+    def _start_scores(self, dataset: RepLeafDataset) -> np.ndarray | None:
+        return None if self.linear_start_ is None else self.linear_start_.predict(dataset._X_raw)
+
     def _after_boosting(self, dataset: RepLeafDataset) -> None:
-        """Estimate the baseline from the training rows, with the rounds that prediction uses."""
+        """Estimate the baseline from the training rows, with the rounds that prediction uses.
+
+        The rows count with the scores the trees saw, whose linear part did not see the row.
+        """
         weight = dataset.sample_weight
         used = slice(None) if weight is None else weight > 0
         #: Log cumulative hazard, at every one of ``event_times_``, of a row with score 0.
         self.event_times_, self.log_baseline_cumulative_hazard_ = log_baseline_hazard(
-            dataset.y, self._predict_raw(dataset), weight
+            dataset.y, self._training_scores(dataset), weight
         )
         self.last_time_ = float(np.abs(dataset.y[used]).max())
+
+    def _training_scores(self, dataset: RepLeafDataset) -> np.ndarray:
+        scores = self._predict_raw(dataset)
+        if dataset.start is None:
+            return scores
+        return scores - self._start_scores(dataset) + dataset.start
 
     def predict(self, X: Any) -> np.ndarray:
         """Log relative hazard: the higher, the earlier the event is expected."""
@@ -249,6 +285,7 @@ class RepLeafSurvival(BaseRepLeafModel):
             "event_times_": self.event_times_.tolist(),
             "log_baseline_cumulative_hazard_": self.log_baseline_cumulative_hazard_.tolist(),
             "last_time_": self.last_time_,
+            "linear_start_": None if self.linear_start_ is None else self.linear_start_.to_dict(),
         }
 
     def _restore_extra_config(self, config: dict) -> None:
@@ -257,3 +294,5 @@ class RepLeafSurvival(BaseRepLeafModel):
             config["log_baseline_cumulative_hazard_"], dtype=np.float64
         )
         self.last_time_ = config["last_time_"]
+        start = config["linear_start_"]
+        self.linear_start_ = None if start is None else LinearCox.from_dict(start)

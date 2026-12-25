@@ -11,7 +11,8 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 - `RepLeafSurvival` (experimental): right-censored times with Cox's partial likelihood
   (Efron's treatment of ties, weights inside the risk sets), the metrics `cox_deviance` and
-  `concordance`, and survival curves. See [docs/survival.md](docs/survival.md) and
+  `concordance`, and survival curves. Boosting starts from a linear Cox model
+  (`linear_start=False` turns this off). See [docs/survival.md](docs/survival.md) and
   [ADR 0018](docs/adr/0018-censored-times.md).
 - `refit_factor` (default `None`, no change). After early stopping, the model is
   trained again on the training rows and the first `eval_set` together, for

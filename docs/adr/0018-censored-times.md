@@ -39,9 +39,19 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   metric reads signed times and row weights. A built-in metric of the wrong kind is refused;
   metrics written by users are trusted. "cox_deviance" is the default for early stopping:
   "concordance" sees only the order and is noisy with few events.
+- **Boosting starts from a linear Cox model** (`linear_start`, on by default). On 30 public
+  tables (206 splits) it lowered the integrated Brier score by 1.33% (95% interval 0.77 to 2.01)
+  and raised Harrell's C by 0.9 points against the same boosting without it, and it beat the
+  linear model alone. With fewer than 500 events (13 tables) the gains were 2.3% and 1.6 points,
+  but there the trees added nothing to the linear model. Three rules make it work:
+  - Training rows start from the score of a model that did not see them (five folds). Scores
+    fitted to the rows themselves look too good, and the trees would correct too little.
+  - The penalty is chosen by the same folds; no `eval_set` is needed.
+  - Early stopping may keep no tree at all (`best_iteration_ == 0`), because the start is a model
+    of its own.
 - **Curves** use Breslow's baseline with the same treatment of ties, estimated from the
-  training rows and the rounds that prediction uses. Times after the end of the follow-up give
-  NaN, not a flat line.
+  training rows with the scores the trees saw, and the rounds that prediction uses. Times after
+  the end of the follow-up give NaN, not a flat line.
 
 ## Consequences
 
@@ -53,6 +63,10 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 - XGBoost's Cox gradient depends on the order of tied rows (seen in our cross-check with ties);
   without ties the two agree.
 - Not covered: left truncation, intervals, competing risks, rows that change over time.
+
+- Other libraries can be given such a start by hand (`base_margin` in XGBoost). The gain is that
+  of the linear part, not of better trees.
+- The linear part takes about 1 s for 10,000 rows and 30 columns, and 7 s for 50,000 and 50.
 
 ## Open
 
