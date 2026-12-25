@@ -15,6 +15,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   lowered the test loss by 5.3% on average (95% interval 2.3 to 8.1; median 2.0%;
   better on 30 of 35). Training takes about twice as long.
 
+### Changed
+
+- Binning the training data takes about a quarter to a half of the time on one thread;
+  the thresholds, the bins, and the models are bit for bit the same. Whole fits gain little
+  on large tables, where binning already ran in parallel, and about a tenth on a table of
+  5,000 rows.
+
 ### Fixed
 
 - `fit` no longer changes the `RepLeafDataset` it is given. With
