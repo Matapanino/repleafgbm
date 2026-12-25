@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -95,7 +96,15 @@ def with_split_pairs(
     X_raw = dataset.get_raw_features()
     categorical = set(dataset.metadata.routing_categorical_indices)
     sources = [j for j in range(X_raw.shape[1]) if j not in categorical]
-    if ratio == 0 or len(sources) < 2:
+    if ratio == 0:
+        return grower
+    if len(sources) < 2:
+        warnings.warn(
+            "split_pairs has no effect: a pair needs at least two numerical features to "
+            f"split on, and this table has {len(sources)}. Set split_pairs=0.",
+            UserWarning,
+            stacklevel=2,
+        )
         return grower
     if params.split_backend == "cuda":
         # Its resident copy of the binned matrix assumes one matrix per fit.

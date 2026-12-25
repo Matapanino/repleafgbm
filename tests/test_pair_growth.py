@@ -148,10 +148,16 @@ def test_categorical_columns_are_never_sources():
     assert sources and 4 not in sources
 
 
-def test_one_numeric_column_means_no_pairs():
+def test_fewer_than_two_numeric_columns_means_no_pairs_and_a_warning(recwarn):
     X, y = _product_data()
-    model = RepLeafRegressor(**KW, split_pairs=2.0).fit(X[:, :1], y)
-    assert all(t.split_pairs is None for t in model.booster_.trees_)
+    one = pd.DataFrame({"x": X[:, 0], "k": pd.Categorical(np.where(X[:, 2] > 0, "u", "v"))})
+    for table in (X[:, :1], one, one[["k"]]):
+        with pytest.warns(UserWarning, match="split_pairs.*two numerical"):
+            model = RepLeafRegressor(**KW, split_pairs=2.0).fit(table, y)
+        assert all(t.split_pairs is None for t in model.booster_.trees_)
+        recwarn.clear()
+        RepLeafRegressor(**KW).fit(table, y)
+        assert not recwarn.list  # nothing to say when the option is off
 
 
 def test_same_seed_same_model():
