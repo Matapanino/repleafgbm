@@ -20,8 +20,7 @@ event_time = rng.exponential(np.exp(-X[:, 0]))      # known in this example only
 left_at = rng.exponential(2.0, size=600)            # when the row left the study
 y = pd.DataFrame({"event": event_time <= left_at, "time": np.minimum(event_time, left_at)})
 
-model = RepLeafSurvival(n_estimators=300, learning_rate=0.05, num_leaves=8,
-                        leaf_model="constant", early_stopping_rounds=30)
+model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50)
 model.fit(X[:400], y[:400], eval_set=[(X[400:500], y[400:500])])
 
 risk = model.predict(X[500:])                       # higher = event expected earlier
@@ -94,8 +93,11 @@ prediction is the linear model alone.
 - What counts is the number of **events**, not of rows. With fewer than a few hundred events use
   small trees and a low learning rate, and raise `min_samples_leaf` when events are rare: it counts
   rows.
-- **Small tables with categories or True/False columns need `min_data_per_group=10` or so.** The
-  default of 100 ignores every category with fewer rows, and with two categories the whole column.
+- Categories with fewer than `min_data_per_group` rows (20 here, 100 in the other estimators) are
+  not split off by the trees, and with two categories the whole column is ignored if one of them is
+  that small. The linear start still sees them.
+- The defaults are not those of the other estimators: 8 constant leaves, learning rate 0.05, and
+  80% of the rows and columns per tree.
 - `eval_metric`: `"cox_deviance"` (default) or `"concordance"`. Prefer the default for early
   stopping; concordance is noisy when there are few events. A function of your own is minimized;
   write `make_metric(f, minimize=False)` if higher is better.

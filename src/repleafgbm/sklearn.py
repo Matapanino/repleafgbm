@@ -234,8 +234,6 @@ class BaseRepLeafModel(BaseEstimator):
             the first eval_set must stay unseen (a test set, or rows for
             calibration). Needs ``early_stopping_rounds``. None (default)
             keeps the early-stopped model.
-        linear_start: :class:`~repleafgbm.RepLeafSurvival` only, where None
-            (default) means True; other estimators refuse True. See there.
     """
 
     _objective_name: str = "squared_error"
@@ -312,7 +310,6 @@ class BaseRepLeafModel(BaseEstimator):
         leaf_experts: list[dict | LeafExpert] | None = None,
         leaf_only_features: list[str | int] | None = None,
         refit_factor: float | None = None,
-        linear_start: bool | None = None,
     ) -> None:
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
@@ -329,7 +326,6 @@ class BaseRepLeafModel(BaseEstimator):
         self.leaf_experts = leaf_experts
         self.leaf_only_features = leaf_only_features
         self.refit_factor = refit_factor
-        self.linear_start = linear_start
         self.freeze_encoder = freeze_encoder
         self.max_leaf_emb_dim = max_leaf_emb_dim
         self.leaf_reduction = leaf_reduction
@@ -426,6 +422,7 @@ class BaseRepLeafModel(BaseEstimator):
         if self._censored:
             w = dataset.sample_weight
             leaf_model.small_hessians = 1.0 if w is None else float(w.mean())
+            leaf_model.log_steps = True
         self._validate_leaf_expert_options()
         with timed(profiler, "linear_start"):
             dataset.start = self._fit_start(dataset)
@@ -487,8 +484,6 @@ class BaseRepLeafModel(BaseEstimator):
 
     def _fit_start(self, dataset: RepLeafDataset) -> np.ndarray | None:
         """Subclass hook: one score per training row that boosting starts from."""
-        if self.linear_start:
-            raise ValueError("linear_start is available in RepLeafSurvival only")
         return None
 
     def _start_scores(self, dataset: RepLeafDataset) -> np.ndarray | None:

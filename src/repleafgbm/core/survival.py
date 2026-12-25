@@ -83,17 +83,18 @@ class _RiskSets:
         with np.errstate(divide="ignore"):
             return top + np.log(sums)
 
-    def log_collected(self, values: np.ndarray, power: int = 1) -> np.ndarray:
-        """Per row, log of the sum of ``exp(values)`` over all events up to its own time.
+    def expected_events(self) -> np.ndarray:
+        """Per row, its cumulative hazard up to its own time, times its weight.
 
-        Of the k-th of d events tied with it, an event row collects only (1 - k/d)**power.
+        Of the k-th of d events tied with it, an event row collects only 1 - k/d.
         """
-        upto = np.logaddexp.accumulate(self.log_sums(values))
+        hazard = np.log(self.event_weight) - self.log_denominator
+        upto = np.logaddexp.accumulate(self.log_sums(hazard))
         out = upto[self.group]
-        own = self.log_sums(values + power * np.log1p(-self.share))
+        own = self.log_sums(hazard + np.log1p(-self.share))
         before = np.r_[-np.inf, upto[:-1]]
         out[self.rows] = np.logaddexp(before, own)[self.event_group]
-        return out
+        return np.exp(self.log_risk + out)
 
 
 class CoxPH(BaseObjective):
@@ -101,7 +102,9 @@ class CoxPH(BaseObjective):
 
     The raw score is the log relative risk; higher means earlier events. Rows are
     coupled through the risk sets, so case weights enter there as well and the
-    gradient cannot be computed row by row. The Hessian is the diagonal.
+    gradient cannot be computed row by row. The Hessian is the expected number of events of
+    a row: the curvature of an upper bound of the loss that is a sum over rows, so that a leaf
+    (``ConstantLeafModel.log_steps``) never raises the loss.
     """
 
     name = "cox"
@@ -120,13 +123,10 @@ class CoxPH(BaseObjective):
         self, y: np.ndarray, raw_pred: np.ndarray, weight: np.ndarray | None
     ) -> tuple[np.ndarray, np.ndarray]:
         s = _RiskSets(y, raw_pred, weight)
-        per_event = np.log(s.event_weight) - s.log_denominator
-        expected = np.exp(s.log_risk + s.log_collected(per_event))
-        square = np.exp(2 * s.log_risk + s.log_collected(per_event - s.log_denominator, power=2))
-        grad = expected - s.weight * s.event
+        expected = s.expected_events()
         # Of a row that hardly is at risk, so that a leaf of such rows never divides by zero.
         least = 1e-12 * np.where(s.weight > 0, s.weight, s.weight[s.weight > 0].min())
-        return grad, np.maximum(expected - square, least)
+        return expected - s.weight * s.event, np.maximum(expected, least)
 
     def transform(self, raw_pred: np.ndarray) -> np.ndarray:
         return raw_pred

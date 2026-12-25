@@ -169,8 +169,8 @@ def test_other_estimators_point_to_this_one():
     X, event, time = _table(60)
     with pytest.raises(ValueError, match="RepLeafSurvival"):
         RepLeafRegressor(objective="cox").fit(X, np.where(event, time, -time))
-    with pytest.raises(ValueError, match="squared_error"):
-        _model(objective="squared_error").fit(X, np.where(event, time, -time))
+    with pytest.raises(TypeError, match="objective"):
+        _model(objective="squared_error")
 
 
 def test_scores_far_from_zero_give_finite_curves():

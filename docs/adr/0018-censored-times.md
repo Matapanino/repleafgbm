@@ -26,9 +26,16 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   Case weights count inside the risk sets, not only as factors of the gradient. That is what
   `BaseObjective.weighted_grad_hess` is for: other losses keep the old rule, factor times
   gradient.
-- **The Hessian is the diagonal of the true one**, as in XGBoost. The loss is not a sum over
-  rows, so the diagonal can promise too large steps where few rows are at risk. The expected
-  number of events of a row, `E_i`, is an upper bound that avoids this; see "Open".
+- **The Hessian is the expected number of events of a row, `E_i`**, not the diagonal of the
+  true one as in XGBoost. The loss is not a sum over rows; with `E_i` it is bounded by one that
+  is. In a constant leaf the bound has its minimum at `log(O / E)`, observed over expected
+  events, so a leaf never raises the loss ([math](../math.md)). On 30 public tables the usual
+  Newton step was 0.14% worse in the integrated Brier score (95% interval 0.02 to 0.26).
+- **Defaults differ from the other estimators**: constant leaves, 8 of them, at least 10 rows
+  each, learning rate 0.05, 80% of the rows and columns per tree, `min_data_per_group=20`. These are
+  the settings of those runs. Linear leaves were 0.15% worse, 16 leaves 0.43% worse. 4 leaves
+  were 0.39% better, but this was measured without a linear start; see "Open". `RepLeafSurvival` has
+  a constructor of its own for this, without `objective`, `class_weight`, and `label_smoothing`.
 - **All risk sums are kept in logarithms.** Scores can be any distance apart, and rows that
   remain after a high score has left are still compared with each other.
 - **Leaves with next to no Hessian.** Rows that leave early have a Hessian near 0. A linear leaf
@@ -59,7 +66,7 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   forgotten flag is not.
 - A `fit` that fails leaves the earlier model as it was. New trees with the baseline of an earlier
   fit would give wrong curves without an error.
-- `objective="cox"` belongs to `RepLeafSurvival`; the regressor refuses it.
+- The regressor refuses `objective="cox"`; `RepLeafSurvival` has no other loss.
 - XGBoost's Cox gradient depends on the order of tied rows (seen in our cross-check with ties);
   without ties the two agree.
 - Not covered: left truncation, intervals, competing risks, rows that change over time.
@@ -70,9 +77,6 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 
 ## Open
 
-- Defaults (kind of leaf, number of leaves, rounds) are those of the other estimators. They are
-  being compared on 30 public tables; 10 more are kept back for one final check.
-- `min_data_per_group=100` hides small categories, which matters more here than elsewhere because
-  survival tables are often small. It needs its own default.
-- `E_i` as the Hessian, exact leaf values, losses beyond Cox, and a correction of the curves
-  are compared in the same runs.
+- The number of leaves together with a linear start, losses beyond Cox, and a correction of the
+  curves are being compared on the same 30 public tables; 10 more are kept back for one final
+  check.

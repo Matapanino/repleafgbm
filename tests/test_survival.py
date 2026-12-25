@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from repleafgbm.core.leaf_models import ConstantLeafModel
 from repleafgbm.core.survival import (
     CoxPH,
     concordance_index,
@@ -39,7 +40,7 @@ def _efron_loss(y, f, w):
 
 @pytest.mark.parametrize("ties", [True, False])
 @pytest.mark.parametrize("weighted", [True, False])
-def test_cox_gradient_and_hessian_match_finite_differences(ties, weighted):
+def test_cox_gradient_matches_finite_differences_and_the_hessian_bounds_them(ties, weighted):
     y, f, w = _data(3, ties=ties)
     if weighted:
         w[[4, 9]] = 0.0
@@ -53,9 +54,29 @@ def test_cox_gradient_and_hessian_match_finite_differences(ties, weighted):
         down[i] -= eps
         values = [_efron_loss(y, v, w) for v in (up, f, down)]
         assert grad[i] == pytest.approx((values[0] - values[2]) / (2 * eps), abs=1e-6)
-        assert hess[i] == pytest.approx(
-            max((values[0] - 2 * values[1] + values[2]) / eps**2, 0.0), abs=1e-4
-        )
+        assert hess[i] >= (values[0] - 2 * values[1] + values[2]) / eps**2 - 1e-4
+    np.testing.assert_allclose(hess, grad + w * (y > 0), atol=1e-12)  # expected events
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_a_leaf_never_raises_the_loss(seed):
+    """Whatever the groups of rows and the scores: the step minimizes an upper bound."""
+    y, f, w = _data(seed, n=60)
+    f = 4 * f
+    leaves = np.array_split(np.random.default_rng(seed).permutation(len(y)), 6)
+    model = ConstantLeafModel(l2=0.0)
+    model.log_steps = True
+    for _ in range(4):
+        grad, hess = CoxPH().weighted_grad_hess(y, f, w)
+        step = model.fit_leaves(leaves, grad, hess).bias
+        after = f.copy()
+        for rows, value in zip(leaves, step):
+            after[rows] += value
+            observed, expected = w[rows][y[rows] > 0].sum(), hess[rows].sum()
+            if observed > 0:
+                assert value == pytest.approx(np.log(observed / expected))
+        assert _efron_loss(y, after, w) <= _efron_loss(y, f, w) + 1e-9
+        f = after
 
 
 def test_cox_ignores_shifts_row_order_and_time_units():
@@ -216,7 +237,7 @@ def test_cox_is_exact_when_one_row_towers_over_all_others():
     grad, hess = CoxPH().weighted_grad_hess(y, raw, None)
     # Next to nothing is left to learn: the third row dies before the second with chance e^-50.
     np.testing.assert_allclose(grad, 0, atol=1e-12)
-    np.testing.assert_allclose(hess, 0, atol=1e-12)
+    np.testing.assert_allclose(hess, 1, atol=1e-12)
     times, log_hazard = log_baseline_hazard(y, raw)
     np.testing.assert_array_equal(times, y)
     np.testing.assert_allclose(log_hazard, [-400.0, -50.0, np.log1p(np.exp(-50.0))], rtol=1e-12)
@@ -244,7 +265,7 @@ def test_a_heavy_row_leaves_the_hessians_of_the_others_alone():
     y, w = np.array([-1.0, 2.0, 3.0]), np.array([1e18, 1.0, 1.0])
     g, h = CoxPH().weighted_grad_hess(y, np.zeros(3), w)
     np.testing.assert_allclose(g, [0, -0.5, 0.5])
-    np.testing.assert_allclose(h[1:], [0.25, 0.25])
+    np.testing.assert_allclose(h[1:], [0.5, 1.5])
     _, h = CoxPH().weighted_grad_hess(y, np.zeros(3), np.array([0.0, 1.0, 1.0]))
     assert 0 < h[0] < 1e-9
 
@@ -252,7 +273,10 @@ def test_a_heavy_row_leaves_the_hessians_of_the_others_alone():
 def test_the_unit_of_the_weights_does_not_choose_the_leaves():
     from repleafgbm import RepLeafSurvival
 
+    # Every row in every tree: in a gap of the sampled rows all cuts are equally good, and
+    # rounding would choose between them.
     kw = dict(leaf_model="adaptive", n_estimators=60, num_leaves=6, min_samples_leaf=20)
+    kw["subsample"] = 1.0
     for seed, unit in ((0, 1 / 64), (2, 64.0)):  # powers of two, so that nothing is rounded
         rng = np.random.default_rng(seed)
         X = rng.normal(size=(400, 3))

@@ -188,6 +188,9 @@ class ConstantLeafModel(BaseLeafModel):
 
     name = "constant"
     uses_embeddings = False
+    #: Set for losses whose gradient is expected minus observed events and whose Hessian is the
+    #: expected ones: the leaf is then ``log((observed + l2) / (expected + l2))`` (docs/math.md).
+    log_steps = False
 
     def __init__(self, l2: float = 1.0) -> None:
         self.l2 = l2
@@ -203,6 +206,8 @@ class ConstantLeafModel(BaseLeafModel):
             [_newton_constant(grad[r], hess[r], self.l2) for r in leaf_rows],
             dtype=np.float64,
         )
+        if self.log_steps:
+            bias = np.log1p(np.maximum(bias, -1 + 1e-6))
         return LeafValues(bias=bias, weights=np.zeros((len(leaf_rows), 0)))
 
 

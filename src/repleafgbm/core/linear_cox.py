@@ -65,7 +65,7 @@ def ridge_cox(
     now = value(b)
     for _ in range(50):
         s = _RiskSets(y, Z @ b, weight)
-        expected = np.exp(s.log_risk + s.log_collected(np.log(s.event_weight) - s.log_denominator))
+        expected = s.expected_events()
         gradient = Z.T @ (expected - weight * s.event) + penalty * b
         curvature = _curvature(Z, s, expected)
         curvature[np.diag_indices_from(curvature)] += penalty

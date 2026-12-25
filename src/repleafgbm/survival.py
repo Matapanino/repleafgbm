@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from repleafgbm.core.linear_cox import LinearCox
+from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.survival import (
     checked_time,
     concordance_index,
@@ -16,6 +17,8 @@ from repleafgbm.core.survival import (
     log_baseline_hazard,
 )
 from repleafgbm.data import RepLeafDataset
+from repleafgbm.encoders import LeafExpert
+from repleafgbm.encoders.base import BaseEncoder
 from repleafgbm.sklearn import BaseRepLeafModel
 from repleafgbm.utils.validation import as_sample_weight
 
@@ -136,7 +139,7 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     Example:
         >>> y_train = pd.DataFrame({"event": status == "dead", "time": days})
-        >>> model = RepLeafSurvival(n_estimators=100, leaf_model="constant")
+        >>> model = RepLeafSurvival(n_estimators=100)
         >>> model.fit(X_train, y_train)
         >>> risk = model.predict(X_test)  # higher = earlier event
         >>> curves = model.predict_survival_function(X_test, times=[365, 730])
@@ -146,6 +149,78 @@ class RepLeafSurvival(BaseRepLeafModel):
     _eval_metric_name = "cox_deviance"
     _multi_output = False
     _censored = True
+
+    def __init__(
+        self,
+        n_estimators: int = 100,
+        learning_rate: float = 0.05,
+        num_leaves: int = 8,
+        max_depth: int = -1,
+        grow_policy: str = "leafwise",
+        min_samples_leaf: int = 10,
+        leaf_model: str = "constant",
+        leaf_gate_margin: float = 0.01,
+        leaf_gate: str = "loo",
+        leaf_fit_precision: str = "float64",
+        encoder: str | BaseEncoder | None = "identity",
+        encoder_params: dict | None = None,
+        freeze_encoder: bool = True,
+        max_leaf_emb_dim: int = 64,
+        leaf_reduction: str = "random_projection",
+        l2_leaf: float = 1.0,
+        max_bins: int = 256,
+        cat_smooth: float = 10.0,
+        min_data_per_group: int = 20,
+        max_cat_threshold: int = 32,
+        subsample: float = 0.8,
+        subsample_freq: int = 1,
+        colsample_bytree: float = 0.8,
+        split_backend: str = "auto",
+        early_stopping_rounds: int | None = None,
+        eval_metric: str | BaseMetric | Any | None = None,
+        verbose: int = 0,
+        random_state: int | None = 42,
+        device: str = "cpu",
+        leaf_experts: list[dict | LeafExpert] | None = None,
+        leaf_only_features: list[str | int] | None = None,
+        refit_factor: float | None = None,
+        linear_start: bool = True,
+    ) -> None:
+        super().__init__(
+            n_estimators=n_estimators,
+            learning_rate=learning_rate,
+            num_leaves=num_leaves,
+            max_depth=max_depth,
+            grow_policy=grow_policy,
+            min_samples_leaf=min_samples_leaf,
+            leaf_model=leaf_model,
+            leaf_gate_margin=leaf_gate_margin,
+            leaf_gate=leaf_gate,
+            leaf_fit_precision=leaf_fit_precision,
+            encoder=encoder,
+            encoder_params=encoder_params,
+            freeze_encoder=freeze_encoder,
+            max_leaf_emb_dim=max_leaf_emb_dim,
+            leaf_reduction=leaf_reduction,
+            l2_leaf=l2_leaf,
+            max_bins=max_bins,
+            cat_smooth=cat_smooth,
+            min_data_per_group=min_data_per_group,
+            max_cat_threshold=max_cat_threshold,
+            subsample=subsample,
+            subsample_freq=subsample_freq,
+            colsample_bytree=colsample_bytree,
+            split_backend=split_backend,
+            early_stopping_rounds=early_stopping_rounds,
+            eval_metric=eval_metric,
+            verbose=verbose,
+            random_state=random_state,
+            device=device,
+            leaf_experts=leaf_experts,
+            leaf_only_features=leaf_only_features,
+            refit_factor=refit_factor,
+        )
+        self.linear_start = linear_start
 
     def fit(
         self,
@@ -215,9 +290,9 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     def _fit_start(self, dataset: RepLeafDataset) -> np.ndarray | None:
         self.linear_start_ = None
-        if self.linear_start is not None and not isinstance(self.linear_start, (bool, np.bool_)):
-            raise ValueError(f"linear_start must be True, False or None, got {self.linear_start!r}")
-        if self.linear_start is not None and not self.linear_start:
+        if not isinstance(self.linear_start, (bool, np.bool_)):
+            raise ValueError(f"linear_start must be True or False, got {self.linear_start!r}")
+        if not self.linear_start:
             return None
         self.linear_start_ = LinearCox()
         return self.linear_start_.fit(

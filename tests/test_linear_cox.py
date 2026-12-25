@@ -29,7 +29,7 @@ def test_ridge_solves_its_equation_with_ties_and_weights():
     y = np.sign(y) * np.ceil(np.abs(y) * 5)
     w = np.random.default_rng(1).uniform(0.2, 3, len(y))
     b = ridge_cox(X, y, w, 7.0)
-    grad, _ = CoxPH().weighted_grad_hess(y, X @ b, w)
+    grad = CoxPH().weighted_grad_hess(y, X @ b, w)[0]
     assert np.abs(X.T @ grad + 7.0 * b).max() < 1e-3
     assert np.abs(b[0]) > 0.3
 
@@ -45,9 +45,8 @@ def test_curvature_is_the_derivative_of_the_gradient(tied):
         return X.T @ CoxPH().weighted_grad_hess(y, X @ b, w)[0]
 
     s = _RiskSets(y, X @ b, w)
-    expected = CoxPH().weighted_grad_hess(y, X @ b, w)[0] + w * (y > 0)
     want = [(gradient(b + e * d) - gradient(b - e * d)) / (2 * e) for d in np.eye(3)]
-    np.testing.assert_allclose(_curvature(X, s, expected), want, rtol=1e-6)
+    np.testing.assert_allclose(_curvature(X, s, s.expected_events()), want, rtol=1e-6)
 
 
 def test_perfectly_separated_rows_and_more_columns_than_rows_are_fitted_fast():
@@ -207,11 +206,12 @@ def test_the_baseline_uses_the_scores_the_trees_saw():
     assert np.diag(hazard).sum() == pytest.approx(yt.event.sum(), rel=0.1)
 
 
-def test_other_estimators_have_no_linear_start():
-    X, y, _ = _linear_world()
-    with pytest.raises(ValueError, match="linear_start"):
-        RepLeafRegressor(linear_start=True).fit(X, y)
+def test_linear_start_is_a_parameter_of_this_estimator_only():
     assert clone(RepLeafSurvival(linear_start=False)).get_params()["linear_start"] is False
+    assert "linear_start" not in RepLeafRegressor().get_params()
+    X, y = _frame()
+    with pytest.raises(ValueError, match="linear_start"):
+        RepLeafSurvival(linear_start="yes").fit(X, y)
 
 
 def test_the_start_is_the_same_for_every_run_and_does_not_touch_the_callers_dataset():
