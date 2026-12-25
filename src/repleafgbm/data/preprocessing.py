@@ -191,6 +191,7 @@ def encode_features(X: Any, metadata: FeatureMetadata) -> np.ndarray:
             out[:, j] = [
                 np.nan if _is_missing(v) else mapping.get(str(v), np.nan) for v in col
             ]
+            _warn_if_respelled(name, col[np.isnan(out[:, j])], mapping)
         elif name in freq_set:
             freq = metadata.frequency_maps[name]
             # Unseen categories get 0.0: zero observed training frequency.
@@ -208,6 +209,43 @@ def encode_features(X: Any, metadata: FeatureMetadata) -> np.ndarray:
                     "or clean the column."
                 ) from exc
     return out
+
+
+def _as_number(value: Any) -> float | None:
+    """``True``, ``1``, ``1.0`` and ``"1"`` are all 1.0; None if not a number."""
+    text = str(value)
+    if text in ("True", "False"):
+        return float(text == "True")
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _warn_if_respelled(name: str, unseen: Any, mapping: dict[str, float]) -> None:
+    """Report unseen values that equal a training category as numbers.
+
+    Categories are matched by their text, so a column trained as True/False and
+    predicted as 1/0 (or trained as 1 and predicted as 1.0) matches nothing and
+    every row silently counts as missing.
+    """
+    values = {str(v): v for v in unseen if not _is_missing(v)}
+    if not values:
+        return
+    known = {_as_number(c): c for c in mapping}
+    known.pop(None, None)
+    for text, value in values.items():
+        number = _as_number(value)
+        if number in known:
+            warnings.warn(
+                f"Categorical feature {name!r} contains {text!r}, which was not seen "
+                f"in training and is treated as missing, but {known[number]!r} was: "
+                "the same number spelled differently. Convert the column to the "
+                "type it had in training.",
+                UserWarning,
+                stacklevel=2,
+            )
+            return
 
 
 def _declared_categories(X: Any, name: str) -> list[str] | None:

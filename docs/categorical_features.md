@@ -19,6 +19,11 @@ and where it is going.
   column named; auto-detected columns with more than 256 categories raise a
   UserWarning (subset splits silently fall back to ordered thresholds above
   `max_bins` categories).
+- **Categories are matched by their text** (`str(value)`). A column trained as
+  `True`/`False` does not match `1`/`0`, and one trained as `1` does not match
+  `1.0` (what pandas makes of an integer column once a value is missing). Such
+  values count as missing; prediction warns about them. Keep the column's type
+  the same, or convert it to strings yourself.
 - **Frequency encoding (opt-in, Phase 15)**:
   `RepLeafDataset(..., frequency_encoded_features=[...])` encodes a column
   by its training-set frequency (proportion of rows) instead of an ordinal
