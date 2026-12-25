@@ -221,7 +221,7 @@ def two_head_risk(train_y, train_raw, raw, model: TwoHeads):
     return out
 
 
-__all__ = ["AFT", "CoxMM", "Cure", "Frailty", "LogLeaf", "Offset", "TwoHeads", "cox_deviance", "expected_rank", "two_head_curves", "two_head_risk"]
+__all__ = ["AFT", "CoxMM", "Cure", "Frailty", "LogLeaf", "Offset", "SlicedCox", "TwoHeads", "cox_deviance", "expected_rank", "two_head_curves", "two_head_risk"]
 
 
 class Frailty(CoxMM):
@@ -298,6 +298,44 @@ class Offset(Stateful):
 
     def weighted_grad_hess(self, y, raw, weight):
         return self.inner.weighted_grad_hess(y, raw + self.known[len(y)], weight)
+
+    def transform(self, raw):
+        return raw
+
+
+class SlicedCox(Stateful):
+    """Cox's loss of rows that were cut at some times: every slice of time has risk sets and a baseline of its own.
+
+    When a person's score is the same in all slices this is Cox's loss itself, so a gain can only come from effects that
+    change with time. ``known`` maps the number of rows to their slices and starting scores, as in ``Offset``."""
+
+    name = "cox"
+
+    def __init__(self, known) -> None:
+        self.known = known
+
+    def init_score(self, y, weight=None):
+        return 0.0
+
+    def parts(self, y, raw):
+        """Rows and scores of every slice that saw an event."""
+        k, start = self.known[len(y)]
+        for j in np.unique(k[y > 0]):
+            rows = np.flatnonzero(k == j)
+            yield rows, y[rows], raw[rows] + start[rows]
+
+    def grad_hess(self, y, raw):
+        g, h = np.zeros(len(y)), np.full(len(y), 1e-12)
+        for rows, target, score in self.parts(y, raw):
+            g[rows], h[rows] = CoxMM().grad_hess(target, score)
+        return g, h
+
+    def weighted_grad_hess(self, y, raw, weight):
+        assert weight is None
+        return self.grad_hess(y, raw)
+
+    def loss(self, y, raw):
+        return sum(cox_deviance(target, score) * (target > 0).sum() for _, target, score in self.parts(y, raw)) / (y > 0).sum()
 
     def transform(self, raw):
         return raw

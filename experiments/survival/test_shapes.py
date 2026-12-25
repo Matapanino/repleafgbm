@@ -34,7 +34,7 @@ def shape(kind):
 @pytest.mark.parametrize("arm", ARMS, ids=lambda a: a[0])
 @pytest.mark.parametrize("kind", ["tiny", "all_categorical", "rare_levels", "ties", "wide", "few_events"])
 def test_arm_runs_on(kind, arm, tmp_path):
-    if arm[0].startswith("sk_"):
+    if "sksurv" in str(arm):
         pytest.importorskip("sksurv")
     X, cat, y = shape(kind)
     np.savez(tmp_path / "t.npz", X=X.astype(np.float32), cat=np.array(cat, bool), y=y)

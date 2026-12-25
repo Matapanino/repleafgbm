@@ -36,7 +36,7 @@ if __name__ == "__main__":
     wheels = [str(p) for p in DATA.rglob("*.whl")]
     print(subprocess.run([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", "-q", *wheels], capture_output=True, text=True))
     import repleafgbm, repleafgbm_native, catboost, sklearn, xgboost  # fail before any fit when something does not load
-    if any(a[0].startswith("sk_") for a in CFG["arms"]):
+    if "sksurv" in json.dumps(CFG["arms"]):
         import sksurv.ensemble
         print("sksurv", sksurv.__version__)
     print("xgboost", xgboost.__version__, "catboost", catboost.__version__, "sklearn", sklearn.__version__, sys.version)

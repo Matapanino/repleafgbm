@@ -25,5 +25,9 @@ ARMS = [
     ("start_slope", "repleaf", dict(loss="coxmm", start="crossfit", see_start=True, leaf_model="embedded_linear", encoder="identity", slope=2.0)),
     # several theories together, and five times the same one as its control
     ("theories", "mixture", dict(members=[["repleaf", START], ["hazard", dict(start="ridge")], ["two_heads", dict(loss="hitting", one_head=True)], ["repleaf", dict(loss="aft", noise="normal")], ["ridge", {}]])),
+    ("other_five", "mixture", dict(members=[["repleaf", START], ["repleaf", LOG], ["ridge", {}], ["catboost", {}], ["sksurv", dict(kind="forest")]])),  # as mixed as ``theories``, without a theory
     ("same_five", "mixture", dict(members=[["repleaf", dict(START, shift=100 * k)] for k in range(5)])),
+    # all events learn and all events choose the number of rounds
+    ("start_rotate", "rotate", dict(member=["repleaf", START])),
+    ("ridge_rotate", "rotate", dict(member=["ridge", {}])),
 ]

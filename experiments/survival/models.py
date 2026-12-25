@@ -10,7 +10,7 @@ import copy
 import numpy as np
 import pandas as pd
 import scoring as S
-from candidates import AFT, CoxMM, Cure, Frailty, LogLeaf, Offset, TwoHeads, expected_rank, two_head_curves
+from candidates import AFT, CoxMM, Cure, Frailty, LogLeaf, Offset, SlicedCox, TwoHeads, expected_rank, two_head_curves
 from theories import FirstHitting, OneHead, OwnLaw, Pull, SlopeLeaf, TimedChance, seen_by, widths
 
 import repleafgbm.core.booster as booster_module
@@ -21,7 +21,7 @@ from repleafgbm.backends import make_split_backend
 from repleafgbm.core.booster import BoosterParams
 from repleafgbm.core.leaf_models import ConstantLeafModel
 from repleafgbm.core.multiclass import MulticlassBooster
-from repleafgbm.core.survival import CoxPH, concordance_index, cox_deviance
+from repleafgbm.core.survival import CoxPH, concordance_index, cox_deviance, log_baseline_hazard
 
 ROUNDS, PATIENCE = 2000, 50
 
@@ -127,9 +127,9 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     one = p.pop("one_head", False)
     leaf = (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.get("l2_leaf", 1.0))
     if one:
-        own = kind == "hitting"
-        leaf = OneHead(p.get("l2_leaf", 1.0), () if own else (0,), (1.0, 1.0) if own else (1.0, model.s**2))
-    if isinstance(model, Cure):
+        exact = dict(hitting=(), cure=(1,)).get(kind, (0,))
+        leaf = OneHead(p.get("l2_leaf", 1.0), exact, (1.0, 1.0) if kind in ("hitting", "cure") else (1.0, model.s**2))
+    elif isinstance(model, Cure):
         leaf.columns = (1,)
     p.pop("leaf_model")
     F = frame(X, cat)
@@ -188,7 +188,7 @@ def fit_xgboost(p, X, cat, y, ntr, nva, seed):
     if loss == "survival:cox":
         return raw, info
     law = AFT(q.get("aft_loss_distribution", "normal"))
-    sigma = law.scale(y[:ntr], raw[:ntr])
+    sigma = law.scale(y[ntr:ntr + nva], raw[ntr:ntr + nva])  # as for our own model: that of the training rows is too small
     return -raw, dict(info, curves=lambda rows, at: law.curves(raw[rows], sigma, at))
 
 
@@ -291,80 +291,49 @@ class OffsetHeads:
         return raw
 
 
-class HazardLoss:
-    """Poisson loss of events in time slices; ``exposure`` is what the starting model expects there."""
-
-    name = "poisson_hazard"
-
-    def __init__(self, exposure):
-        self.exposure = exposure  # by number of rows, because an objective sees only targets and scores
-
-    def init_score(self, y, weight=None):
-        return 0.0
-
-    def grad_hess(self, y, raw):
-        e = self.exposure[len(y)] * np.exp(np.clip(raw, -30, 30))
-        return e - y, np.maximum(e, 1e-12)
-
-    def weighted_grad_hess(self, y, raw, weight):
-        return self.grad_hess(y, raw)
-
-    def transform(self, raw):
-        return raw
-
-    def loss(self, y, raw):
-        return float((self.exposure[len(y)] * np.exp(np.clip(raw, -30, 30)) - y * raw).sum() / y.sum())
+def cut_rows(y, edges):
+    """Every row once per slice of time that it reached: person, slice, and the signed time of its end within the slice.
+    Slice k covers (edges[k-1], edges[k]]; who lives on is censored at the cut."""
+    t = np.abs(y)
+    last = np.searchsorted(edges, t, side="left")
+    person = np.repeat(np.arange(len(y)), last + 1)
+    k = np.concatenate([np.arange(m + 1) for m in last])
+    return person, k, np.where(k == last[person], y[person], -np.r_[edges, np.inf][k])
 
 
 def fit_hazard(p, X, cat, y, ntr, nva, seed):
     """Hazard h0(t) exp(F0(x) + F(x, t)): F0 is the cross-fitted linear Cox model (or 0) and trees may split on the time slice.
 
-    Without trees this is exactly Cox's model, and curves always fall."""
+    With one slice this is ``log`` (or ``start``) itself, and curves always fall."""
     p = {**TREE, **p}
     slices, start = p.pop("slices", 8), p.pop("start", None)
     leaf = LogLeaf if p.pop("log_leaf", True) else ConstantLeafModel
     p.pop("leaf_model")
     f0 = crossfit_ridge(X, cat, y, ntr, seed)[0] if start == "ridge" else np.zeros(len(y))
-    f0 = f0 * (S.slope(y[:ntr], f0[:ntr]) if start == "ridge" else 1.0)
     ytr = y[:ntr]
-    times = np.unique(ytr[ytr > 0])
-    cumulative = S.law_hazard(ytr, f0[:ntr], 0, times)  # Breslow's: the slices count tied rows as at risk together
-    edges = np.unique(np.quantile(ytr[ytr > 0], np.linspace(0, 1, slices + 1)[1:-1]))
-    cut = np.r_[edges, np.inf]
-
-    def table(rows):
-        t = np.abs(y[rows])
-        last = np.searchsorted(edges, t, side="left")  # slice k covers (edge[k-1], edge[k]]
-        i = np.repeat(np.arange(len(rows)), last + 1)
-        k = np.concatenate([np.arange(m + 1) for m in last])
-        base = np.r_[0.0, cumulative]
-        until = base[np.searchsorted(times, np.minimum(t[i], cut[k]), side="right")]
-        since = np.where(k > 0, base[np.searchsorted(times, np.r_[0.0, edges][k], side="right")], 0.0)
-        return i, k, (y[rows][i] > 0) & (k == last[i]), (until - since) * np.exp(f0[rows][i])
-
-    F = frame(X, cat)
-    parts, exposure = [], {}
+    edges = np.unique(np.quantile(ytr[ytr > 0], np.linspace(0, 1, slices + 1)[1:-1], method="lower"))
+    edges = edges[edges < ytr.max()]  # an empty last slice would have no baseline
+    F, sets, known, table = frame(X, cat), [], {}, {}
     for rows in (np.arange(ntr), np.arange(ntr, ntr + nva)):
-        i, k, event, e = table(rows)
-        assert len(i) not in exposure
-        exposure[len(i)] = e
-        parts.append((F.iloc[rows[i]].assign(slice=k.astype(float)).reset_index(drop=True), event.astype(float)))
-    loss = HazardLoss(exposure)
+        person, k, end = cut_rows(y[rows], edges)
+        assert len(end) not in known
+        known[len(end)] = table[len(sets)] = (k, f0[rows][person])
+        sets.append((F.iloc[rows[person]].assign(slice=k.astype(float)).reset_index(drop=True), end))
+    loss = SlicedCox(known)
     for limit in ("min_samples_leaf", "min_data_per_group"):  # given in people, counted in slices
-        p[limit] = round(p[limit] * len(parts[0][0]) / ntr)
-    train = RepLeafDataset(*parts[0])
-    valid = RepLeafDataset(*parts[1], metadata=train.metadata)
+        p[limit] = round(p[limit] * len(sets[0][0]) / ntr)
+    train = RepLeafDataset(*sets[0])
+    valid = RepLeafDataset(*sets[1], metadata=train.metadata)
     b = booster_module.Booster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), loss)
     b.fit(train, None, leaf(l2=p.get("l2_leaf", 1.0)), eval_sets=[("valid_0", valid)], eval_metric=make_metric(loss.loss, "hazard"))
-    raw = np.column_stack([b.predict_raw(RepLeafDataset(F.assign(slice=float(k)), metadata=train.metadata).get_raw_features(), None) for k in range(len(cut))])
+    raw = np.column_stack([b.predict_raw(RepLeafDataset(F.assign(slice=float(k)), metadata=train.metadata).get_raw_features(), None) for k in range(len(edges) + 1)])
+    k, start_of = table[0]
+    base = [log_baseline_hazard(sets[0][1][k == j], (start_of + raw[cut_rows(ytr, edges)[0], k])[k == j]) for j in range(len(edges) + 1)]
 
     def curves(rows, at):
-        base = np.r_[0.0, cumulative]
         total = np.zeros((len(rows), len(at)))
-        for k in range(len(cut)):
-            low = base[np.searchsorted(times, edges[k - 1], side="right")] if k else 0.0
-            step = np.maximum(base[np.searchsorted(times, np.minimum(at, cut[k]), side="right")] - low, 0.0)
-            total += np.exp(f0[rows] + raw[rows, k])[:, None] * step[None, :]
+        for j, (t, h) in enumerate(base):  # events of slice j only; after the slice its share stays
+            total += np.exp(np.minimum((f0[rows] + raw[rows, j])[:, None] + np.r_[-np.inf, h][np.searchsorted(t, at, side="right")][None, :], 6.5))
         return np.exp(-total)
 
     return raw, dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
@@ -478,6 +447,26 @@ def fit_blend(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=two["rounds"], valid=cox_deviance(y[rows], raw[rows]), picked=share)
 
 
+def fit_rotate(p, X, cat, y, ntr, nva, seed, folds=4):
+    """One model per quarter of the known rows held out, so that every event helps to learn and to choose the number of rounds.
+    A known row gets the score of the model that did not learn from it, all other rows the mean of the models."""
+    family, q = p["member"]
+    n, r, fold = ntr + nva, np.random.default_rng([seed, 4]), np.empty(ntr + nva, int)
+    for rows in (np.flatnonzero(y[:n] > 0), np.flatnonzero(y[:n] < 0)):
+        fold[r.permutation(rows)] = np.arange(len(rows)) % folds
+    raw, rounds = np.zeros(len(y)), []
+    for k in range(folds):
+        order = np.concatenate([np.flatnonzero(fold != k), np.flatnonzero(fold == k), np.arange(n, len(y))])
+        score, info = MODELS[family](dict(q), X[order], cat, y[order], int((fold != k).sum()), int((fold == k).sum()), seed)
+        assert "curves" not in info, "only scores of proportional hazards can be averaged"
+        one = np.empty(len(y))
+        one[order] = score - score[:n].mean()
+        raw[:n][fold == k] = one[:n][fold == k]
+        raw[n:] += one[n:] / folds
+        rounds.append(info["rounds"])
+    return raw, dict(rounds=float(np.mean(rounds)), valid=cox_deviance(y[ntr:n], raw[ntr:n]))
+
+
 def fit_mixture(p, X, cat, y, ntr, nva, seed):
     """The curves of several theories, mixed. The shares maximise the likelihood of the validation rows (EM), with ``prior``
     imaginary rows that no theory explains better than another."""
@@ -495,7 +484,7 @@ def fit_mixture(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=max(i["rounds"] for _, i in fits), valid=S.grouped_nll(y[rows], curves(rows, times), times), picked=share.max(), curves=curves)
 
 
-MODELS = dict(mixture=fit_mixture, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
+MODELS = dict(mixture=fit_mixture, rotate=fit_rotate, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):

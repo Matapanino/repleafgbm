@@ -28,10 +28,10 @@ ARMS = [
     ("frailty", "repleaf", dict(loss="frailty", log_leaf=True)),
     ("odds", "repleaf", dict(loss="frailty", log_leaf=True, theta=1.0)),
     ("start_frailty", "repleaf", dict(loss="frailty", log_leaf=True, start="crossfit")),
-    ("two_heads", "two_heads", dict(s=0.5, log_leaf=True)),
-    ("cure", "two_heads", dict(loss="cure", log_leaf=True)),
+    ("two_heads", "two_heads", dict(s=0.5, log_leaf=True, one_head=True)),
+    ("cure", "two_heads", dict(loss="cure", log_leaf=True, one_head=True)),
     ("hazard", "hazard", {}),
-    ("hazard1", "hazard", dict(slices=1)),  # control of hazard: the same loss, nothing changes with time
+    ("hazard1", "hazard", dict(slices=1)),  # control of hazard: nothing changes with time, so it should end where ``log`` does
     ("hazard_start", "hazard", dict(start="ridge")),
     # models of the time itself
     ("aft_normal", "repleaf", dict(loss="aft", noise="normal")),

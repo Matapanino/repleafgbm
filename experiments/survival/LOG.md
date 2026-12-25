@@ -74,3 +74,36 @@ faults that also touched arms here, so both runs were built again.
 - `linear_leaf`: the level of a linear leaf was not shrunken. A leaf of rows that leave early has next to no Hessian and moved by
   hundreds. It is now shrunken like a constant leaf, and such rows no longer set the margin of the gate that chooses linear leaves.
 About one of 15 useless ideas gets through; a next run on new repeats has to confirm it.
+
+## What two readers found while the runs waited, and what follows from which result (written 2026-12-25 13:50; neither run was sent, no result exists)
+
+Two independent readers (they did not see each other) went through both runs. Checked in the code before anything was changed:
+
+| point | true? | done |
+|---|---|---|
+| `start` can pass although its trees add nothing to the linear model it starts from | yes | `start` and `blend` must also beat `ridge` |
+| nothing that helps only tables with many events can pass | yes | the 17 tables with 500 events or more have a gate of their own, p < 0.005 like the small ones |
+| the baseline of `hazard` was fixed before the first tree, that of `log` is renewed in every round | yes | new loss `SlicedCox`: Cox's loss of rows cut at times. With one slice it is `log`, so `hazard` against `log` now asks one question only |
+| `two_heads` and `cure` still grew both trees in every round, against what this file says | yes | both keep the more useful tree |
+| `xgb_aft` took sigma from its training rows, our AFT from the validation rows | yes | the rival gets the same |
+| a mixture of theories has no control that is as mixed but without a theory | yes | `other_five` in sv2: start, log, ridge, CatBoost, forest |
+| with 100 events about 17 choose the number of rounds, and no arm asks what that costs | yes | `start_rotate` and `ridge_rotate` in sv2: four models, each with another quarter held out |
+| the repair of the curves gives every model what `prior*` and `pull*` are for | yes, by design | read their column `own` (curves before the repair) as well; a miss there does not mean that shrinkage is useless |
+| `pull*` and `start_slope` say something about published formulas | no | their formula is a ridge fit on the same table, so nothing from outside enters |
+| `hazard` cannot show an effect in one slice of a small table: a leaf needs 10 persons, about 45 to 80 rows of slices | yes | stays; a failure of `hazard` under 500 events is not evidence against effects that change with time |
+
+About 6% of useless ideas pass one of the three gates, one or two in each run. A run on new repeats has to confirm whatever passes.
+**Size**: an arm is called *noticeable* only if it adds 1 point of C or 2 points of skill (share of the Brier score of the featureless curve that is saved). These two numbers are set by hand.
+
+**What is built next, decided now.** "Beats" is the rule above, on the group of tables that is named.
+
+1. *`start` does not beat `ridge` under 500 events.* Boosting adds nothing there. The estimator gets a linear start and a gate that adds trees only if cross-fitted likelihood improves; losses and leaves for small tables are given up
+   (`power`, `prior*`, `events5`, `aft_*`, `odds`, `cure`). Next: published formulas as a centre of the shrinkage.
+2. *`start` beats both `log` and `ridge`.* Starting scores go into the library. If `start_pull100` beats `start`, its strength is learned as a law in the number of events, one table left out at a time; otherwise `pull*` is given up.
+3. *`start_rotate` beats `start`, `same_five` and `ridge_rotate`.* Rows spent on choosing the rounds are the limit of small tables: the estimator learns the number of rounds by cross-fitting and then uses all rows.
+   If it is only as good as `same_five`, averaging did it. If `ridge_rotate` gains as much, it is no edge of boosting and is reported so.
+4. *With 500 events or more, `own_shape` or `start_two_heads` beats its references.* One of the two goes into the library, the simpler one if they are close; `hazard`, `timed`, `hitting` are given up unless they beat it.
+   If only `odds` or `frailty` passes, one number (theta) does the job and no second score is built. If `hazard` alone passes, `hazard1` must first be shown to end where `log` does.
+5. *`theories` beats `same_five` but not `other_five`.* Then variety helps, not theory, and the laws are given up.
+6. *Nothing passes, or `placebo` does.* No more losses are invented. What remains is information from outside the table: life tables as a background hazard, published formulas.
+
