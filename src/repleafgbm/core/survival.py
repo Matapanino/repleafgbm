@@ -30,12 +30,22 @@ def encode_survival_target(event: np.ndarray, time: np.ndarray) -> np.ndarray:
     return np.where(event.astype(bool), time, -time)
 
 
+def _checked_time(y: np.ndarray) -> np.ndarray:
+    """The times of a signed target. Zero has no sign, so an event at time 0 would count as censored."""
+    if not (np.isfinite(y) & (y != 0)).all():
+        raise ValueError(
+            "a survival target must be finite and non-zero: the time for an event, "
+            "minus the time for a censored row"
+        )
+    return np.abs(y)
+
+
 class _RiskSets:
     """Weighted risk sums at every event, with Efron's correction for ties."""
 
     def __init__(self, y: np.ndarray, raw: np.ndarray, weight: np.ndarray | None) -> None:
         w = np.ones(len(y)) if weight is None else weight
-        time = np.abs(y)
+        time = _checked_time(y)
         self.event = (y > 0) & (w > 0)
         #: Relative risks; the partial likelihood does not see the shift.
         self.shift = float(raw.max())
@@ -73,6 +83,7 @@ class CoxPH(BaseObjective):
     name = "cox"
 
     def init_score(self, y: np.ndarray, weight: np.ndarray | None = None) -> float:
+        _checked_time(y)
         if not ((y > 0) if weight is None else (y > 0) & (weight > 0)).any():
             raise ValueError("objective='cox' needs at least one event with positive weight")
         return 0.0
@@ -96,7 +107,7 @@ class CoxPH(BaseObjective):
         at_risk = s.weight * s.risk
         grad = at_risk * hazard - s.weight * s.event
         hess = at_risk * hazard - at_risk**2 * square
-        return grad, np.maximum(hess, 0.0)
+        return grad, np.maximum(hess, 1e-12)
 
     def transform(self, raw_pred: np.ndarray) -> np.ndarray:
         return raw_pred
@@ -104,12 +115,24 @@ class CoxPH(BaseObjective):
 
 def cox_deviance(y: np.ndarray, raw: np.ndarray, weight: np.ndarray | None = None) -> float:
     """Negative log partial likelihood per (weighted) event."""
+    if not np.isfinite(raw).all():
+        raise ValueError("scores must be finite")
     s = _RiskSets(y, raw, weight)
-    w = s.weight[s.rows]
-    if not len(w):
+    if not len(s.rows):
         raise ValueError("the partial likelihood needs at least one event")
-    linear = float(w @ (raw[s.rows] - s.shift))
-    return float((s.event_weight @ np.log(s.denominator) - linear) / w.sum())
+    # In logarithms throughout, so that scores may be any distance apart.
+    with np.errstate(divide="ignore"):
+        at_risk = np.log(s.weight) + raw
+    latest_first = np.argsort(-s.group, kind="stable")
+    n_at_risk = np.cumsum(np.bincount(s.group)[::-1])[::-1]
+    total = np.logaddexp.accumulate(at_risk[latest_first])[n_at_risk - 1]
+    top = np.full(len(s.times), -np.inf)
+    np.maximum.at(top, s.event_group, at_risk[s.rows])
+    g = s.event_group
+    tied = top[g] + np.log(s.sums(np.exp(at_risk[s.rows] - top[g]))[g])
+    denominator = total[g] + np.log1p(-s.share * np.exp(np.minimum(tied - total[g], 0.0)))
+    w = s.weight[s.rows]
+    return float((s.event_weight @ denominator - w @ raw[s.rows]) / w.sum())
 
 
 def baseline_hazard(
@@ -131,8 +154,10 @@ def concordance_index(
     same time are comparable, two events at the same time are not. Equal scores count
     half. ``weight`` weights a pair by the product of its two rows. O(n log n).
     """
+    if not np.isfinite(score).all():
+        raise ValueError("scores must be finite")
     w = np.ones(len(y)) if weight is None else np.asarray(weight, dtype=np.float64)
-    time, event = np.abs(y), y > 0
+    time, event = _checked_time(y), y > 0
     # Later rows first; at one time the censored rows come before the events.
     order = np.lexsort((event, -time))
     _, rank = np.unique(score, return_inverse=True)

@@ -153,3 +153,40 @@ def test_baseline_hazard_without_scores_is_the_tie_corrected_nelson_aalen():
 def test_bad_targets_are_refused(event, time, message):
     with pytest.raises(ValueError, match=message):
         encode_survival_target(event, time)
+
+
+@pytest.mark.parametrize("bad", [0.0, np.nan, np.inf])
+def test_targets_that_hide_an_event_are_refused(bad):
+    """An event at time 0 has no sign, so it would silently count as censored."""
+    y = np.array([bad, 5.0, -7.0])
+    for use in (
+        lambda: CoxPH().init_score(y),
+        lambda: cox_deviance(y, np.zeros(3)),
+        lambda: concordance_index(y, np.zeros(3)),
+        lambda: baseline_hazard(y, np.zeros(3)),
+    ):
+        with pytest.raises(ValueError, match="non-zero"):
+            use()
+
+
+def test_undefined_scores_are_refused_by_the_metrics():
+    y, score = np.array([1.0, 5.0, -7.0]), np.array([0.0, np.nan, 1.0])
+    for metric in (cox_deviance, concordance_index):
+        with pytest.raises(ValueError, match="finite"):
+            metric(y, score)
+
+
+def test_deviance_is_exact_for_scores_far_apart():
+    y = np.array([1.0, 2.0])
+    assert cox_deviance(y, np.array([0.0, -1000.0])) == pytest.approx(0.0, abs=1e-12)
+    assert cox_deviance(y, np.array([-1000.0, 0.0])) == pytest.approx(500.0)
+    # two tied events, 2000 apart: log(1 + e^-2000) + log((1 + e^-2000) / 2) + 2000
+    tied = cox_deviance(np.array([1.0, 1.0]), np.array([0.0, -2000.0]))
+    assert tied == pytest.approx((2000.0 - np.log(2.0)) / 2)
+
+
+def test_rows_outside_every_risk_set_do_not_divide_by_zero():
+    """Rows censored before the first event have no gradient; a leaf of them stays finite."""
+    grad, hess = CoxPH().grad_hess(np.array([-1.0, -2.0, 3.0, -4.0]), np.zeros(4))
+    assert (grad[:2] == 0).all() and (hess > 0).all()
+    assert -grad[:2].sum() / hess[:2].sum() == 0.0
