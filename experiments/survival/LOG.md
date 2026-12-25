@@ -51,4 +51,19 @@ Same tables, splits, scores and rule as sv1, so the two runs can be read side by
 **Which comparison counts.** `log` for `own_*`, `hitting`, `timed`, `pull*`. Everything that begins with the linear model must beat
 `start`: `start_seen`, `start_own_shape`, `start_two_heads`, `start_timed`, `start_pull100`, `start_slope` and also `pull*`.
 `theories` must beat `same_five`; otherwise only averaging helped, which any model can have. `start_placebo` is read against `start`.
+
+**Changed after a third review (2026-12-25 10:29, still before any result; two reviewers, neither saw the other's notes).**
+
+- `hitting`: its clock ran to zero before the first training event, so one early validation row could decide when to stop. The clock
+  now stands still there. It is also set again every ten rounds so that the mean curve stays Kaplan-Meier's, as Cox's baseline is, and
+  the training stops on the likelihood of its curves.
+- Models with two scores keep only the more useful tree of a round (non-cyclic boosting). Before, a second score with nothing to learn
+  still took a tree in every round and could stop the training early. `own_shape_both` keeps both, as the control.
+- `start_slope`: exact levels as in `start`, so the slope is the only difference to `start_seen`; `l2_slope` 2 instead of 10, which was
+  so strong that slopes hardly moved in small tables.
+- `timed`: times at which fewer than a fifth of the rows are still seen are left out, as in the score, and every time counts by its share
+  of the integral.
+- AFT curves take sigma from the validation rows (the one of the training rows is too small). This also changes `aft_*` in sv1.
+- `bench.py`: a job repeated after a crash really runs alone. sv1 was built again with this before it was sent.
+- `verdict_sv1.py` now joins all comparisons into "goes on after all", and applies the rule about `placebo` by itself.
 About one of 15 useless ideas gets through; a next run on new repeats has to confirm it.

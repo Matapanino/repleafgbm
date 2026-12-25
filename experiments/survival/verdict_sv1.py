@@ -14,7 +14,7 @@ def load(paths):
     assert not any("error" in r for r in rows), [r for r in rows if "error" in r][:3]
     flat = [dict(table=r["dataset"], seed=r["seed"], arm=r["arm"], events=r["events"], fold=i, failed="failed" in f, **{k: v for k, v in f.items() if k != "failed"})
             for r in rows for i, f in enumerate(r["folds"])]
-    d = pd.DataFrame(flat)
+    d = pd.DataFrame(flat).drop_duplicates(["table", "seed", "arm", "fold"])  # sv1 and sv2 share some arms
     count = d.groupby(["table", "arm"]).size().unstack()
     assert count.notna().all().all() and (count.nunique(axis=1) == 1).all(), "some arm misses folds"
     return d
@@ -52,7 +52,7 @@ def passes(s, level):
 
 SECOND = dict(start_seen=["start"], start_frailty=["start"], hazard_start=["start", "hazard"], linear_leaf=["mm"], events5=["rows5"], hazard=["hazard1"],
               start_placebo=["start"], start_own_shape=["start", "own_shape"], start_two_heads=["start"], start_timed=["start", "timed"], start_pull100=["start", "pull100"],
-              start_slope=["start", "start_seen"], pull30=["start"], pull100=["start"], pull300=["start"], theories=["start", "same_five"], same_five=["start"])
+              start_slope=["start", "start_seen"], own_shape_both=["own_shape"], pull30=["start"], pull100=["start"], pull300=["start"], theories=["start", "same_five"], same_five=["start"])
 DIGITS = dict(dI=2, lo=2, hi=2, median=2, better=2, pI=4, pIworse=4, dC=2, betterC=2, pC=4, pCworse=4, dN=2, dU=2)
 
 
@@ -66,21 +66,28 @@ if __name__ == "__main__":
     x = compare(d, base)
     events = d.groupby("table").events.first()
     small = x[x.index.get_level_values(1).map(events) < 500]
+    if "placebo" in set(x.index.get_level_values(0)) and passes(summary(x.loc[["placebo"]]), 0.025).iloc[0]:
+        print("placebo passed: every idea has to beat it too")
+        SECOND.update({a: [*SECOND.get(a, []), "placebo"] for a in set(d.arm) - {base, "placebo", *RIVALS}})
     for name, part, level in (("all tables", x, 0.025), ("under 500 events", small, 0.005), ("500 events or more (reported only)", x.drop(small.index), None)):
         s = summary(part)
         if level:
             s["goes on"] = passes(s, level)
-            here = set(d.arm)
+            here, alone = set(d.arm), s["goes on"].copy()
             for arm, others in ((a, o) for a, o in SECOND.items() if a in here):
                 for other in (o for o in others if o in here):
                     keep = part.index.get_level_values(1).unique()
                     s.loc[arm, f"beats {other}"] = passes(summary(compare(d[d.arm.isin([arm, other]) & d.table.isin(keep)], other)), level).iloc[0]
+                    if arm != "own_shape_both":  # a control, not an idea
+                        alone[arm] = alone[arm] and s.loc[arm, f"beats {other}"]
+            s.insert(0, "goes on after all", alone)
         print(f"\n{name}: {part.index.get_level_values(1).nunique()} tables, against {base}")
         print(s.sort_values("dI").round(DIGITS).to_string(na_rep="", float_format=lambda v: f"{v:g}"))
     k = d[d.arm == base].groupby("table")[["ibs", "ibs_km", "c"]].mean()
     print("\nskill of the base over the curve without features, percent:", (100 * (1 - k.ibs / k.ibs_km)).round(1).to_dict())
     d["own"] = 100 * np.log(d.ibs_own / d.ibs)  # what the common repair changed: positive = the model's own curves were worse
-    d["cap"] = d.rounds >= 2000
-    d["no theta"] = (d.theta == 0).where(d.theta.notna())
+    d["cap"] = (d.rounds >= 2000) & ~d.arm.isin(["ridge", "theories"])  # their "rounds" are something else
+    if "theta" in d:
+        d["no theta"] = (d.theta == 0).where(d.theta.notna())
     print("\nabout the fits: rounds, share stopped by the limit of rounds, slope of the repair, own curves against repaired ones, share of theta = 0")
-    print(d.groupby("arm")[["rounds", "cap", "slope", "own", "no theta"]].mean().round(2).to_string(na_rep=""))
+    print(d.groupby("arm")[[k for k in ("rounds", "cap", "slope", "own", "no theta", "second") if k in d]].mean().round(2).to_string(na_rep=""))

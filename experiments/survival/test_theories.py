@@ -3,7 +3,7 @@ import pytest
 from candidates import CoxMM, LogLeaf, TwoHeads, two_head_curves
 from scoring import brier, kaplan_meier
 from test_candidates import data
-from theories import FirstHitting, OwnLaw, Pull, SlopeLeaf, TimedChance, seen_by
+from theories import FirstHitting, OneHead, OwnLaw, Pull, SlopeLeaf, TimedChance, seen_by, widths
 
 from repleafgbm.core.survival import cox_deviance
 
@@ -25,10 +25,34 @@ def test_drifting_health_has_the_right_derivatives_and_fits_the_whole_table_at_t
         for k in range(2):
             assert g[i, k] == pytest.approx(slopes(lambda a: m.loss(y, a), raw, i, k), rel=1e-4, abs=1e-5)
     assert (h > 0).all() and np.isfinite(h).all()
-    own = m.curves(np.zeros((1, 2)), t)[0]
-    middle = 0.5 * (kaplan_meier(y, t) + kaplan_meier(y, t, left=True))
-    dead = np.isin(t, y[y > 0])
-    np.testing.assert_allclose(own[dead], middle[dead], atol=1e-3)
+    np.testing.assert_allclose(m.curves(np.zeros((1, 2)), t)[0], np.maximum(kaplan_meier(y, t), 0.25 / 80), atol=5e-3)
+    m.set_clock(raw)  # and with any scores, on the average over the rows
+    np.testing.assert_allclose(m.curves(raw, t).mean(0), np.maximum(kaplan_meier(y, t), 0.25 / 80), atol=5e-3)
+
+
+def test_an_event_before_all_training_events_is_no_disaster():
+    y, _ = data(3, 80)
+    m = FirstHitting()
+    m.init_score(y)
+    first = y[y > 0].min()
+    zero = np.zeros((1, 2))
+    assert m.loss(np.array([first / 50]), zero) == pytest.approx(m.loss(np.array([first]), zero))
+
+
+def test_only_the_more_useful_tree_of_a_round_is_kept():
+    g = np.column_stack([[-1.0, -2.0, 0.5, 0.5], [0.1, 0.0, 0.0, -0.1]])
+    h = np.ones((4, 2))
+    leaves = [[np.array([0, 1]), np.array([2, 3])]] * 2
+    for order, winner in (([0, 1], 0), ([1, 0], 1)):
+        leaf = OneHead(1.0, scale=(1.0, 1.0))
+        out = leaf.fit_leaves_multiclass(leaves, g[:, order], h, None)
+        assert leaf.kept == [winner] and (out[1 - winner].bias == 0).all()
+        assert (np.sign(out[winner].bias) == [1, -1]).all()
+
+
+def test_the_weights_of_the_times_are_those_of_the_integral():
+    at, v = np.array([1.0, 2.0, 4.0, 9.0]), np.array([0.3, 0.1, 0.7, 0.2])
+    assert (widths(at) * v).mean() == pytest.approx(np.trapezoid(v, at) / (9 - 1))
 
 
 def test_drifting_health_density_is_the_slope_of_its_survival():
@@ -89,7 +113,9 @@ def test_slope_leaf_solves_its_least_squares_problem():
     Z, g, h = r.normal(size=(50, 3)), r.normal(size=50), r.uniform(0.1, 2, 50)
     out = SlopeLeaf(0.0, 0.0).fit_leaves([np.arange(50)], g, h, Z)
     A = np.column_stack([np.ones(50), Z[:, 2]])
-    np.testing.assert_allclose([out.bias[0], out.weights[0, 2]], np.linalg.solve(A.T @ (h[:, None] * A), -A.T @ g))
+    level, slope = np.linalg.solve(A.T @ (h[:, None] * A), -A.T @ g)
+    centre = h @ Z[:, 2] / h.sum()
+    np.testing.assert_allclose([out.bias[0], out.weights[0, 2]], [np.log1p(level + slope * centre) - slope * centre, slope])  # the level is exact
     assert (out.weights[0, :2] == 0).all()
 
 
@@ -126,3 +152,23 @@ def test_a_mixture_prefers_the_theory_that_explains_the_rows():
     assert 0.5 < info["picked"] < sure["picked"] and sure["picked"] > 0.99 and raw.shape == (600, 2) and same["picked"] == pytest.approx(0.5)
     c = info["curves"](np.arange(5), np.array([0.5, 1.0, 2.0]))
     assert (np.diff(c, axis=1) <= 0).all() and ((c > 0) & (c < 1)).all()
+
+
+def test_slope_leaves_see_the_starting_score_in_the_last_column():
+    """Also with categories and missing values in the table."""
+    import models
+    from smoke import table
+
+    X, cat, y = table(2, 400)
+    X = np.column_stack([X, np.where(np.arange(400) % 3 == 0, np.nan, X[:, 0]), np.arange(400) % 5])
+    cat, seen = [*cat, 0, 1], []
+    old = SlopeLeaf.fit_leaves
+    SlopeLeaf.fit_leaves = lambda self, rows, g, h, Z=None: (seen.append(np.array(Z[:, -1])), old(self, rows, g, h, Z))[1]
+    try:
+        p = dict(loss="coxmm", start="crossfit", see_start=True, leaf_model="embedded_linear", encoder="identity", slope=2.0)
+        models.fit_repleaf(p, X, cat, y, 250, 90, 0)
+    finally:
+        SlopeLeaf.fit_leaves = old
+    start = models.crossfit_ridge(X, cat, y, 250, 0)[0][:250]
+    assert len(seen) and np.isnan(X).any()
+    assert abs(np.corrcoef(seen[0], start)[0, 1]) > 0.9999 and abs(np.corrcoef(seen[-1], start)[0, 1]) > 0.9999

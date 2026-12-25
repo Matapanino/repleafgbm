@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import scoring as S
 from candidates import AFT, CoxMM, Cure, Frailty, LogLeaf, Offset, TwoHeads, expected_rank, two_head_curves
-from theories import FirstHitting, OwnLaw, Pull, SlopeLeaf, TimedChance, seen_by
+from theories import FirstHitting, OneHead, OwnLaw, Pull, SlopeLeaf, TimedChance, seen_by, widths
 
 import repleafgbm.core.booster as booster_module
 import repleafgbm.core.multiclass as multiclass_module
@@ -104,7 +104,7 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
         info["theta"] = inner.theta = inner.history[est.best_iteration_ - 1]
         info["curves"] = lambda rows, at: inner.curves(y[:ntr], raw[:ntr], raw[rows], at)
     if loss == "aft":
-        sigma = info["sigma"] = inner.scale(y[:ntr], raw[:ntr])
+        sigma = info["sigma"] = inner.scale(y[ntr:ntr + nva], raw[ntr:ntr + nva])  # that of the training rows is too small
         info["curves"] = lambda rows, at: inner.curves(raw[rows], sigma, at)
         return -raw, info
     return raw, info
@@ -114,7 +114,11 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     p = {**TREE, **p}
     kind, start = p.pop("loss", None), p.pop("start", None)
     model = dict(cure=Cure, hitting=FirstHitting).get(kind, lambda: OwnLaw(p.pop("s", 0.5), clock=p.pop("clock")) if kind == "law" else TwoHeads(p.pop("s", 0.5)))()
+    one = p.pop("one_head", False)
     leaf = (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.get("l2_leaf", 1.0))
+    if one:
+        own = kind == "hitting"
+        leaf = OneHead(p.get("l2_leaf", 1.0), () if own else (0,), (1.0, 1.0) if own else (1.0, model.s**2))
     if isinstance(model, Cure):
         leaf.columns = (1,)
     p.pop("leaf_model")
@@ -126,7 +130,11 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
         offset[:, 0] = crossfit_ridge(X, cat, y, ntr, seed)[0]
     boosted = OffsetHeads(model, {ntr: offset[:ntr], nva: offset[ntr:ntr + nva]}) if start else model
     b = MulticlassBooster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), boosted)
-    b.fit(train, None, leaf, eval_sets=[("valid_0", valid)], eval_metric=make_metric(lambda a, r: boosted.loss(a, r) / (a > 0).sum(), "cox2"))
+    times = S.horizons(y[:ntr])
+    score = (lambda a, r: S.grouped_nll(a, model.curves(r, times), times)) if kind == "hitting" else (lambda a, r: boosted.loss(a, r) / (a > 0).sum())
+    b.fit(train, None, leaf, eval_sets=[("valid_0", valid)], eval_metric=make_metric(score, "cox2"))
+    if kind == "hitting":
+        model.clock = model.history[b.best_iteration_ - 1]
     raw = b.predict_raw(RepLeafDataset(F, metadata=train.metadata).get_raw_features(), None) + offset
 
     def curves(rows, at):
@@ -136,7 +144,10 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
             return model.curves(raw[rows], at)
         return two_head_curves(y[:ntr], raw[:ntr], raw[rows], model, at)
 
-    return raw, dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
+    info = dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
+    if one:
+        info["second"] = float(np.mean(leaf.kept[:b.best_iteration_]))  # share of rounds that went to the second score
+    return raw, info
 
 
 def fit_xgboost(p, X, cat, y, ntr, nva, seed):
@@ -357,6 +368,8 @@ def fit_timed(p, X, cat, y, ntr, nva, seed):
     p.pop("leaf_model")
     ytr = y[:ntr]
     at = np.unique(np.quantile(ytr[ytr > 0], (np.arange(k) + 0.5) / k * 0.9 + 0.02))
+    seen = S.kaplan_meier(ytr, at, censoring=True) >= 0.2  # as in scoring.horizons: later rows would weigh too much
+    at = at[seen] if seen.sum() >= 3 else at[:3]
     f0 = crossfit_ridge(X, cat, y, ntr, seed)[0] if start else np.zeros(len(y))
     f0 = f0 * (S.slope(ytr, f0[:ntr]) if start else 1.0)
     chance = lambda rows, times: S.breslow_curves(ytr, f0[:ntr], f0[rows], times)  # noqa: E731
@@ -364,6 +377,7 @@ def fit_timed(p, X, cat, y, ntr, nva, seed):
     loss, F, sets = TimedChance(), frame(X, cat), []
     for rows in (np.arange(ntr), np.arange(ntr, ntr + nva)):
         i, j, state, w = seen_by(y[rows], ytr, at)
+        w = w * widths(at)[j]
         assert len(i) not in loss.known
         loss.known[len(i)] = (w, logit(chance(rows, at))[i, j])
         sets.append((F.iloc[rows[i]].assign(slice=j.astype(float)).reset_index(drop=True), state))
@@ -494,7 +508,7 @@ def run(family, p, X, cat, y, ntr, nva, seed):
     out = S.evaluate(y[tr], y[va], y[te], risk, own, main, times)
     if ph:
         out["ibs_law"] = S.brier(y[tr], y[te], S.law_curves(y[tr], raw[tr], y[va], raw[va], raw[te], times), times)
-    return {**out, "slope": b, "valid": float(info["valid"]), "rounds": float(info["rounds"]), **{k: float(info[k]) for k in ("theta", "sigma", "picked") if k in info}}
+    return {**out, "slope": b, "valid": float(info["valid"]), "rounds": float(info["rounds"]), **{k: float(info[k]) for k in ("theta", "sigma", "picked", "second") if k in info}}
 
 
 __all__ = ["MODELS", "concordance_index", "multiclass_module", "run"]

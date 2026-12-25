@@ -75,7 +75,7 @@ def run_all(data, units, arms, budget, workers=4, parent=None, work=WORK):
     with path.open("a") as fh:
         while live or (jobs and time.time() - start < budget):
             # A job that was running when a worker died is repeated alone, so that it cannot take others with it.
-            while jobs and len(live) < (1 if lost.get(jobs[-1][1:4]) else workers) and time.time() - start < budget:
+            while jobs and len(live) < (1 if any(lost.get(j[1:4]) for j in [jobs[-1], *live.values()]) else workers) and time.time() - start < budget:
                 job = jobs.pop()
                 try:
                     live[ex.submit(cell, job)] = job
