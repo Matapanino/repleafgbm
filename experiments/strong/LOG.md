@@ -1180,3 +1180,34 @@ each also refitted, and at half its rate and refitted. Limits as in the final co
 The two runs of the final comparison were given 28000 s for starting cells; cells already running then go on to the end. One cell there fits 20 CatBoost settings with up to 10000 rounds and again at half the rate, so the last ones can last hours, and a session that reaches 12 hours is ended, possibly without its records. The running kernels cannot be changed (s0 reaches 12 hours at 20:06, s1 at 21:30). `bench.run` now gives up the cells still running after 11.5 hours (`stop_sec`), keeps the finished ones and leaves the rest to the next run.
 
 If a run of the final comparison is lost, the same cells are run again in smaller parts: same arms, tables, splits and rule. No score has been collected or looked at, so this is a repair in the sense of the rule, not a second try.
+
+### RESULT of the final comparison, read once at 2026-12-25 17:26: no difference was shown
+
+Both runs complete: 50 tables, splits 0 and 1, 8 arms, no failed fit. `verdict_final.py` unchanged since 13:44, before any score was seen. Records: `results_final_s0.jsonl`, `results_final_s1.jsonl`.
+
+- **The frozen recipe, one setting, against the best of 20 CatBoost settings: mean -0.92% [-2.04, +0.21], median -0.38, signed-rank p 0.057, better on 31 of 50, splits -0.65 and -1.19.** The rule asked for p < 0.05, so the sentence is "no difference was shown". This does not say that the two are equal, and p 0.057 is not "almost a win".
+- The difference is a third of what the 35 tables of u1 showed (-3.0): those tables had helped to choose parts, and the average there rested on a few of them.
+- **Second reading (regression that CatBoost predicts well): does not hold.** Only 5 such tables (8 were asked for), mean -2.19, median -2.21, better on 4. The claim is dropped.
+- Without the 1% floor the mean is +3.5: on tables where both are close to perfect the recipe is worse in relative terms.
+- Lost by more than 5%: Amazon_employee +12.3, car +10.0, house_16H_reg +5.6. Won by more than 5%: space_ga, road_safety, house_prices, Brazilian_houses, pol_cls.
+- By group (described, not tested): no categories -1.56 (27 tables), some categories -0.17 (23); regression -1.48, two classes -0.99, several classes +1.07 (7).
+- Refit pays on both sides again (-3.3 and -2.4). The best of 20 against the average of CatBoost's best five: no difference.
+- Plain recipe against the best of 20, split 0, 3000 rounds: LightGBM -3.4 (median -1.3, 36 of 50), XGBoost -4.7 (median -1.7, 36 of 50), CatBoost -0.4.
+
+**What may be said**: with one fixed setting the prototype does about as well as CatBoost tuned by 20 trials. **What may not be said**: that it beats CatBoost. These 50 tables are now open; a later claim needs new ones.
+
+### After the verdict: where the lead is missing (2026-12-25 17:29; exploration, hypotheses only)
+
+`explore_final.py`, `explore_cats.py`. One setting of ours against the best of 20 CatBoost settings, the 50 tables and the 35 of u1 together:
+
+| share of categorical columns | tables | mean | median | better on |
+|---|---|---|---|---|
+| none | 41 | -2.3 | -1.4 | 30 |
+| up to half | 19 | -2.9 | -2.4 | 13 |
+| more than half | 17 | -0.6 | +0.3 | 7 |
+| all | 8 | +1.0 | +0.5 | 3 |
+
+- **The development tables could not show this: only 4 of the 37 have more than half categorical columns.** The parts for categories (target statistics, crosses, level means, names) were rejected on them. On those 4, all category parts together read -2.5, better on 3.
+- One setting against one setting (split 0, 3000 rounds): CatBoost's defaults -4.0 (median -1.5, 36 of 50), LightGBM's -5.6 (48 of 50), XGBoost's -7.1 (47 of 50).
+- With the 50 tables open there are 32 open tables of this kind for development. The next claim needs new tables.
+
