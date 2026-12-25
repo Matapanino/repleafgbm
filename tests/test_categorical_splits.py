@@ -1,9 +1,11 @@
 """Tests for native categorical subset splits (Phase 8)."""
 
 import json
+import warnings
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from repleafgbm import RepLeafClassifier, RepLeafDataset, RepLeafRegressor
 
@@ -238,3 +240,61 @@ def test_numeric_ndarray_predict_on_numeric_model_still_works():
     ).fit(X, y)
     pred = model.predict(rng.normal(size=(10, 3)))
     assert pred.shape == (10,)
+
+
+def _four_levels(n=1200, seed=0):
+    rng = np.random.default_rng(seed)
+    c = rng.integers(0, 4, n)
+    X = pd.DataFrame({"c": pd.Categorical(c), "x": rng.normal(size=n)})
+    return X, c, np.array([0.0, 1.0, 2.0, 3.0])[c] + 0.1 * rng.normal(size=n)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "auto"])
+def test_category_of_weight_zero_without_smoothing(backend):
+    """0 / 0 has no place in the order of the categories: Rust used to panic."""
+    X, c, y = _four_levels()
+    params = dict(n_estimators=40, leaf_model="constant", l2_leaf=0.0, split_backend=backend)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model = RepLeafRegressor(cat_smooth=0.0, **params).fit(
+            X, y, sample_weight=np.where(c == 2, 0.0, 1.0)
+        )
+    used = c != 2
+    assert np.sqrt(np.mean((model.predict(X)[used] - y[used]) ** 2)) < 0.3
+
+
+@pytest.mark.parametrize("backend", ["numpy", "auto"])
+def test_max_cat_threshold_zero_means_no_categorical_split(backend):
+    X, c, y = _four_levels()
+    model = RepLeafRegressor(
+        n_estimators=5, leaf_model="constant", max_cat_threshold=0, split_backend=backend
+    ).fit(X, y)
+    same_x = pd.DataFrame({"c": pd.Categorical([0, 1, 2, 3]), "x": np.zeros(4)})
+    assert np.ptp(model.predict(same_x)) == 0
+
+
+@pytest.mark.parametrize(
+    "train, later",
+    [
+        ([True, False], [1, 0]),
+        ([True, False], [1.0, 0.0]),
+        (["1", "2"], [1.0, 2.0]),
+        ([1.0, 2.0], [1, 2]),
+    ],
+)
+def test_categories_spelled_differently_when_predicting_are_reported(train, later):
+    X, _, _ = _four_levels()
+    pick = np.arange(len(X)) % 2
+    X["c"] = pd.Series(train, dtype=object).to_numpy()[pick]
+    model = RepLeafRegressor(n_estimators=5, leaf_model="constant").fit(X, pick.astype(float))
+    with pytest.warns(UserWarning, match="'c'.*spelled differently"):
+        model.predict(pd.DataFrame({"c": later, "x": [0.0, 0.0]}))
+
+
+def test_new_and_missing_categories_are_not_reported():
+    X, _, y = _four_levels()
+    X["c"] = np.where(X["x"] > 0, "a", "b")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model = RepLeafRegressor(n_estimators=5, leaf_model="constant").fit(X, y)
+        model.predict(pd.DataFrame({"c": ["a", "z", None, "7"], "x": np.zeros(4)}))

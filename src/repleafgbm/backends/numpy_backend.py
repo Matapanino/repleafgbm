@@ -123,7 +123,7 @@ class NumPySplitBackend(BaseSplitBackend):
         g, h, n = hist_f[:n_bins, 0], hist_f[:n_bins, 1], hist_f[:n_bins, 2]
         miss_g, miss_h, miss_n = hist_f[n_bins]
         present = np.flatnonzero(n >= max(min_data_per_group, 1))
-        if present.size < 2:
+        if present.size < 2 or max_cat_threshold < 1:
             return None
         order = present[
             np.argsort(g[present] / (h[present] + cat_smooth), kind="stable")
