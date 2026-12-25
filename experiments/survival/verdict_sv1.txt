@@ -1,0 +1,158 @@
+failed fits: {} of 21630
+
+all tables: 30 tables, against log
+               goes on after all    dI    lo    hi  median  better     pI  pIworse    dC  betterC     pC  pCworse    dN    dU    dS   seen  goes on beats ridge beats start beats hazard beats mm beats rows5 beats hazard1
+hazard_start               False -1.45 -2.11 -0.89   -0.92    0.97      0        1  0.92      0.8      0        1 -1.06  0.96  1.27  False     True                   False         True                                   
+start_frailty              False -1.36 -2.01 -0.79   -0.84     0.9      0        1  0.91      0.8      0        1 -0.72  0.95   1.2  False     True                   False                                                
+start                       True -1.33 -2.01 -0.77   -0.77    0.87      0        1  0.93      0.8      0        1 -0.59  0.97  1.18  False     True        True                                                            
+blend                      False -1.28 -1.84 -0.78   -0.73     0.9      0        1  0.93     0.87      0        1 -0.53  0.96  1.13  False     True       False                                                            
+start_seen                 False -1.23 -1.87 -0.71   -0.83    0.83      0        1  0.83     0.73 0.0001   0.9999 -0.51  0.88  1.09  False     True                   False                                                
+ridge                       True -0.85 -1.69  0.04   -0.63    0.77 0.0192   0.9818  0.77      0.6 0.0249   0.9764 -0.29  0.84  0.78  False     True                                                                        
+lines                       True -0.62 -0.97 -0.32    -0.4    0.77 0.0001   0.9999  0.52      0.8      0        1 -0.28  0.54  0.58  False     True                                                                        
+stumps                      True -0.51 -0.88 -0.17   -0.27    0.67 0.0053    0.995  0.29     0.57 0.0366   0.9651 -0.22  0.28  0.46  False     True                                                                        
+leaves4                     True -0.39 -0.56 -0.23   -0.32     0.9      0        1   0.3     0.87      0        1 -0.13  0.29  0.34  False     True                                                                        
+xgb_aft                     True -0.38 -0.87   0.1   -0.49    0.73 0.0104   0.9902  0.32     0.73 0.0073   0.9932  0.21  0.25  0.34  False     True                                                                        
+two_heads                   True -0.38 -0.59 -0.16   -0.32     0.8 0.0001   0.9999  0.16     0.67 0.0164   0.9845 -0.72  0.16  0.34  False     True                                                                        
+odds                        True -0.36 -0.54 -0.18   -0.37    0.77 0.0002   0.9999  0.26     0.83 0.0003   0.9997 -0.79  0.23  0.31  False     True                                                                        
+prior20                     True  -0.3 -0.46 -0.16   -0.27    0.77 0.0001   0.9999  0.17     0.77 0.0001   0.9999 -0.19  0.17  0.26  False     True                                                                        
+hazard                      True  -0.3 -0.49 -0.11   -0.28    0.83 0.0004   0.9996  0.04      0.6 0.1447     0.86 -0.79  0.06  0.25  False     True                                                                    True
+aft_logistic                True -0.26  -0.5 -0.02   -0.26    0.73 0.0098   0.9907  0.12     0.57  0.079   0.9241 -0.36  0.08  0.22  False     True                                                                        
+events5                    False -0.26 -0.71  0.02   -0.06     0.6  0.073   0.9299  0.15     0.67 0.1311   0.8733 -0.06  0.17  0.23  False    False                                                     False              
+rows5                       True -0.22 -0.67  0.06    0.01    0.43 0.5724   0.4356  0.16      0.7 0.0117    0.989  0.05  0.17   0.2  False     True                                                                        
+prior5                      True -0.15 -0.24 -0.07    -0.1     0.7 0.0009   0.9992  0.11      0.8 0.0001   0.9999 -0.11  0.11  0.13  False     True                                                                        
+symmetric                  False -0.15 -0.42   0.1   -0.25    0.67 0.0303   0.9712  0.09      0.6 0.0481    0.954     0  0.11  0.14  False    False                                                                        
+cure                       False -0.13 -0.29  0.04   -0.12    0.67 0.0759    0.927   0.1     0.67  0.044    0.958 -0.27  0.09  0.12  False    False                                                                        
+hazard1                     True -0.09 -0.16 -0.01   -0.08    0.63 0.0077   0.9927   0.1     0.63 0.0073   0.9932 -0.05  0.11  0.08  False     True                                                                        
+xgb_cox                    False -0.09 -0.47  0.21    0.05    0.47 0.4516   0.5564  0.11     0.57 0.1027    0.901  0.48  0.11  0.08  False    False                                                                        
+power                       True -0.07 -0.19  0.05   -0.07    0.63 0.1447     0.86  0.17     0.87      0        1 -0.01  0.13  0.06  False     True                                                                        
+frailty                    False -0.04 -0.08 -0.01   -0.02    0.57 0.0288   0.9725     0     0.47 0.3044    0.703 -0.05     0  0.04  False    False                                                                        
+placebo                    False -0.03 -0.11  0.06   -0.02    0.57 0.1592   0.8457  0.04     0.57 0.1103   0.8935 -0.02  0.06  0.03  False    False                                                                        
+aft_normal                 False -0.01  -0.3  0.31   -0.08    0.53  0.306   0.7011  0.06     0.57 0.3728   0.6348  0.14  0.01  0.02  False    False                                                                        
+aft_extreme                False  0.11 -0.12  0.31     0.2     0.3 0.9476   0.0547  -0.1     0.23  0.995   0.0053  0.19 -0.11  -0.1  False    False                                                                        
+mm                         False  0.11     0  0.21    0.13     0.3 0.9845   0.0164  0.01      0.4 0.7354   0.2713  0.14     0 -0.09  False    False                                                                        
+newton                     False  0.14  0.02  0.26    0.18     0.3 0.9959   0.0044 -0.02      0.4  0.927   0.0759  0.17 -0.02 -0.12  False    False                                                                        
+linear_leaf                False  0.15  0.04  0.26    0.19     0.3 0.9983   0.0019    -0     0.43 0.7011    0.306  0.17    -0 -0.13  False    False                                         False                          
+sk_boost                   False   0.3  -0.1  0.67    0.25     0.4 0.9498   0.0524  0.03     0.43 0.5882   0.4197  0.44  0.05 -0.25  False    False                                                                        
+leaves16                   False  0.43  0.32  0.54    0.53     0.1      1        0 -0.35     0.13      1        0   0.2 -0.34 -0.39  False    False                                                                        
+cat_cox                    False  1.76  0.11  3.54    0.12     0.5 0.8457   0.1592 -1.19      0.4  0.956    0.046  1.19  -1.1 -1.46  False    False                                                                        
+sk_forest                  False  2.01   1.1  2.96    1.89    0.23 0.9999   0.0001 -0.28     0.43 0.7739   0.2323  3.34 -0.23 -1.71  False    False                                                                        
+
+under 500 events: 13 tables, against log
+               goes on after all    dI    lo    hi  median  better     pI  pIworse    dC  betterC     pC  pCworse    dN    dU    dS   seen  goes on beats ridge beats start beats hazard beats mm beats rows5 beats hazard1
+hazard_start               False -2.39 -3.48 -1.41   -1.82       1 0.0001        1  1.59     0.92 0.0002   0.9999 -1.12  1.65  2.08   True     True                   False         True                                   
+start_frailty              False -2.35 -3.54 -1.44   -2.08       1 0.0001        1  1.56        1 0.0001        1 -1.01  1.62  2.05   True     True                   False                                                
+start                      False -2.32 -3.53 -1.39   -1.94       1 0.0001        1  1.57        1 0.0001        1 -0.93  1.61  2.03   True     True       False                                                            
+ridge                       True  -2.3 -3.55 -1.24   -1.35       1 0.0001        1   1.6     0.69 0.0067   0.9948 -0.82  1.67  2.07   True     True                                                                        
+start_seen                 False -2.13  -3.3 -1.22   -1.82    0.92 0.0002   0.9999  1.46     0.92 0.0006   0.9996 -0.78  1.51  1.87   True     True                   False                                                
+blend                      False -2.04 -3.04 -1.21   -1.95       1 0.0001        1   1.5        1 0.0001        1 -0.73  1.54  1.79   True     True       False                                                            
+cat_cox                     True -1.28 -2.21 -0.49   -0.95    0.85  0.004   0.9969  0.78     0.77 0.0471   0.9598 -0.18  0.83   1.1  False     True                                                                        
+stumps                      True -1.23 -1.66 -0.82   -1.28    0.92 0.0002   0.9999   0.6     0.77 0.0085   0.9933 -0.54   0.6  1.08  False     True                                                                        
+xgb_aft                     True -1.02  -1.8  -0.5    -0.6       1 0.0001        1  0.55     0.85 0.0107   0.9915  0.94  0.55  0.91  False     True                                                                        
+lines                      False -0.94 -1.63 -0.32   -0.97    0.77 0.0107   0.9915  0.83     0.85 0.0052    0.996 -0.36  0.84  0.89  False    False                                                                        
+leaves4                     True  -0.6 -0.89  -0.3   -0.59    0.85 0.0023   0.9983  0.48     0.92 0.0002   0.9999 -0.21  0.46  0.52  False     True                                                                        
+events5                    False -0.56 -1.55  0.01   -0.08    0.69 0.0839   0.9268  0.33     0.69 0.1527   0.8633 -0.11  0.35  0.51  False    False                                                     False              
+rows5                       True -0.55 -1.53  0.04   -0.04    0.54 0.2072   0.8121  0.38     0.92  0.004   0.9969  0.08   0.4   0.5  False     True                                                                        
+prior20                     True -0.53  -0.8 -0.29   -0.33    0.92 0.0006   0.9996  0.27     0.92 0.0004   0.9998 -0.32  0.27  0.46  False     True                                                                        
+odds                        True -0.48 -0.79 -0.26   -0.37    0.92 0.0004   0.9998  0.38     0.92 0.0017   0.9988 -0.86  0.35  0.43  False     True                                                                        
+symmetric                  False  -0.4 -0.88  0.01   -0.42    0.69 0.0549   0.9529  0.29     0.85 0.0133   0.9893  0.04   0.3  0.35  False    False                                                                        
+aft_logistic               False  -0.4 -0.81 -0.05   -0.19    0.77 0.0199   0.9836  0.16     0.54 0.1879   0.8302 -0.11  0.17  0.35  False    False                                                                        
+two_heads                  False -0.37 -0.72  0.02   -0.36    0.85 0.0133   0.9893  0.25     0.62 0.1219   0.8918 -0.28  0.25  0.37  False    False                                                                        
+xgb_cox                    False -0.31 -1.08  0.24    0.07    0.46 0.3677   0.6576  0.24     0.69 0.1082   0.9045  0.79  0.25  0.28  False    False                                                                        
+aft_normal                 False  -0.2  -0.6  0.18   -0.09    0.62 0.1879   0.8302  0.08     0.46  0.527      0.5  0.74  0.12   0.2  False    False                                                                        
+prior5                      True -0.19 -0.35 -0.04   -0.08    0.69 0.0341   0.9713  0.18     0.85 0.0006   0.9996 -0.14  0.19  0.16  False     True                                                                        
+hazard                     False -0.17 -0.46  0.15   -0.18    0.69 0.1219   0.8918  0.07     0.62 0.2487   0.7726 -0.56  0.08  0.15  False    False                                                                   False
+power                       True -0.09 -0.34  0.12   -0.02    0.54 0.3677   0.6576  0.22     0.85 0.0023   0.9983 -0.03  0.21  0.08  False     True                                                                        
+hazard1                    False -0.08  -0.2  0.07   -0.18    0.69 0.0732   0.9364  0.16     0.77 0.0239   0.9801 -0.04  0.17  0.07  False    False                                                                        
+frailty                    False -0.04  -0.1  0.02   -0.05    0.62 0.1527   0.8633    -0     0.54 0.3934   0.6323 -0.06    -0  0.04  False    False                                                                        
+placebo                    False -0.01 -0.16  0.17   -0.08    0.62 0.3177   0.7061  0.02     0.54 0.3424   0.6823 -0.04  0.05  0.01  False    False                                                                        
+cure                       False  0.03 -0.19  0.27    0.09    0.46 0.5803   0.4463  0.05     0.46 0.4463   0.5803 -0.11  0.05 -0.01  False    False                                                                        
+mm                         False  0.07 -0.14  0.25    0.11    0.31 0.7928   0.2274  0.06     0.38 0.4197   0.6066  0.16  0.05 -0.06  False    False                                                                        
+aft_extreme                False  0.11 -0.22  0.44    0.26    0.38 0.7726   0.2487  -0.1     0.23 0.9045   0.1082  0.15 -0.08 -0.08  False    False                                                                        
+linear_leaf                False  0.13  -0.1  0.34    0.22    0.23 0.9045   0.1082 -0.01     0.31 0.7726   0.2487  0.21 -0.01 -0.11  False    False                                         False                          
+sk_boost                   False  0.13 -0.56  0.79   -0.13    0.54 0.6823   0.3424  0.11     0.54 0.3934   0.6323  0.63  0.14  -0.1  False    False                                                                        
+newton                     False  0.16 -0.09  0.41    0.18    0.31 0.9045   0.1082     0     0.31 0.8473   0.1698  0.21 -0.01 -0.13  False    False                                                                        
+leaves16                   False  0.42   0.2  0.64     0.4    0.15 0.9985   0.0024 -0.39     0.15 0.9985   0.0024  0.17 -0.37 -0.38  False    False                                                                        
+sk_forest                  False  1.42   0.3  2.53     1.4    0.31 0.9713   0.0341 -0.34     0.54  0.473   0.5537  5.18 -0.31 -1.15  False    False                                                                        
+
+500 events or more: 17 tables, against log
+               goes on after all    dI    lo    hi  median  better     pI  pIworse    dC  betterC     pC  pCworse    dN    dU    dS   seen  goes on beats ridge beats start beats hazard beats mm beats rows5 beats hazard1
+hazard_start               False -0.73 -1.19 -0.33    -0.4    0.94 0.0003   0.9997  0.41     0.71 0.0133   0.9884 -1.02  0.44  0.65  False     True                   False        False                                   
+blend                       True -0.69  -1.2 -0.33   -0.47    0.82 0.0002   0.9999   0.5     0.76 0.0016   0.9987 -0.38  0.52  0.62  False     True        True                                                            
+start_frailty              False -0.61 -1.12 -0.18   -0.31    0.82 0.0133   0.9884  0.41     0.65 0.0198   0.9826  -0.5  0.45  0.55  False    False                   False                                                
+start                      False -0.57 -1.13 -0.13   -0.32    0.76 0.0133   0.9884  0.44     0.65 0.0224   0.9802 -0.33  0.48  0.52  False    False        True                                                            
+start_seen                 False -0.54 -1.05 -0.14   -0.33    0.76 0.0174   0.9847  0.35     0.59 0.0398   0.9643  -0.3  0.39  0.49  False    False                   False                                                
+hazard                     False -0.39 -0.64 -0.19   -0.29    0.94 0.0003   0.9997  0.03     0.59 0.2293   0.7847 -0.97  0.04  0.33  False     True                                                                   False
+lines                       True -0.39 -0.61 -0.18   -0.36    0.76 0.0011   0.9992  0.29     0.76 0.0031   0.9974 -0.22   0.3  0.34  False     True                                                                        
+two_heads                   True -0.38 -0.67 -0.15   -0.21    0.76 0.0028   0.9977   0.1     0.71 0.0253   0.9776 -1.06  0.09  0.31  False     True                                                                        
+odds                       False -0.26 -0.49 -0.03   -0.37    0.65 0.0224   0.9802  0.17     0.76 0.0224   0.9802 -0.73  0.14  0.22  False    False                                                                        
+cure                        True -0.25 -0.47 -0.05   -0.15    0.82 0.0087   0.9925  0.13     0.82 0.0023   0.9981 -0.39  0.12  0.21  False     True                                                                        
+leaves4                     True -0.24 -0.36 -0.12   -0.22    0.94 0.0004   0.9997  0.16     0.82 0.0023   0.9981 -0.07  0.16  0.21  False     True                                                                        
+aft_logistic               False -0.15 -0.44  0.18   -0.28    0.71 0.0797   0.9273   0.1     0.59 0.1889   0.8236 -0.55  0.02  0.12  False    False                                                                        
+prior20                    False -0.13 -0.27    -0   -0.13    0.65 0.0601   0.9456  0.09     0.65 0.0727   0.9338 -0.08   0.1  0.12  False    False                                                                        
+prior5                     False -0.13 -0.22 -0.04   -0.11    0.71 0.0064   0.9945  0.06     0.76 0.0284   0.9747 -0.09  0.06  0.11  False    False                                                                        
+hazard1                    False  -0.1 -0.18 -0.02   -0.05    0.59 0.0492   0.9557  0.06     0.53 0.1217   0.8877 -0.05  0.06  0.09  False    False                                                                        
+power                       True -0.05 -0.15  0.06   -0.09    0.71 0.1123   0.8966  0.13     0.88 0.0001   0.9999  0.01  0.07  0.04  False     True                                                                        
+placebo                    False -0.05 -0.13  0.03      -0    0.53 0.2738   0.7415  0.06     0.59 0.1123   0.8966    -0  0.07  0.04  False    False                                                                        
+frailty                    False -0.05 -0.09 -0.01      -0    0.53 0.0797   0.9273     0     0.41 0.4104    0.609 -0.03  0.01  0.04  False    False                                                                        
+events5                    False -0.02 -0.14  0.11   -0.06    0.53 0.2738   0.7415  0.01     0.65 0.2738   0.7415 -0.02  0.03  0.02  False    False                                                     False              
+stumps                     False  0.03 -0.31  0.37    0.07    0.47  0.609   0.4088  0.05     0.41 0.4633    0.555  0.03  0.04 -0.01  False    False                                                                        
+rows5                      False  0.03 -0.06  0.13    0.03    0.35 0.8966   0.1123    -0     0.53 0.3389   0.6779  0.03 -0.01 -0.03  False    False                                                                        
+symmetric                  False  0.04 -0.18  0.32   -0.07    0.65 0.1123   0.8966 -0.06     0.41  0.609   0.4088 -0.03 -0.04 -0.03  False    False                                                                        
+xgb_cox                    False  0.08 -0.19  0.39    0.04    0.47 0.5184      0.5  0.02     0.47  0.391   0.6267  0.24    -0 -0.07  False    False                                                                        
+aft_extreme                False   0.1 -0.21  0.38    0.19    0.24 0.9508   0.0544 -0.11     0.24 0.9867   0.0153  0.22 -0.14  -0.1  False    False                                                                        
+xgb_aft                    False  0.11 -0.45  0.73   -0.17    0.53 0.4268   0.5912  0.14     0.65 0.1317   0.8783 -0.34  0.02 -0.09  False    False                                                                        
+aft_normal                 False  0.13 -0.25  0.64    0.02    0.47    0.5   0.5184  0.04     0.65 0.2153   0.7981 -0.32 -0.07 -0.12  False    False                                                                        
+newton                     False  0.13  0.04  0.22    0.18    0.29 0.9925   0.0087 -0.03     0.47 0.7847   0.2293  0.14 -0.03 -0.11  False    False                                                                        
+mm                         False  0.14  0.04  0.24    0.15    0.29 0.9884   0.0133 -0.03     0.41 0.8683   0.1421  0.13 -0.03 -0.12  False    False                                                                        
+linear_leaf                False  0.17  0.08  0.26    0.17    0.35  0.996   0.0047     0     0.53 0.4633    0.555  0.14     0 -0.15  False    False                                         False                          
+ridge                      False  0.27 -0.67  1.24   -0.14    0.59  0.609   0.4088  0.14     0.53 0.4088    0.609  0.12  0.21  -0.2  False    False                                                                        
+sk_boost                   False  0.42  0.01  0.87    0.47    0.29 0.9508   0.0544 -0.03     0.35 0.7105   0.3056  0.29 -0.02 -0.36  False    False                                                                        
+leaves16                   False  0.44  0.32  0.56    0.53    0.06      1        0 -0.33     0.12 0.9999   0.0001  0.21 -0.31 -0.39  False    False                                                                        
+sk_forest                  False  2.46  1.21  3.83    1.94    0.18 0.9984   0.0019 -0.24     0.35 0.9203   0.0871  1.94 -0.17 -2.13  False    False                                                                        
+cat_cox                    False  4.09  1.77  6.84    1.62    0.24 0.9993   0.0008  -2.7     0.12 0.9997   0.0003  2.24 -2.59 -3.41  False    False                                                                        
+
+rank correlation with the number of events: dI (positive = helps small tables), dC (negative = helps small tables)
+arm  aft_extreme  aft_logistic  aft_normal  blend  cat_cox  cure  events5  frailty  hazard  hazard1  hazard_start  leaves16  leaves4  linear_leaf  lines    mm  newton  odds  placebo  power  prior20  prior5  ridge  rows5  sk_boost  sk_forest  start  start_frailty  start_seen  stumps  symmetric  two_heads  xgb_aft  xgb_cox
+dI         -0.02          0.10        0.17   0.57     0.85 -0.29     0.11     0.11   -0.17     0.09          0.59      0.04     0.34        -0.06   0.31  0.13    0.06  0.21     0.06  -0.06     0.51    0.06   0.56   0.21      0.13       0.09   0.65           0.63        0.60    0.68       0.42       0.03     0.43     0.05
+dC         -0.16         -0.12        0.06  -0.58    -0.80  0.15    -0.10    -0.17   -0.06    -0.20         -0.62      0.10    -0.46         0.19  -0.50 -0.18    0.13 -0.29     0.07  -0.15    -0.44   -0.49  -0.48  -0.38     -0.04      -0.16  -0.56          -0.59       -0.51   -0.45      -0.58       0.06    -0.23    -0.14
+
+skill of the base over the curve without features, percent: {'actg_175': 6.8, 'aids2': 0.7, 'aids_id': 10.8, 'colon_trial': 8.4, 'datadivat1': 6.3, 'dataovarian1': 6.9, 'dialysis': 17.3, 'divorce': 0.7, 'e1684': -0.3, 'follic': 2.4, 'framingham': 13.2, 'gbsg2': 10.8, 'grace': 10.3, 'leuksurv': 15.9, 'lung_ncctg': -0.5, 'lungcancer_shedden': 1.5, 'metabric': 9.5, 'nhanes_i_shap_copy': 27.0, 'nwtco': 13.5, 'pbc': 32.1, 'prostate': 4.7, 'recid': 9.7, 'rotterdam': 16.3, 'smarto': 3.6, 'support2': 23.3, 'tcga_cdr': 26.1, 'uis': 2.0, 'unempdur': 14.7, 'veteran': 7.1, 'whas500': 23.5}
+
+about the fits: rounds, share stopped by the limit of rounds, slope of the repair, own curves against repaired ones, a law in the baseline, share of theta = 0
+               rounds  cap  slope   own   law  no theta  second
+arm                                                            
+aft_extreme     35.76  0.0   1.10  0.56                        
+aft_logistic    55.98  0.0   1.05  0.18                        
+aft_normal      52.62  0.0   1.04  0.38                        
+blend           50.41  0.0   1.11 -0.08 -0.07                  
+cat_cox        116.87  0.0   1.08  0.03 -0.01                  
+cure            73.21  0.0   1.09  0.22                    0.73
+events5         50.29  0.0   1.04  0.21  0.13                  
+frailty         50.45  0.0   1.05  0.22             1.0        
+hazard          59.98  0.0   1.02  0.13                        
+hazard1         49.98  0.0   1.04  0.13                        
+hazard_start    38.62  0.0   1.00 -0.09                        
+leaves16        40.06  0.0   1.03  0.30  0.21                  
+leaves4         80.73  0.0   1.04  0.06  0.01                  
+linear_leaf     44.32  0.0   1.03  0.25  0.14                  
+lines           30.84  0.0   1.01 -0.03 -0.06                  
+log             50.41  0.0   1.04  0.22  0.13                  
+mm              45.60  0.0   1.03  0.22  0.13                  
+newton          45.54  0.0   1.03  0.22  0.14                  
+odds            91.66  0.0   1.04  0.02             0.0        
+placebo         50.72  0.0   1.04  0.18  0.12                  
+power           48.86  0.0   1.04  0.24  0.17                  
+prior20         94.98  0.0   1.04  0.13  0.10                  
+prior5          62.75  0.0   1.04  0.23  0.13                  
+ridge          194.82  0.0   1.07 -0.19 -0.18                  
+rows5           50.72  0.0   1.03  0.27  0.22                  
+sk_boost        50.27  0.0   1.03  0.21  0.12                  
+sk_forest      200.00  0.0   0.93  0.01                        
+start           25.73  0.0   1.01 -0.14 -0.13                  
+start_frailty   27.66  0.0   1.02 -0.10        0.687702        
+start_seen      23.31  0.0   1.03 -0.11 -0.11                  
+stumps         156.30  0.0   1.05 -0.10 -0.08                  
+symmetric       67.10  0.0   1.04  0.13  0.08                  
+two_heads       61.67  0.0   1.05  0.12                    0.33
+xgb_aft         71.60  0.0   0.96  0.76                        
+xgb_cox         48.55  0.0   1.02  0.19  0.14                  

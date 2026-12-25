@@ -107,3 +107,29 @@ About 6% of useless ideas pass one of the three gates, one or two in each run. A
 5. *`theories` beats `same_five` but not `other_five`.* Then variety helps, not theory, and the laws are given up.
 6. *Nothing passes, or `placebo` does.* No more losses are invented. What remains is information from outside the table: life tables as a background hazard, published formulas.
 
+## sv1 read once by its rules, 2026-12-25 19:59: start from a linear Cox model, let the trees learn the rest (written 2026-12-25 20:04)
+
+30 development tables, 206 cells, 21,630 fits, none failed. `verdict_sv1.py` unchanged since 13:50, before the run was sent. Full table: `verdict_sv1.txt`; records: `results_sv1.jsonl`.
+dI = change of the integrated Brier score in %, dC = change of Harrell's C in points, both against `log` (boosted Cox without a start).
+
+| arm | all 30 | under 500 events (13) | 500 or more (17) |
+|---|---|---|---|
+| `start`: ridge Cox first, trees on top | dI -1.33, dC +0.93 | -2.32, +1.57 | -0.57, +0.44 |
+| `ridge`: the linear model alone | -0.85, +0.77 | -2.30, +1.60 | +0.27, +0.14 |
+| `blend`: a mix of both, share chosen on validation rows | -1.28, +0.93 | -2.04, +1.50 | -0.69, +0.50 |
+| `placebo` | -0.03, +0.04 | -0.01, +0.02 | -0.05, +0.06 |
+
+**What the rules say.**
+
+- `start` beats `log` and `ridge` on all tables: branch 2 of the decision tree. **The linear start goes into the library.** `placebo` does not pass.
+- `start` does not beat `ridge` under 500 events (dI -0.02, dC -0.03): branch 1 too. **There the trees add nothing to a linear model.** Losses and leaves for small tables are given up (`power`, `prior*`, `events5`, `aft_*`, `odds`, `cure`), although several passed against `log`: they repair a part of what the linear model does better.
+- With 500 events or more `start` alone misses the gate for that group (p 0.013, asked 0.005) and `blend` passes. The two differ by 0.1.
+- Nothing added to `start` beats it: `hazard_start`, `start_frailty`, `start_seen`.
+- `two_heads` and `hazard` (effects that change with time) pass against `log`, dI -0.4 and -0.3. sv2 asks whether anything is left of that after a start.
+- The base stays: `newton` and `mm` are worse than `log`; so are `linear_leaf` and `leaves16`. Smaller trees are better (`leaves4`, and `stumps` under 500 events).
+- **Size**: under 500 events the gain is noticeable (1.6 points of C, 2.0 points of skill); over all tables it falls just short of the line drawn beforehand (0.93 and 1.18).
+
+**Against the rivals** (described, not claimed: they ran at one sensible setting, and the tables are used for choices). `start` against XGBoost Cox: dI -1.24, better on 26 of 30; XGBoost AFT -0.95, 22; CatBoost Cox -3.09, 28; boosted Cox of scikit-survival -1.63, 27; survival forest -3.34, 29. Without the start we are level with XGBoost Cox (+0.09).
+**So the whole lead is the linear part, and any booster can be given it** (`base_margin` in XGBoost). It is worth having because no library does it by itself, not because our trees are better.
+CatBoost's Cox loses mainly on large tables (dI +4 against `log`): one setting, a depth of 4; not looked into.
+
