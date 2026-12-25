@@ -18,6 +18,12 @@ class BaseMetric(ABC):
     @abstractmethod
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float: ...
 
+    def improves(self, score: float, best: float | None) -> bool:
+        """Whether ``score`` beats ``best``; an undefined ``best`` (None, NaN) always loses."""
+        if best is None or np.isnan(best):
+            return True
+        return score < best if self.minimize else score > best
+
 
 class RMSE(BaseMetric):
     name = "rmse"

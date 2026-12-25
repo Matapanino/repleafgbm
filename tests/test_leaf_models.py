@@ -799,3 +799,18 @@ def test_fit_backend_seam_multiclass_respects_min_cells():
     model.fit_leaves_multiclass(rows_per_class, grad, hess, Z)
     model.fit_backend = None
     assert fake.calls == 0  # native/per-class host path taken
+
+
+def test_adaptive_leaf_ignores_rows_without_weight():
+    """Rows with zero gradient and Hessian (sample_weight=0) must not decide the gate."""
+    rng = np.random.default_rng(0)
+    Z = rng.normal(size=(60, 2))
+    grad, hess = -(3.0 * Z[:, 0] + 0.1 * rng.normal(size=60)), np.ones(60)
+    kept = np.arange(60) % 6 != 0
+    grad[~kept] = hess[~kept] = 0.0
+    model = AdaptiveLeafModel(l2=1.0)
+    every = model.fit_leaves([np.arange(60)], grad, hess, Z)
+    some = model.fit_leaves([np.flatnonzero(kept)], grad, hess, Z)
+    assert np.abs(some.weights).max() > 1.0
+    np.testing.assert_allclose(every.weights, some.weights, rtol=1e-10)
+    np.testing.assert_allclose(every.bias, some.bias, rtol=1e-10)

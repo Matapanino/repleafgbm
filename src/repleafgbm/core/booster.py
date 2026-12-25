@@ -331,9 +331,7 @@ class Booster:
                 if p.early_stopping_rounds is not None:
                     # Monitor the first eval set, honoring the metric direction.
                     score = self.evals_result_[evals[0][0]][eval_metric.name][-1]
-                    improved = best_score is None or (
-                        score < best_score if eval_metric.minimize else score > best_score
-                    )
+                    improved = eval_metric.improves(score, best_score)
                     if improved:
                         best_score = score
                         self.best_iteration_ = self.n_trees
