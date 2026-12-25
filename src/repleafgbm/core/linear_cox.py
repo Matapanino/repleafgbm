@@ -120,7 +120,7 @@ class LinearCox:
                 z = self._raw_column(X, spec)[rows]
                 z = z[np.isfinite(z)]
                 spec["mean"], spec["scale"] = float(z.mean()), float(z.std())
-                if spec["scale"] > 1e-9 * max(1.0, abs(spec["mean"])):
+                if spec["scale"] > 1e-9 * abs(spec["mean"]):  # whatever the unit of the column
                     self.columns_.append(spec)
 
     @staticmethod
@@ -134,11 +134,13 @@ class LinearCox:
             return np.isnan(x).astype(np.float64)
         return (~np.isnan(x) & ~np.isin(x, value)).astype(np.float64)
 
+    def _column(self, X: np.ndarray, spec: dict) -> np.ndarray:
+        return np.clip((self._raw_column(X, spec) - spec["mean"]) / spec["scale"], -5.0, 5.0)
+
     def _design(self, X: np.ndarray) -> np.ndarray:
         Z = np.empty((len(X), len(self.columns_)), order="F")
         for i, spec in enumerate(self.columns_):
-            z = (self._raw_column(X, spec) - spec["mean"]) / spec["scale"]
-            Z[:, i] = np.clip(z, -5.0, 5.0)
+            Z[:, i] = self._column(X, spec)
         return Z
 
     # ------------------------------------------------------------------ #
@@ -206,7 +208,10 @@ class LinearCox:
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         """Log relative hazard; 0 on average over the training rows."""
-        return self._design(X) @ self.coef_ - self.offset_
+        out = np.full(len(X), -self.offset_)
+        for spec, coef in zip(self.columns_, self.coef_):  # never the whole design at once
+            out += coef * self._column(X, spec)
+        return out
 
     # ------------------------------------------------------------------ #
     def to_dict(self) -> dict:
