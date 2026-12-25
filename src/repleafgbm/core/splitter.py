@@ -87,7 +87,7 @@ class Splitter:
             # Shared histogram width: widest feature's bins + its missing bin.
             self.n_bins_max = int(self.n_bins_per_feature.max()) + 1
         self.active_features = np.arange(n_features, dtype=np.int64)
-        #: State without extra columns, restored by every set_extra_columns call.
+        #: State without extra columns, the start of every set_extra_columns call.
         self._raw_state = (
             self.is_categorical, self.thresholds, self.binned, self.n_bins_per_feature
         )
@@ -110,6 +110,12 @@ class Splitter:
                 [n_bins, np.array([len(t) + 1 for t in extra], dtype=np.int64)]
             )
             self.n_bins_max = int(self.n_bins_per_feature.max()) + 1
+
+    def drop_extra_columns(self) -> None:
+        """Back to the raw features; frees the joined matrix and the backend's copy of it."""
+        self.is_categorical, self.thresholds, self.binned, self.n_bins_per_feature = self._raw_state
+        self.n_bins_max = int(self.n_bins_per_feature.max()) + 1
+        self.backend.release()
 
     def set_active_features(self, features: np.ndarray | None) -> None:
         """Set the raw-feature indices eligible for the next tree's scans."""

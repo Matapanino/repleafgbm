@@ -54,13 +54,15 @@ and where it is going.
   changed little on most (median test loss -0.1%, worst table +4%) and cut the
   loss by 82% and 46% on two tables of about 2,000 and 3,200 rows. The default
   stays at 100, because the typical table does not gain.
-- **Symmetric trees** (`grow_policy="symmetric"`) cut the codes in order by
-  default. `level_cat_subsets=True` (experimental,
+- **Symmetric and oblivious trees** (`grow_policy="symmetric"` or `"oblivious"`) cut
+  the codes in order by default. `level_cat_subsets=True` (experimental,
   [ADR 0016](adr/0016-level-category-sets.md)) gives each level one subset split
   shared by all its nodes. The guards above then count the rows of the whole
   level. A column with fewer than two categories of `min_data_per_group` rows is
   not split at all, although an ordered cut would have been possible, so lower
-  the guard on small tables. The other growth policies ignore the option.
+  the guard on small tables. A node that cannot take the chosen set vetoes it in a
+  symmetric tree and sits the level out in an oblivious one. Leaf-wise and depth-wise
+  trees choose a set per node in any case and ignore the option.
 - **Missing values and unseen categories → NaN**, and NaN always routes left
   in native training (subset splits included: missing joins the left subset
   during search). Categories seen at fit time but not in a node's left

@@ -26,8 +26,9 @@ this implementation on real data has not been measured.
 
 ## Decision
 
-- `level_cat_subsets=True` lets a level of a symmetric tree choose a set of
-  categories. The scan has the form of the per-node scan: order the categories by
+- `level_cat_subsets=True` lets a level of a tree grown with `"symmetric"` or
+  `"oblivious"` ([ADR 0015](0015-oblivious-growth.md)) choose a set of categories. The
+  scan has the form of the per-node scan: order the categories by
   gradient over smoothed Hessian, then try every prefix from both ends. The order
   comes from sums over all nodes of the level. A set is scored by the sum of the
   nodes' own gains, as a numeric cut is.
@@ -36,17 +37,18 @@ this implementation on real data has not been measured.
   `min_data_per_group` go right, `max_cat_threshold` caps the set, and at least two
   eligible categories are needed. There is no extra L2. On a level of one node both
   scans choose the same split.
-- `min_samples_leaf` must hold at every node, as for numeric cuts. A set that is
-  invalid at one node is dropped for the whole level.
+- `min_samples_leaf` must hold at every node, as for numeric cuts. With `"symmetric"` a
+  set that is invalid at one node is dropped for the whole level. With `"oblivious"` that
+  node adds zero to the score and sits the level out.
 - A categorical feature offers sets only, never an ordered cut as well. Features with
   more than `max_bins` categories keep the ordered cut.
 - The level search returns `(feature, cut)`, where `cut` is a bin index or an array of
   codes. It stays one host-side NumPy function for all backends, so the Rust and CUDA
   kernels are unchanged.
-- The set is written to `Tree.left_categories` of every node of the level. Routing and
-  the file format do not change.
-- The other growth policies ignore the option, as they ignore other settings that do
-  not concern them.
+- The set is written to `Tree.left_categories` of every node of the level that is split.
+  Routing and the file format do not change.
+- `"leafwise"` and `"depthwise"` choose a set per node with or without the option and
+  ignore it, as they ignore other settings that do not concern them.
 
 ## Consequences
 
@@ -56,10 +58,11 @@ this implementation on real data has not been measured.
   categories of 100 rows is not split at all, while the ordered cut has no such limit.
   Turning the option on without lowering `min_data_per_group` can therefore lose a
   column.
-- **The order of the categories is the same at every level of a tree**, because the
-  nodes of a level together hold all rows of the tree. An effect of the categories
-  that changes sign with another feature cancels in these sums, and the scan mostly
-  misses it. Leaf-wise trees sort again in each node and find it.
+- **The order of the categories is the same at every level of a symmetric tree**, because
+  the nodes of a level together hold all rows of the tree. (Oblivious trees come close:
+  nodes that are too small to split leave the level, and their rows with them.) An
+  effect of the categories that changes sign with another feature cancels in these sums,
+  and the scan mostly misses it. Leaf-wise trees sort again in each node and find it.
 - Symmetric trees now have many more candidates in a column with many categories. Such
   a column can win a level by chance, which is what the guards are for.
 

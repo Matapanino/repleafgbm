@@ -492,7 +492,8 @@ class TreeGrower:
         per-node gain (host-side :meth:`Splitter.find_best_level_split`) and
         applies it to *every* node, doubling the level. A candidate must be valid
         at all nodes, so growth is all-or-none per level and the tree stays
-        complete (up to ``2**max_depth`` leaves). v0 limitations: scalar targets
+        complete (up to ``2**max_depth`` leaves). With ``"oblivious"`` a node where it
+        is invalid stays as it is for this level instead. v0 limitations: scalar targets
         only (multi-output raises), and categorical features route as ordered
         thresholds unless ``level_cat_subsets`` is on; ``cut`` is then a set of
         categories, chosen once and used by every node of the level (ADR 0016).

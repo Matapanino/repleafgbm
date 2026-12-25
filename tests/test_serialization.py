@@ -273,3 +273,29 @@ def test_summary_reports_early_stopping(regression_data):
 def test_summary_requires_fit():
     with pytest.raises(NotFittedError, match="not fitted"):
         RepLeafRegressor().summary()
+
+
+def test_numpy_scalars_as_parameters_can_be_saved(regression_data, tmp_path):
+    """Search tools hand over np.int64 and np.bool_; ``fit`` takes them, so must saving."""
+    Xtr, ytr, Xte, _ = regression_data
+    model = RepLeafRegressor(
+        n_estimators=np.int64(3), l2_leaf=np.float32(0.5), grow_policy="symmetric",
+        max_depth=np.int64(3), level_cat_subsets=np.True_, linear_steps=np.int64(2),
+        subsample=0.8, subsample_freq=np.int64(1),
+    ).fit(Xtr, ytr)
+    model.save_model(tmp_path / "m")
+    loaded = RepLeafRegressor.load_model(tmp_path / "m")
+    np.testing.assert_array_equal(loaded.predict(Xte), model.predict(Xte))
+    assert loaded.n_estimators == 3 and loaded.level_cat_subsets is True
+    assert loaded.l2_leaf == 0.5 and loaded.linear_steps == 2
+
+
+def test_the_loaded_booster_knows_how_its_trees_were_grown(regression_data, tmp_path):
+    Xtr, ytr, _, _ = regression_data
+    grown = dict(
+        grow_policy="oblivious", max_depth=3, level_cat_subsets=True, cat_smooth=5.0,
+        min_data_per_group=7, max_cat_threshold=9,
+    )
+    RepLeafRegressor(n_estimators=2, **grown).fit(Xtr, ytr).save_model(tmp_path / "m")
+    params = RepLeafRegressor.load_model(tmp_path / "m").booster_.params
+    assert {name: getattr(params, name) for name in grown} == grown

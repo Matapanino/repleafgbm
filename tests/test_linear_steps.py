@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from repleafgbm import RepLeafClassifier, RepLeafRegressor
+from repleafgbm.backends import make_split_backend
 from repleafgbm.core.linear_terms import LinearSteps, LinearTerms
 from repleafgbm.core.serialization import FORMAT_VERSION
 
@@ -256,9 +257,9 @@ def test_unsupported_settings_say_so():
     X, y = _data(200)
     with pytest.raises(ValueError, match="subsample"):
         RepLeafRegressor(**KW, linear_steps=5).fit(X, y)
-    with pytest.raises(NotImplementedError, match="linear_steps"):
+    with pytest.raises(NotImplementedError, match="linear_steps=0"):
         RepLeafClassifier(**KW, **ROWS, linear_steps=5).fit(X, np.arange(200) % 3)
-    with pytest.raises(NotImplementedError, match="linear_steps"):
+    with pytest.raises(NotImplementedError, match="linear_steps=0"):
         RepLeafRegressor(**KW, **ROWS, linear_steps=5).fit(X, np.column_stack([y, -y]))
 
 
@@ -303,7 +304,7 @@ def test_refused_columns_do_not_use_up_the_steps():
 
 def test_quantile_loss_is_refused():
     X, y = _data()
-    with pytest.raises(NotImplementedError, match="quantile"):
+    with pytest.raises(NotImplementedError, match="quantile.*linear_steps=0"):
         RepLeafRegressor(objective="quantile", linear_steps=5, **ROWS, **KW).fit(X, y)
 
 
@@ -424,3 +425,53 @@ def test_a_booster_pickled_before_lines_existed_still_predicts():
     expected = m.predict(X)
     del m.booster_.__dict__["linear_terms_"]
     np.testing.assert_array_equal(pickle.loads(pickle.dumps(m)).predict(X), expected)
+
+
+def test_the_bins_of_the_lines_are_held_once():
+    """Rows of bins for the kernel and columns of bins for the steps are one array."""
+    X, y = _data()
+    for name in ("numpy", "auto"):
+        steps = LinearSteps(X, np.arange(4), 5, 0.1, 1.0, backend=make_split_backend(name))
+        steps.step(0, -y, np.ones(len(y)), np.arange(600), LinearTerms())
+        assert np.shares_memory(steps._binned, steps._codes)
+        kernel_copy = getattr(steps._backend, "_binned_fmajor", None)
+        assert kernel_copy is None or np.shares_memory(kernel_copy, steps._codes)
+
+
+@pytest.mark.parametrize("columns", ["bent", "categorical"])
+def test_a_model_without_a_single_line_keeps_the_older_format(columns, tmp_path):
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=800)
+    y = np.abs(x)  # no straight part, so every line is refused
+    names = pd.Categorical(np.digitize(x, [-1.0, 0.0, 1.0]).astype(str))
+    X = pd.DataFrame({"x": x} if columns == "bent" else {"c": names})
+    m = RepLeafRegressor(**{**KW, "n_estimators": 3}, **ROWS, linear_steps=5).fit(X, y)
+    assert m.booster_.linear_terms_.n_terms == 0
+    m.save_model(tmp_path / "m")
+    assert _version(tmp_path / "m") == 3
+    assert not (tmp_path / "m/linear_terms.npz").exists()
+    assert "linear_terms" not in (tmp_path / "m/tree_ensemble.json").read_text()
+    loaded = RepLeafRegressor.load_model(tmp_path / "m")
+    np.testing.assert_array_equal(loaded.predict(X), m.predict(X))
+
+
+def test_repeated_predictions_sum_the_lines_once(monkeypatch):
+    X, y = _data()
+    m = RepLeafRegressor(**KW, **ROWS, linear_steps=10).fit(X, y)
+    terms, n = m.booster_.linear_terms_, m.booster_.n_trees
+    fresh = {k: LinearTerms.from_arrays(terms.to_arrays()).predict(X, k) for k in (5, n)}
+    calls, tables = [], LinearTerms.tables
+
+    def count(self, first, last):
+        calls.append((first, last))
+        return tables(self, first, last)
+
+    monkeypatch.setattr(LinearTerms, "tables", count)
+    for _ in range(3):
+        np.testing.assert_array_equal(terms.predict(X[:1], n), fresh[n][:1])
+    assert calls == [(0, n)]
+    # Another number of rounds, and a term added later, give other sums.
+    np.testing.assert_array_equal(terms.predict(X, 5), fresh[5])
+    np.testing.assert_array_equal(terms.predict(X, n), fresh[n])
+    terms.add(n - 1, terms.feature[0], terms.kind[0], 1.0, 0.0)
+    assert not np.array_equal(terms.predict(X, n), fresh[n])

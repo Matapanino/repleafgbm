@@ -176,7 +176,7 @@ The public API is scikit-learn compatible (`fit` / `predict` / `predict_proba`,
 | `subsample` / `subsample_freq` | `1.0` / `0` | Row fraction and refresh interval (`0` disables). |
 | `colsample_bytree` | `1.0` | Raw split-feature fraction sampled per tree. |
 | `split_pairs` / `split_pair_keep` | `0` / `0` | Experimental: pair columns offered to each tree, per numerical feature, and the share kept for the next tree ([ADR 0014](docs/adr/0014-split-pairs.md)). |
-| `linear_steps` | `0` | Experimental: straight-line steps on single columns before each tree; needs row sampling ([ADR 0017](docs/adr/0017-linear-steps.md)). |
+| `linear_steps` | `0` | Experimental: straight-line steps on single columns before each tree; needs row sampling ([ADR 0017](docs/adr/0017-linear-steps.md)). Combining it with the other experimental options: [docs/design.md](docs/design.md#the-experimental-growth-options-together). |
 | `l2_leaf` | `1.0` | Ridge penalty for leaf models. |
 | `early_stopping_rounds` | `None` | Stop when an `eval_set` metric plateaus. |
 | `refit_factor` | `None` | After early stopping, train again on the training rows plus the first `eval_set`, for this multiple of the best round. `1.2` is the measured value; leave it off if that `eval_set` must stay unseen. |

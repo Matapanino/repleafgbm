@@ -20,8 +20,9 @@ node adds zero to the level's summed gain and may split at a later level. When a
 candidate is valid everywhere, both policies score it the same way.
 
 The result is stored in the existing flat tree, so the file format is unchanged.
-Categorical features route as ordered thresholds and multi-output targets are
-rejected, as for `symmetric`.
+Categorical features route as ordered thresholds unless `level_cat_subsets` is on
+([ADR 0016](0016-level-category-sets.md)), and multi-output targets are rejected, as
+for `symmetric`.
 
 ## Evidence
 

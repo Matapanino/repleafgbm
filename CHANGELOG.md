@@ -16,9 +16,9 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 - Experimental `grow_policy="oblivious"`: one shared split per level, like
   `"symmetric"`, but a node that cannot take the split skips the level instead of
   vetoing it ([ADR 0015](docs/adr/0015-oblivious-growth.md)).
-- Experimental `level_cat_subsets` for `grow_policy="symmetric"`: a level may
-  split a categorical feature into two sets of categories, chosen once and shared
-  by all its nodes, instead of cutting the category codes in order
+- Experimental `level_cat_subsets` for `grow_policy="symmetric"` and `"oblivious"`: a
+  level may split a categorical feature into two sets of categories, chosen once and
+  shared by all its nodes, instead of cutting the category codes in order
   ([ADR 0016](docs/adr/0016-level-category-sets.md)). Off by default; the model
   format is unchanged.
 - Experimental `linear_steps`: small straight-line steps on single numerical columns
@@ -45,6 +45,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   constant.
 - Early stopping no longer settles on the first round when the metric is NaN
   there. Any later number now counts as better than NaN.
+- `save_model` raised a `TypeError` when a parameter was a NumPy scalar such as
+  `np.int64(100)`, which search tools often pass.
+- A model fitted with the Rust backend kept two binned copies of the training data in
+  memory for as long as it lived.
+- `booster_.params` of a loaded model showed the default `grow_policy`, `cat_smooth`,
+  `min_data_per_group`, and `max_cat_threshold` instead of the ones used. Predictions
+  and the estimator's own parameters were right.
 
 ### Documentation
 

@@ -73,9 +73,11 @@ class BaseRepLeafModel(BaseEstimator):
             "depthwise" grows level-order to max_depth (like XGBoost);
             "symmetric" grows CatBoost-style oblivious trees where every node at
             a level shares one split, giving up to 2**max_depth leaves and strong
-            implicit regularization. "depthwise" and "symmetric" require
-            max_depth >= 1. "symmetric" is numeric/scalar-only in v0 (categorical
-            features route as ordered thresholds, not subset splits, unless
+            implicit regularization; "oblivious" (experimental) does the same,
+            but a node that cannot take the split sits the level out instead of
+            vetoing it. All but "leafwise" require max_depth >= 1. "symmetric"
+            and "oblivious" are numeric/scalar-only in v0 (categorical features
+            route as ordered thresholds, not subset splits, unless
             ``level_cat_subsets`` is on, and multi-output targets are
             unsupported).
         min_samples_leaf: Minimum rows per leaf for a split to be valid.
@@ -176,8 +178,9 @@ class BaseRepLeafModel(BaseEstimator):
             weighted sum of two raw features, drawn anew for each tree with a
             preference for features that earned split gain. Routing stays a
             function of raw features only, and leaf models are unaffected.
-            Importances credit half of a pair split to each feature. Not
-            supported by the CUDA split backend.
+            Importances credit half of a pair split to each feature. Training
+            takes several times as long (docs/design.md). Not supported by the
+            CUDA split backend.
         split_pair_keep: Share of the pair columns, best split gain first, that
             survives into the next tree's candidates, in ``[0, 1]``.
         linear_steps: Experimental. Number of straight-line steps taken before
@@ -466,9 +469,7 @@ class BaseRepLeafModel(BaseEstimator):
                 "early_stopping_rounds requires eval_set; pass eval_set=[...] to fit()"
             )
         if self.refit_factor is not None:
-            all_rows = self._rows_for_refit(
-                source, sample_weight, self._eval_dataset(eval_set[0], 0)
-            )
+            self._check_weights_for_refit(source, sample_weight, eval_sets[0][1])
         params = BoosterParams(
             n_estimators=self.n_estimators,
             learning_rate=self.learning_rate,
@@ -511,6 +512,10 @@ class BaseRepLeafModel(BaseEstimator):
             #: ``_predict_raw`` adds a "predict" entry. Internal/benchmark aid.
             self.phase_seconds_ = profiler.as_dict()
         if self.refit_factor is not None:
+            # Joined only now, and the first training's matrices are let go, so that
+            # neither training has those of the other in memory.
+            all_rows = source.append_rows(self._eval_dataset(eval_set[0], 0))
+            del source, dataset, train, eval_sets
             self._refit(all_rows)
         return self
 
@@ -527,10 +532,10 @@ class BaseRepLeafModel(BaseEstimator):
         if self.early_stopping_rounds is None:
             raise ValueError("refit_factor requires early_stopping_rounds")
 
-    def _rows_for_refit(
+    def _check_weights_for_refit(
         self, train: RepLeafDataset, sample_weight: Any | None, held: RepLeafDataset
-    ) -> RepLeafDataset:
-        """Training rows followed by the rows of the first eval set."""
+    ) -> None:
+        """Attach the weights to ``train``; both parts must have them, or neither."""
         if sample_weight is not None:
             train.sample_weight = as_sample_weight(sample_weight, n_rows=train.n_rows)
         if (train.sample_weight is None) != (held.sample_weight is None):
@@ -539,7 +544,6 @@ class BaseRepLeafModel(BaseEstimator):
                 "eval_set[0], or for neither; pass eval_set[0] as a RepLeafDataset "
                 "to give its weights"
             )
-        return train.append_rows(held)
 
     def _refit(self, all_rows: RepLeafDataset) -> None:
         """Replace the early-stopped model by one trained on ``all_rows``."""

@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from repleafgbm import RepLeafDataset, RepLeafRegressor
+from repleafgbm import RepLeafClassifier, RepLeafDataset, RepLeafRegressor
 from repleafgbm.backends import (
     NumPySplitBackend,
     RustSplitBackend,
@@ -291,3 +291,17 @@ def test_partition_older_native_fallback(node_data, monkeypatch):
     got_l, got_r = rs.partition_rows(binned, rows, split, missing_bin)
     np.testing.assert_array_equal(got_l, exp_l)
     np.testing.assert_array_equal(got_r, exp_r)
+
+
+@pytest.mark.parametrize("target", ["regression", "multiclass", "multioutput"])
+def test_a_fitted_model_keeps_no_copy_of_the_training_data(target):
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 3))
+    y = {
+        "regression": X[:, 0], "multiclass": np.digitize(X[:, 0], [-0.5, 0.5]),
+        "multioutput": X[:, :2],
+    }[target]
+    cls = RepLeafClassifier if target == "multiclass" else RepLeafRegressor
+    backend = cls(n_estimators=2, split_backend="rust").fit(X, y).booster_.split_backend_
+    assert isinstance(backend, RustSplitBackend)  # the handle itself stays
+    assert backend._binned_fmajor is None and backend._binned_fmajor_src is None

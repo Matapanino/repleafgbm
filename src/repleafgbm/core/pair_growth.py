@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -45,6 +46,8 @@ class PairTreeGrower:
         # Column sampling applies to raw features; the pool is random already.
         active = np.concatenate([raw, np.arange(n_raw, n_raw + len(pairs), dtype=np.int64)])
         tree, leaf_rows = self.grower.grow(grad, hess, rows, active)
+        # Before the next pairs are computed: together they would be the peak of the fit.
+        self.grower.splitter.drop_extra_columns()
 
         internal = tree.feature >= 0
         gain = np.bincount(
@@ -93,7 +96,15 @@ def with_split_pairs(
     X_raw = dataset.get_raw_features()
     categorical = set(dataset.metadata.routing_categorical_indices)
     sources = [j for j in range(X_raw.shape[1]) if j not in categorical]
-    if ratio == 0 or len(sources) < 2:
+    if ratio == 0:
+        return grower
+    if len(sources) < 2:
+        warnings.warn(
+            "split_pairs has no effect: a pair needs at least two numerical features to "
+            f"split on, and this table has {len(sources)}. Set split_pairs=0.",
+            UserWarning,
+            stacklevel=2,
+        )
         return grower
     if params.split_backend == "cuda":
         # Its resident copy of the binned matrix assumes one matrix per fit.

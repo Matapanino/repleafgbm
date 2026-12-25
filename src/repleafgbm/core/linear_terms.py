@@ -48,6 +48,9 @@ class LinearTerms:
     entry belongs to missing values and is zero, the score of an average row.
     """
 
+    #: ``(n_rounds, n_terms)`` and the tables of the last ``predict``, for the next one.
+    _summed: tuple[tuple[int, int], dict[int, np.ndarray]] | None = None
+
     def __init__(self) -> None:
         self.round: list[int] = []
         self.feature: list[int] = []
@@ -81,7 +84,10 @@ class LinearTerms:
     def predict(self, X_raw: np.ndarray, n_rounds: int) -> np.ndarray:
         """Sum of all lines of the first ``n_rounds`` rounds for each row."""
         out = np.zeros(X_raw.shape[0], dtype=np.float64)
-        for f, table in self.tables(0, n_rounds).items():
+        key, summed = (n_rounds, self.n_terms), self._summed
+        if summed is None or summed[0] != key:
+            summed = self._summed = key, self.tables(0, n_rounds)
+        for f, table in summed[1].items():
             out += table[bin_features(X_raw[:, [f]], [self.thresholds[f]])[:, 0]]
         return out
 
@@ -134,7 +140,9 @@ class LinearSteps:
         self._n_bins = [len(t) + 1 for t in self._thresholds]
         self._width = max(self._n_bins, default=0) + 1
         self._codes = self.codes(X_raw)
-        self._binned = np.ascontiguousarray(self._codes.T)
+        #: The same bins, one line per row, as the kernels expect them. A view: the Rust
+        #: kernel turns it back and so needs no copy either.
+        self._binned = self._codes.T
         m = len(self.features)
         #: Scores of all candidates, (2 * m, width): values first, then ranks.
         self._scores = np.zeros((2 * m, self._width), dtype=np.float64)
@@ -293,7 +301,10 @@ def make_linear_steps(
     if isinstance(objective, Quantile):
         # Its Hessian of 1 is a convention, so neither the size of a step nor the check
         # on the rows left out says anything about the pinball loss.
-        raise NotImplementedError("linear_steps does not support the quantile loss")
+        raise NotImplementedError(
+            "linear_steps does not support the quantile loss; set linear_steps=0 or "
+            "use another objective"
+        )
     if not (params.subsample < 1.0 and params.subsample_freq > 0):
         raise ValueError(
             "linear_steps checks every line on the rows a round leaves out; "
@@ -319,5 +330,6 @@ def check_linear_steps(value: int, supported: bool = True) -> None:
         raise ValueError(f"linear_steps must be an integer >= 0, got {value!r}")
     if value and not supported:
         raise NotImplementedError(
-            "linear_steps supports regression with one target and binary classification"
+            "linear_steps supports regression with one target and binary classification; "
+            "set linear_steps=0 for more than two classes or several targets"
         )

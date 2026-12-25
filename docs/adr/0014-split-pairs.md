@@ -54,8 +54,15 @@ to beat CatBoost. The screen used the research trainer, not this implementation.
 
 Training is slower. Every tree computes quantiles for each pair column over all rows,
 bins it, and copies the binned matrix. In one small case (2,000 rows, 40 features, 50
-trees) a fit took about ten times as long. The pair columns of one tree also sit in
-memory at once: 8 bytes per row and pair, about 3.2 GB for 1M rows at the 400-pair cap.
+trees) a fit took about ten times as long. A lower learning rate and `refit_factor`
+multiply this further; [design.md](../design.md) has an example with all options on.
+
+Memory peaks while the pair columns of a tree are binned. Per row that is 8 bytes for
+every pair value, 2 for every raw bin, 2 for every pair bin, and 2 for every column of the
+joined matrix. For 1M rows, 400 numerical features and the 400-pair cap this makes
+3.2 + 0.8 + 0.8 + 1.6 = 6.4 GB, on top of the 3.2 GB of the raw features themselves. While
+the tree grows, 4.0 GB remain with the Rust backend: the raw bins, the joined matrix, and
+its transposed copy.
 
 The CUDA backend keeps one resident
 matrix per fit, so it rejects `split_pairs`. Importances credit half of a pair
