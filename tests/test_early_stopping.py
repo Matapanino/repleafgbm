@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from repleafgbm import RepLeafClassifier, RepLeafDataset, RepLeafRegressor
+from repleafgbm import RepLeafClassifier, RepLeafDataset, RepLeafRegressor, make_metric
 
 
 @pytest.fixture
@@ -128,3 +128,22 @@ def test_eval_metric_override_recorded(regression_data):
     train = RepLeafDataset(Xtr, ytr)
     model.fit(train, eval_set=[RepLeafDataset(Xva, yva, metadata=train.metadata)])
     assert "mae" in model.evals_result_["valid_0"]
+
+
+@pytest.mark.parametrize("task", ["regression", "multiclass", "multioutput"])
+def test_an_undefined_first_score_does_not_become_the_best(noisy_split, task):
+    """A metric may be undefined in the first rounds; a later number is always better."""
+    Xtr, ytr, Xva, yva = noisy_split
+    if task == "multiclass":
+        ytr, yva = (np.digitize(y, [-1.0, 1.0]) for y in (ytr, yva))
+    elif task == "multioutput":
+        ytr, yva = (np.column_stack([y, -y]) for y in (ytr, yva))
+    scores = iter([np.nan, 3.0, 2.0, np.nan, 1.0] + [4.0] * 50)
+    metric = make_metric(lambda y, p: next(scores), "odd")
+    cls = RepLeafClassifier if task == "multiclass" else RepLeafRegressor
+    model = cls(
+        n_estimators=40, num_leaves=4, leaf_model="constant", early_stopping_rounds=5,
+        eval_metric=metric, random_state=0,
+    ).fit(Xtr, ytr, eval_set=[(Xva, yva)])
+    assert model.best_iteration_ == 5
+    assert model.best_score_ == 1.0
