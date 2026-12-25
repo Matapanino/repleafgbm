@@ -9,6 +9,10 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ### Added
 
+- `RepLeafSurvival` (experimental): right-censored times with Cox's partial likelihood
+  (Efron's treatment of ties, weights inside the risk sets), the metrics `cox_deviance` and
+  `concordance`, and survival curves. See [docs/survival.md](docs/survival.md) and
+  [ADR 0018](docs/adr/0018-censored-times.md).
 - `refit_factor` (default `None`, no change). After early stopping, the model is
   trained again on the training rows and the first `eval_set` together, for
   `refit_factor * best_iteration_` rounds. On 35 public tables `refit_factor=1.2`

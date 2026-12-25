@@ -157,9 +157,10 @@ The public API is scikit-learn compatible (`fit` / `predict` / `predict_proba`,
 |---|---|
 | `RepLeafRegressor` | Regression (squared error, plus `huber` / `quantile` / `poisson`); multi-output via vector leaves. |
 | `RepLeafClassifier` | Binary (logistic) and multiclass (softmax) — chosen automatically from the labels. Has `predict_proba`. |
+| `RepLeafSurvival` | Times that may be right-censored (Cox's model), with survival curves. Experimental; see [docs/survival.md](docs/survival.md). |
 | `RepLeafDataset` | pandas / categorical inputs, eval sets, and embedding caching. |
 
-**Key parameters** (constructor; same for both estimators)
+**Key parameters** (constructor; same for all estimators)
 
 | Parameter | Default | Meaning |
 |---|---|---|

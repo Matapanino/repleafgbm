@@ -1,0 +1,56 @@
+# ADR 0018: Right-censored times (`RepLeafSurvival`)
+
+**Status:** Proposed (2026-12-25). Experimental: not SemVer-gated until the defaults are
+settled by the experiments named under "Open".
+
+## Context
+
+Survival data say for every row when it was last seen and whether the event happened then.
+A row that left without the event is *censored*: its time is a lower bound. Leaving such rows
+out, or treating their times as event times, biases every model. The regressor could do
+neither better, so the library needs a loss, metrics, an estimator, and a rule for the target.
+
+## Decision
+
+- **One signed number per row inside the library**: the time of an event, minus the time of a
+  censored row (the form of XGBoost and CatBoost). It fits the one-dimensional target that
+  datasets, sampling, `refit_factor`, and saving already handle. Times must be positive,
+  because zero has no sign.
+- **The estimator is strict at the door.** `RepLeafSurvival.fit` also takes a DataFrame or a
+  structured array with one bool and one numeric column. It refuses what could be read in two
+  ways: two numeric columns, flags without times, dates and durations, a DataFrame flag whose
+  name contains "cens". `sample_weight` can be given by name only, because
+  `fit(X, time, event)` would otherwise drop the censored rows without a word.
+- **Loss: Cox's partial likelihood with Efron's correction for ties** (`objective="cox"`).
+  Case weights count inside the risk sets, not only as factors of the gradient. That is what
+  `BaseObjective.weighted_grad_hess` is for: other losses keep the old rule, factor times
+  gradient.
+- **The Hessian is the expected number of events of the row**, `E_i`, an upper bound of the
+  true diagonal. The loss is not a sum over rows, and the diagonal alone promises too large
+  steps when few rows are at risk.
+- **All risk sums are kept in logarithms.** Scores can be any distance apart, and rows that
+  remain after a high score has left are still compared with each other.
+- **Leaves with next to no Hessian.** Rows that leave early have `E_i` near 0. A linear leaf
+  did not shrink its level, so a leaf of such rows moved by hundreds.
+  `EmbeddedLinearLeafModel.small_hessians` shrinks the level as in a constant leaf. It is on
+  for censored times only; other losses are unchanged bit for bit.
+- **Metrics name what they need.** `BaseMetric.censored` and `BaseMetric.weighted` say whether a
+  metric reads signed times and row weights. A built-in metric of the wrong kind is refused;
+  metrics written by users are trusted. "cox_deviance" is the default for early stopping:
+  "concordance" sees only the order and is noisy with few events.
+- **Curves** use Breslow's baseline with the same treatment of ties, estimated from the
+  training rows and the rounds that prediction uses. Times after the end of the follow-up give
+  NaN, not a flat line.
+
+## Consequences
+
+- `objective="cox"` belongs to `RepLeafSurvival`; the regressor refuses it.
+- XGBoost's Cox gradient depends on the order of tied rows (seen in our cross-check with ties);
+  without ties the two agree.
+- Not covered: left truncation, intervals, competing risks, rows that change over time.
+
+## Open
+
+- Defaults (kind of leaf, number of leaves, rounds) are those of the other estimators. They are
+  being compared on 30 public tables; 10 more are kept back for one final check.
+- Losses beyond Cox, and a correction of the curves, are compared in the same runs.

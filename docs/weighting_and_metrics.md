@@ -61,6 +61,9 @@ docs/math.md.
 A zero weight removes a row's contribution to the loss but the row still counts
 toward `min_samples_leaf`.
 
+`RepLeafSurvival` is the exception to "scaled by `w`": the rows of its loss are compared with
+each other, so weights also count inside the risk sets (`BaseObjective.weighted_grad_hess`).
+
 ## `class_weight` (classifier only)
 
 `class_weight` is a convenience that expands to per-row `sample_weight`:

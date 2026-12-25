@@ -58,6 +58,8 @@ at 1.0.0.
 
 ### Not covered (may change in any release)
 
+- `RepLeafSurvival`, although exported, with the objective name `cox` and the metric names
+  `cox_deviance` and `concordance` (ADR 0018).
 - The experimental MatGBM composition APIs: `leaf_only_features`,
   `leaf_experts`, and the `target_encoding` encoder. (The experimental
   `leaf_model="select"` was removed in 1.14.0 under this rule; ADR 0012.
