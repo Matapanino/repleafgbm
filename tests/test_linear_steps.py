@@ -436,3 +436,20 @@ def test_the_bins_of_the_lines_are_held_once():
         assert np.shares_memory(steps._binned, steps._codes)
         kernel_copy = getattr(steps._backend, "_binned_fmajor", None)
         assert kernel_copy is None or np.shares_memory(kernel_copy, steps._codes)
+
+
+@pytest.mark.parametrize("columns", ["bent", "categorical"])
+def test_a_model_without_a_single_line_keeps_the_older_format(columns, tmp_path):
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=800)
+    y = np.abs(x)  # no straight part, so every line is refused
+    names = pd.Categorical(np.digitize(x, [-1.0, 0.0, 1.0]).astype(str))
+    X = pd.DataFrame({"x": x} if columns == "bent" else {"c": names})
+    m = RepLeafRegressor(**{**KW, "n_estimators": 3}, **ROWS, linear_steps=5).fit(X, y)
+    assert m.booster_.linear_terms_.n_terms == 0
+    m.save_model(tmp_path / "m")
+    assert _version(tmp_path / "m") == 3
+    assert not (tmp_path / "m/linear_terms.npz").exists()
+    assert "linear_terms" not in (tmp_path / "m/tree_ensemble.json").read_text()
+    loaded = RepLeafRegressor.load_model(tmp_path / "m")
+    np.testing.assert_array_equal(loaded.predict(X), m.predict(X))

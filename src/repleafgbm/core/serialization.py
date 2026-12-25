@@ -61,7 +61,7 @@ FORMAT_VERSION = 11
 #: adds leaf-only metadata and named expert bundles; v10 adds per-tree
 #: ``split_pairs`` (derived split columns), written only by models that use one;
 #: v11 adds ``linear_terms.npz`` (lines fitted before the trees), written only by
-#: models with ``linear_steps``.
+#: models that have at least one line.
 READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
 
@@ -99,6 +99,8 @@ def save_model_dir(
         target_scale = getattr(booster, "target_scale_", 1.0)
         has_transform = bool(np.any(target_loc != 0.0) or np.any(target_scale != 1.0))
         linear_terms = getattr(booster, "linear_terms_", None)
+        if linear_terms is not None and not linear_terms.n_terms:
+            linear_terms = None  # every line was refused: nothing that needs v11
         if linear_terms is not None:
             version = 11
         elif any(t.split_pairs is not None for t in booster.trees_):
@@ -212,9 +214,14 @@ def load_model_dir(path: str | Path) -> dict:
         learning_rate=float(ensemble["learning_rate"]),
         num_leaves=config.get("num_leaves", defaults.num_leaves),
         max_depth=config.get("max_depth", defaults.max_depth),
+        grow_policy=config.get("grow_policy", defaults.grow_policy),
         min_samples_leaf=config.get("min_samples_leaf", defaults.min_samples_leaf),
         l2_leaf=config.get("l2_leaf", defaults.l2_leaf),
         max_bins=config.get("max_bins", defaults.max_bins),
+        cat_smooth=config.get("cat_smooth", defaults.cat_smooth),
+        min_data_per_group=config.get("min_data_per_group", defaults.min_data_per_group),
+        max_cat_threshold=config.get("max_cat_threshold", defaults.max_cat_threshold),
+        level_cat_subsets=config.get("level_cat_subsets", defaults.level_cat_subsets),
         subsample=config.get("subsample", defaults.subsample),
         subsample_freq=config.get("subsample_freq", defaults.subsample_freq),
         colsample_bytree=config.get(
@@ -387,7 +394,8 @@ def _validate_leaf_values(booster: Booster | MulticlassBooster | MultiOutputBoos
 
 
 def _dump_json(path: Path, obj: dict) -> None:
-    path.write_text(json.dumps(obj, indent=2))
+    # NumPy scalars become plain numbers; anything else unknown still raises TypeError.
+    path.write_text(json.dumps(obj, indent=2, default=np.generic.item))
 
 
 def _load_json(path: Path) -> dict:
