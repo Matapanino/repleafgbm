@@ -738,6 +738,9 @@ def _loo_keep_linear(
     the leverage correction (a deliberately weak baseline gate). The comparison
     is strict, so an exact tie keeps the constant — the conservative default.
     """
+    used = hl > 0  # rows of weight 0 have no target -g/h and no say
+    if not used.all():
+        Zl, gl, hl = Zl[used], gl[used], hl[used]
     z_tilde = Zl - z_mean
     t = -gl / hl
     H, H0 = _loo_leverages(z_tilde, hl, M)
