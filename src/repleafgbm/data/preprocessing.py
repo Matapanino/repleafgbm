@@ -116,6 +116,7 @@ def infer_metadata(
     ]
 
     # Fit category maps from the training data.
+    labels = _column_labels(X, feature_names)
     category_maps: dict[str, list[str]] = {}
     for cat in categorical_features:
         declared = _declared_categories(X, cat)
@@ -124,7 +125,7 @@ def infer_metadata(
             # categories not observed in this sample.
             category_maps[cat] = declared
         else:
-            col = _get_column(X, feature_names, cat)
+            col = _get_column(X, labels, cat)
             values = [str(v) for v in col if not _is_missing(v)]
             category_maps[cat] = sorted(set(values))
         if len(category_maps[cat]) > HIGH_CARDINALITY_WARN_THRESHOLD:
@@ -141,7 +142,7 @@ def infer_metadata(
     frequency_maps: dict[str, dict[str, float]] = {}
     n_rows = len(X)
     for feat in frequency_encoded_features:
-        col = _get_column(X, feature_names, feat)
+        col = _get_column(X, labels, feat)
         counts: dict[str, int] = {}
         for v in col:
             if not _is_missing(v):
@@ -166,7 +167,7 @@ def encode_features(X: Any, metadata: FeatureMetadata) -> np.ndarray:
     their ordinal code; missing/unseen categories become NaN.
     """
     if _is_dataframe(X):
-        cols = [str(c) for c in X.columns]
+        cols = {str(c) for c in X.columns}
         missing = [f for f in metadata.feature_names if f not in cols]
         if missing:
             raise ValueError(f"Input is missing expected columns: {missing}")
@@ -181,11 +182,12 @@ def encode_features(X: Any, metadata: FeatureMetadata) -> np.ndarray:
             )
 
     n_rows = len(X)
+    labels = _column_labels(X, metadata.feature_names)
     out = np.empty((n_rows, metadata.n_features), dtype=np.float64)
     cat_set = set(metadata.categorical_features)
     freq_set = set(metadata.frequency_maps)
     for j, name in enumerate(metadata.feature_names):
-        col = _get_column(X, metadata.feature_names, name)
+        col = _get_column(X, labels, name)
         if name in cat_set:
             mapping = {c: float(i) for i, c in enumerate(metadata.category_maps[name])}
             out[:, j] = [
@@ -260,16 +262,22 @@ def _declared_categories(X: Any, name: str) -> list[str] | None:
     return None
 
 
-def _get_column(X: Any, feature_names: list[str], name: str):
+def _column_labels(X: Any, feature_names: list[str]) -> dict[str, Any]:
+    """Label (DataFrame) or position (array) of every feature name; built once per table."""
     if _is_dataframe(X):
         # Match by stringified column label so non-string columns (e.g. an
         # integer RangeIndex) resolve the same way metadata stores them.
-        col_map = {str(c): c for c in X.columns}
-        return X[col_map[name]].to_numpy()
+        return {str(c): c for c in X.columns}
+    return {name: j for j, name in enumerate(feature_names)}
+
+
+def _get_column(X: Any, labels: dict[str, Any], name: str):
+    if _is_dataframe(X):
+        return X[labels[name]].to_numpy()
     arr = np.asarray(X)
     if arr.ndim == 1:
         arr = arr.reshape(-1, 1)
-    return arr[:, feature_names.index(name)]
+    return arr[:, labels[name]]
 
 
 def _is_missing(v: Any) -> bool:
