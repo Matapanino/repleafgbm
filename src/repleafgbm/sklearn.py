@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, clone
 from sklearn.exceptions import NotFittedError
 from sklearn.utils import check_array, check_X_y
 from sklearn.utils.validation import column_or_1d
@@ -253,6 +253,16 @@ class BaseRepLeafModel(BaseEstimator):
             (pair with ``eval_metric="balanced_accuracy"``). Serialized with
             the model config.
         random_state: Seed controlling all internal randomness.
+        refit_factor: If set, a fit that used early stopping is followed by a
+            second one, from scratch, on the training rows and the rows of the
+            first eval_set together, for ``refit_factor * best_iteration_``
+            rounds (1.2 is the value that was measured). The second model is
+            the one that is kept: ``best_iteration_`` counts its rounds, while
+            ``best_score_`` and ``evals_result_`` stay those of the first,
+            because no held-out rows are left to score it. Do not use it when
+            the first eval_set must stay unseen (a test set, or rows for
+            calibration). Needs ``early_stopping_rounds``. None (default)
+            keeps the early-stopped model.
     """
 
     _objective_name: str = "squared_error"
@@ -332,6 +342,7 @@ class BaseRepLeafModel(BaseEstimator):
         split_pairs: float = 0.0,
         split_pair_keep: float = 0.0,
         linear_steps: int = 0,
+        refit_factor: float | None = None,
     ) -> None:
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
@@ -347,6 +358,7 @@ class BaseRepLeafModel(BaseEstimator):
         self.encoder_params = encoder_params
         self.leaf_experts = leaf_experts
         self.leaf_only_features = leaf_only_features
+        self.refit_factor = refit_factor
         self.freeze_encoder = freeze_encoder
         self.max_leaf_emb_dim = max_leaf_emb_dim
         self.leaf_reduction = leaf_reduction
@@ -400,6 +412,7 @@ class BaseRepLeafModel(BaseEstimator):
                 "freeze_encoder=False (encoder updates during boosting) is not "
                 "supported in v0; see docs/roadmap.md"
             )
+        self._validate_refit_factor()
         # Validates ``device`` and applies the macro before any work happens;
         # the resolved backend feeds BoosterParams below.
         split_backend = self._resolved_split_backend()
@@ -410,6 +423,13 @@ class BaseRepLeafModel(BaseEstimator):
         profiler = profiler_from_env()
         with timed(profiler, "preprocessing"):
             dataset = self._build_dataset(X, y)
+            source = copy.copy(dataset)  # target and weights as given, for the refit
+            if dataset is X:
+                # The target and the weights are replaced below; the caller's
+                # dataset keeps its own. The routing matrix is materialized
+                # first so that the view shares it.
+                dataset.get_raw_features()
+                dataset = copy.copy(dataset)
             dataset = self._prepare_target(dataset, is_train=True)
             weight = self._resolve_sample_weight(dataset, sample_weight)
             dataset.sample_weight = self._enforce_weight_capability(weight)
@@ -444,6 +464,10 @@ class BaseRepLeafModel(BaseEstimator):
         if self.early_stopping_rounds is not None and not eval_sets:
             raise ValueError(
                 "early_stopping_rounds requires eval_set; pass eval_set=[...] to fit()"
+            )
+        if self.refit_factor is not None:
+            all_rows = self._rows_for_refit(
+                source, sample_weight, self._eval_dataset(eval_set[0], 0)
             )
         params = BoosterParams(
             n_estimators=self.n_estimators,
@@ -486,7 +510,48 @@ class BaseRepLeafModel(BaseEstimator):
             #: Per-phase fit wall-clock seconds (only when profiling is enabled);
             #: ``_predict_raw`` adds a "predict" entry. Internal/benchmark aid.
             self.phase_seconds_ = profiler.as_dict()
+        if self.refit_factor is not None:
+            self._refit(all_rows)
         return self
+
+    def _validate_refit_factor(self) -> None:
+        factor = self.refit_factor
+        if factor is None:
+            return
+        if (
+            isinstance(factor, bool)
+            or not isinstance(factor, (int, float, np.integer, np.floating))
+            or not (np.isfinite(factor) and factor > 0)
+        ):
+            raise ValueError(f"refit_factor must be a positive number or None, got {factor!r}")
+        if self.early_stopping_rounds is None:
+            raise ValueError("refit_factor requires early_stopping_rounds")
+
+    def _rows_for_refit(
+        self, train: RepLeafDataset, sample_weight: Any | None, held: RepLeafDataset
+    ) -> RepLeafDataset:
+        """Training rows followed by the rows of the first eval set."""
+        if sample_weight is not None:
+            train.sample_weight = as_sample_weight(sample_weight, n_rows=train.n_rows)
+        if (train.sample_weight is None) != (held.sample_weight is None):
+            raise ValueError(
+                "refit_factor needs a sample_weight for both the training rows and "
+                "eval_set[0], or for neither; pass eval_set[0] as a RepLeafDataset "
+                "to give its weights"
+            )
+        return train.append_rows(held)
+
+    def _refit(self, all_rows: RepLeafDataset) -> None:
+        """Replace the early-stopped model by one trained on ``all_rows``."""
+        rounds = max(1, round(self.refit_factor * self.best_iteration_))
+        best_score, evals_result = self.best_score_, self.evals_result_
+        final = clone(self).set_params(
+            n_estimators=rounds, early_stopping_rounds=None, refit_factor=None
+        )
+        final.fit(all_rows)
+        vars(self).update({k: v for k, v in vars(final).items() if k.endswith("_")})
+        self.evals_result_ = self.booster_.evals_result_ = evals_result
+        self.booster_.best_iteration_, self.booster_.best_score_ = rounds, best_score
 
     def get_feature_importance(self, importance_type: str = "gain") -> np.ndarray:
         """Raw routing-feature importance ("gain" or "split"), aligned with
@@ -651,14 +716,15 @@ class BaseRepLeafModel(BaseEstimator):
         """Normalize eval_set entries (datasets or (X, y) tuples) for the booster."""
         eval_sets = []
         for i, item in enumerate(eval_set or []):
-            if isinstance(item, RepLeafDataset):
-                self._check_metadata_compatible(item, context=f"eval_set[{i}]")
-                ds = item
-            else:
-                ds = self._eval_tuple_to_dataset(item)
-            ds = self._prepare_target(ds, is_train=False)
+            ds = self._prepare_target(self._eval_dataset(item, i), is_train=False)
             eval_sets.append((f"valid_{i}", ds))
         return eval_sets
+
+    def _eval_dataset(self, item: RepLeafDataset | tuple, i: int) -> RepLeafDataset:
+        if isinstance(item, RepLeafDataset):
+            self._check_metadata_compatible(item, context=f"eval_set[{i}]")
+            return item
+        return self._eval_tuple_to_dataset(item)
 
     def _eval_tuple_to_dataset(self, item: tuple) -> RepLeafDataset:
         if not (isinstance(item, tuple) and len(item) == 2):

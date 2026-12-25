@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from repleafgbm import RepLeafRegressor
 from repleafgbm.data import RepLeafDataset
 
 
@@ -164,3 +165,46 @@ def test_embedding_cache_invalidated_on_encoder_switch():
     assert Z_plr.shape == (20, 3 * (4 + 1))  # n_bins + linear term per feature
     # Switching back recomputes correctly instead of serving a stale entry.
     np.testing.assert_allclose(ds.get_embeddings(enc_id), Z_id)
+
+
+@pytest.mark.parametrize("objective", ["huber", "quantile"])
+def test_fit_leaves_the_target_of_the_dataset_alone(objective):
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 3))
+    y = 100.0 + 20.0 * X[:, 0] + rng.normal(size=300)
+    train = RepLeafDataset(X, y)
+    make = lambda: RepLeafRegressor(objective=objective, n_estimators=10)  # noqa: E731
+
+    first = make().fit(train).predict(X)
+    np.testing.assert_array_equal(train.y, y)
+    # A second fit on the same dataset used to learn the standardized target.
+    np.testing.assert_array_equal(make().fit(train).predict(X), first)
+
+
+def test_fit_scores_the_training_dataset_on_its_own_scale():
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 3))
+    y = 100.0 + 20.0 * X[:, 0] + rng.normal(size=300)
+    train = RepLeafDataset(X, y)
+    params = dict(objective="huber", n_estimators=5)
+
+    as_dataset = RepLeafRegressor(**params).fit(train, eval_set=[train])
+    as_arrays = RepLeafRegressor(**params).fit(X, y, eval_set=[(X, y)])
+    np.testing.assert_allclose(
+        as_dataset.evals_result_["valid_0"]["rmse"],
+        as_arrays.evals_result_["valid_0"]["rmse"],
+    )
+
+
+def test_fit_leaves_the_weights_of_the_dataset_alone():
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(200, 3))
+    y = X[:, 0] + rng.normal(size=200)
+    train = RepLeafDataset(X, y)
+
+    plain = RepLeafRegressor(n_estimators=5).fit(train).predict(X)
+    RepLeafRegressor(n_estimators=5).fit(train, sample_weight=1.0 + np.arange(200))
+    assert train.sample_weight is None
+    np.testing.assert_array_equal(
+        RepLeafRegressor(n_estimators=5).fit(train).predict(X), plain
+    )
