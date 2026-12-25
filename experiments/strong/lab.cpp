@@ -864,7 +864,7 @@ struct Lab {
     int shape = 1, drawn[3] = {0, 0, 0}; double sg_[3] = {0, 0, 0}, en_[3] = {0, 0, 0};
     // How a round moves the model: look-ahead (momentum), averaging of the iterates, decay, lower rates after a stall, old trees again.
     const double mom = P(MOMENTUM), avg = P(AVG); double rate = 1; int stalls = 0; vector<vector<double>> Fp, Fa, Fb; if (mom > 0) Fp = F; if (avg > 0) Fa = F; if (P(ANNEAL) > 0) Fb = F;
-    vector<double> F0(KK), hstart(KK, 1.0); for (int k = 0; k < KK; k++) F0[k] = F[k][0];
+    vector<double> F0(KK), hstart(KK, 1.0); int ntrees = 0; for (int k = 0; k < KK; k++) F0[k] = F[k][0];
     vector<vector<uint16_t>> old; vector<int> oldn; double nrec = 0;
     int lgap = (int)P(LIN_EVERY), lnext = 0; double nlin = 0;  // interleaved linear rounds: the gap doubles after a useless one
     for (int it = 0; it < R; it++) {
@@ -888,15 +888,16 @@ struct Lab {
         if (exact) { p0.resize(ntr); yk.resize(ntr); shf.assign(ntr, 0.0); che = task == 2 ? (double)KK / (KK - 1) : 1; cgr = P(MC_STEP) > 0 ? 1 : che;
           for (int i = 0; i < ntr; i++) { p0[i] = std::min(std::max(task == 1 ? 1 / (1 + std::exp(-F[0][i])) : pr[k][i], 1e-12), 1 - 1e-12); yk[i] = task == 1 ? y[i] : (double)((int)y[i] == k); } }
         if (it % ref == 0 && shape == 1) { if (M) make_projections(); if (MC) make_cat_crosses(); }
-        // The ridge is a number of rows at the start; second derivatives fall as the model grows sure, and so must the ridge.
-        const double l2_all = pv[L2], smooth_all = pv[CAT_SMOOTH]; if (P(L2_ROWS) > 0 && task > 0) { double t = 0; for (int i = 0; i < ntr; i++) t += h[i]; if (it == 0) hstart[k] = t; const double q = std::min(std::max(t / hstart[k], 1.0 / 64), 1.0); pv[L2] *= q; pv[CAT_SMOOTH] *= q; }
-        cols.clear(); double ct = P(COLSAMPLE_TREE); for (int f = 0; f < d; f++) if (nb[f] >= 1 && (cat[f] < 4 || it % nperm == cat[f] - 4) && (ct >= 1 || rng.u() < ct)) cols.push_back(f); if (cols.empty()) cols.push_back(rng.below(d)); if (shape == 1) for (int f = d; f < D; f++) if (nb[f] > 0) cols.push_back(f);
+        auto mine = [&](int f) { return cat[f] < 4 || ntrees % nperm == cat[f] - 4; };
+        cols.clear(); double ct = P(COLSAMPLE_TREE); for (int f = 0; f < d; f++) if (nb[f] >= 1 && mine(f) && (ct >= 1 || rng.u() < ct)) cols.push_back(f); while (cols.empty()) { const int f = rng.below(d); if (mine(f)) cols.push_back(f); } if (shape == 1) for (int f = d; f < D; f++) if (nb[f] > 0) cols.push_back(f);
         int cnt = 0; if (P(SUBSAMPLE) < 1 && !(P(BAG_TEMP) > 0)) { for (int i = 0; i < ntr; i++) if (wt[i] > 0) idx[cnt++] = i; } else for (int i = 0; i < ntr; i++) idx[cnt++] = i;
         const double wo = P(LEAF_OOB); std::fill(inbag.begin(), inbag.end(), 0); for (int i = 0; i < cnt; i++) inbag[idx[i]] = 1; other.clear(); for (int i = 0; i < N; i++) if (!inbag[i]) other.push_back(i);
         if (P(HONEST) > 0 || P(OB_HONEST) > 0) { oidx.clear(); for (int q : other) { if (q >= ntr) break; oidx.push_back(q); } otmp.resize(oidx.size()); }
         if (P(GLM) > 0 && !warm && (P(GLM_HINGE) > 0 || P(GLM_CAT) > 0)) curve_round(F[k], cnt, other, rate * P(GLM_RATE), k);
         else if (P(GLM) > 0 && !warm && dn > 0) { if (Zb.empty()) glm_basis(); glm_round(F[k], cnt, other, rate * P(GLM_RATE)); }
         if (P(GLM_JOINT) > 0 && !warm && dn > 0) { if (Zb.empty()) glm_basis(); joint_round(F[k], cnt, other, rate * P(GLM_RATE)); }
+        // The ridge is a number of rows; second derivatives fall as the model grows sure, and so must the ridge, until the tree is added.
+        const double l2_all = pv[L2], smooth_all = pv[CAT_SMOOTH]; if (P(L2_ROWS) > 0 && task > 0) { double t = 0; for (int i = 0; i < ntr; i++) t += h[i]; if (it == 0) hstart[k] = P(L2_ROWS) > 1 ? 0.25 * ntr : t; const double q = std::min(std::max(t / hstart[k], 1.0 / 64), 1.0); pv[L2] *= q; pv[CAT_SMOOTH] *= q; }
         vector<double> gs; if (P(TREND) > 0 && dn) { gs = g; detrend(cnt); } else if (P(CLIP) > 0 && task == 0 && !warm) { gs = g; clip_gradients(cnt); }
         if (P(FLAT_HESS) > 0 && task > 0 && !warm) { double m_ = 0; for (int i = 0; i < cnt; i++) m_ += h[idx[i]]; ht = h; flat = true; std::fill(h.begin(), h.end(), m_ / std::max(cnt, 1)); }
         grow(cnt); prune();
@@ -906,7 +907,6 @@ struct Lab {
         double ps = warm ? 0 : P(PATH_SMOOTH); int nl = 0; for (size_t i = 0; i < T.size(); i++) { Node& nd = T[i]; double raw = nd.H > 0 ? -nd.G / (nd.H + P(L2)) : 0; if (P(LEAF_CLIP) > 0 && task > 0) raw = std::min(std::max(raw, -P(LEAF_CLIP)), P(LEAF_CLIP)); if (P(LEAF_SNR) > 0 && !warm && nd.l < 0 && nd.H > 0) { double t2 = nd.G * nd.G / nd.H; raw *= t2 / std::max(t2 + P(LEAF_SNR) * pooled_noise(nd), 1e-300); } if (ps > 0 && nd.parent >= 0) { double a = nd.len / (nd.len + ps); raw = a * raw + (1 - a) * T[nd.parent].v; } nd.v = raw; if (nd.l < 0) nd.leaf = nl++; else { nsp++; if (nd.s.f >= d) nob++; } }
         nleaves += nl;
         for (Node& nd : T) if (nd.l < 0) for (int i = 0; i < nd.len; i++) leaf_of[idx[nd.start + i]] = nd.leaf;
-        pv[L2] = l2_all; pv[CAT_SMOOTH] = smooth_all;
         vector<double> lv(nl); for (Node& nd : T) if (nd.l < 0) lv[nd.leaf] = nd.v;
         for (int q : other) { int i = 0; while (T[i].l >= 0) i = left(T[i].s, q) ? T[i].l : T[i].r; leaf_of[q] = T[i].leaf; }
         vector<vector<int>> extra(wo > 0 ? nl : 0);  // training rows outside the sample, by leaf
@@ -937,9 +937,11 @@ struct Lab {
           if (l0 - ls > (1 + P(SM_EDGE)) * std::max(l0 - lt, 0.0)) { for (int i = 0; i < N; i++) out[i] = P(SM_RATE) * st[i]; nsm++; }
         }
         double lr = !warm ? rate * P(LR) : it < (int)P(WARM_LINEAR) ? 1.0 : P(LIN_RATE); vector<double>& Fk = F[k]; if (warm && P(LIN_STEP) > 0) lr *= linear_step(F, k, out, other, y, ymu, ysd); if (warm) moved += lr; for (int i = 0; i < N; i++) Fk[i] += lr * out[i];
+        pv[L2] = l2_all; pv[CAT_SMOOTH] = smooth_all;
         prev_leaf.assign(leaf_of.begin(), leaf_of.begin() + ntr);
         if (P(RECYCLE) > 0) { old.emplace_back(leaf_of.begin(), leaf_of.end()); oldn.push_back(nl); }
       }
+      ntrees += !warm;
       if (warm) { nlin += moved > 0; if (lgap > 0) { if (!(moved > 0)) lgap = std::min(lgap * 2, R); lnext = it + lgap; } }
       if (init && P(GEN_FADE) > 0) { const double off = kept * P(GEN_FADE); kept -= off; for (int k = 0; k < KK; k++) for (int i = 0; i < N; i++) F[k][i] -= off * head[k][i]; }
       if (P(DECAY) > 0) for (int k = 0; k < KK; k++) for (int i = 0; i < N; i++) F[k][i] -= rate * P(LR) * P(DECAY) * (F[k][i] - F0[k]);

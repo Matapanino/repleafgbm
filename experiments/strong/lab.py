@@ -168,7 +168,8 @@ PARAMS: dict[str, float] = {
     "num_cat": 0,
     # ordered statistics of categorical columns: 1 = single columns, 2 = also up to ts_most crosses; every tree uses one permutation
     "ts": 0, "ts_perms": 4, "ts_most": 10,
-    # with classes: the ridge of trees and level sets shrinks with the mean second derivative, so that it keeps its worth in rows
+    # with classes: the ridge of trees and level sets shrinks with the mean second derivative (by 64 times at most), so that it keeps
+    # its worth in rows: 1 = what it is worth in the first round, 2 = what it would be worth with two classes of equal size
     "l2_rows": 0,
 }
 GEN_FOLDS = 5
@@ -601,20 +602,26 @@ def ordered_statistics(X, y, cat, n_train, task, n_classes, seed, perms, most):
             _, key = np.unique(key, return_inverse=True)
             u = error(prior[0]) - build(key, prior[:1])[0]
             if z(u) > 1 + np.sqrt(2 * np.log(max(tests, 1))):
-                return u.sum(), members, key, prior
+                return u.sum(), members, key, a
 
         pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]]
         for a, b in pairs:
             found.append(cross((a, b), single[a][0] * (int(single[b][0].max()) + 1) + single[b][0], (single[a][2], single[b][2]), len(pairs)))
         found = sorted((f for f in found if f), key=lambda f: -f[0])[:int(most)]
-        found = [(members, key, build(key, prior)[1]) for _, members, key, prior in found]
-        for members, key, a in found[:]:  # a pair takes a third column if that says more still
+        found = [(gain, members, key, build(key, start(*a))[1]) for gain, members, key, a in found]
+        for _, members, key, a in found[:]:  # a pair takes a third column if that says more still
             more = [cross(tuple(sorted((*members, j))), key * (int(single[j][0].max()) + 1) + single[j][0], (a, single[j][2]), len(found) * len(names)) for j in names if j not in members]
-            more = [f for f in more if f and f[1] not in [m for m, *_ in found]]
+            more = [f for f in more if f and f[1] not in [m for _, m, *_ in found]]
             if more:
-                _, m, key, prior = max(more, key=lambda f: f[0])
-                found.append((m, key, build(key, prior)[1]))
-    keep = (keep + [(m, a) for m, _, a in found])[:max(TS_COLUMNS // T.shape[1], 1)]
+                gain, m, key, parts = max(more, key=lambda f: f[0])
+                found.append((gain, m, key, build(key, start(*parts))[1]))
+    # Too many: up to half of the places go to the best crosses, the others to the strongest columns.
+    room = max(TS_COLUMNS // T.shape[1], 1)
+    found = [(m, a) for _, m, _, a in sorted(found, key=lambda f: -f[0])]
+    if len(keep) + len(found) > room:
+        found = found[:max(room // 2, room - len(keep))]
+        keep = sorted(sorted(keep, key=lambda q: single[q[0][0]][1].sum())[:room - len(found)])
+    keep += found
     if not keep:
         return np.zeros((len(X), 0)), [], []
     return np.column_stack([a[p] for p in range(len(orders)) for _, a in keep]), [4 + p for p in range(len(orders)) for _ in range(len(keep) * T.shape[1])], [m for m, _ in keep]
@@ -756,7 +763,7 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     k = n_classes if task == "multiclass" else 1
     if cfg["mc_step"] and cfg["recycle"]:
         raise ValueError("mc_step is not defined together with recycle")
-    source = X
+    source, kinds = X, cat
     if cat.any() and (cfg["cat_two"] or cfg["cat_many"]):
         X, cat = X.copy(), cat.copy()
         for j in np.flatnonzero(cat):
@@ -776,10 +783,12 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
             X = np.ascontiguousarray(np.column_stack([X, *named]))
             cat = np.ascontiguousarray(np.r_[cat, np.ones(len(named), np.uint8)])
             d = X.shape[1]
-    if cfg["ts"] and cat.any():
+    if cfg["l2_rows"] and cfg["recycle"]:
+        raise ValueError("recycle does not know the ridge of l2_rows")
+    if cfg["ts"] and kinds.any():
         if cfg["gen_start"] or cfg["gen_col"] or cfg["sm_start"] or cfg["cat_trust"] or cfg["cat_freq"] or cfg["cross"] or cfg["num_cat"]:
             raise ValueError("ts is not defined together with other columns made from the target")
-        new, kind, _ = ordered_statistics(source, y, cat, n_train, task, n_classes, int(cfg["seed"]), cfg["ts_perms"], cfg["ts_most"] if cfg["ts"] > 1 else 0)
+        new, kind, _ = ordered_statistics(source, y, kinds, n_train, task, n_classes, int(cfg["seed"]), cfg["ts_perms"], cfg["ts_most"] if cfg["ts"] > 1 else 0)
         X = np.ascontiguousarray(np.column_stack([X, new]))
         cat = np.ascontiguousarray(np.r_[cat, np.array(kind, np.uint8)])
         d = X.shape[1]

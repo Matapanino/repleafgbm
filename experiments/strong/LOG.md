@@ -1227,14 +1227,20 @@ New parts, off by default (default fits are bit-identical to the previous commit
 - `ts=2`: also up to 10 crosses of two or three columns. A cross starts from what its parts say, alone or added up, and enters only if it beats that by more than luck.
 - `l2_rows=1` (classes only): the ridge and the smoothing of level sets shrink with the mean second derivative, by at most 64 times.
 
-**y1**: the 51 open tables with a categorical column of 3 or more levels, plus 4 nearly solved ones for `l2_rows`; splits 18 and 19, which nothing has used; plain rate. 23 of them have more than half categorical columns ("heavy"). `open_cat_*.json` were chosen from the columns alone. CatBoost's arms only explain.
+**y1**: the 51 open tables with a categorical column of 3 or more levels, plus 4 nearly solved ones for the ridge; splits 18, 19 and 20, which nothing has used; plain rate; 165 cells. 23 tables have more than half categorical columns ("heavy"). `open_cat_*.json` were chosen from the columns alone. CatBoost's arms (its defaults, not tuned) only explain.
 
-Rules (`verdict_y1.py`, tried on made-up numbers; read once, when all 110 cells are there):
+Two reviewers who saw neither each other nor my reasons read the code and the plan (consult-1225d). No path from a label to its own features was found. Fixed before launch: the limit on columns cut by position instead of strength; two-level columns could not enter crosses; the ridge was restored before the leaves were done; all statistics of passing pairs were kept in memory. In the plan: `ts` was judged against the recipe although it includes `cat_many` (a useless `ts` would have passed in about 1 of 10 cases); two splits were too few; the harm rule failed harmless parts in 1 of 5 cases.
 
-1. `ts=1` and `ts=2`, each: on heavy tables mean < 0, median <= -0.3%, signed-rank p < 0.025 (two parts), mean < 0 on both splits, mean < 0 without Amazon_employee; on the other tables with categories mean <= +0.3%.
-2. If both pass, `ts=2` is taken only if it beats `ts=1` on heavy tables in mean and is not worse in median.
-3. `cat_many`: at least 6 tables changed, mean and median < 0, better on 60%, both splits < 0. It is a correction, so no p value is asked for.
-4. `l2_rows`: on tables with classes mean < 0, median <= 0, p < 0.05, both splits < 0, no table worse by 2% on both splits.
-5. A part that passes enters the recipe; the recipe is then a new one and the final comparison says nothing about it.
+Rules, written 2026-12-25 18:00 before launch (`verdict_y1.py`, tried on made-up numbers; read once, when all 165 cells are there; every loss includes 1% of the loss of guessing):
+
+1. `cat_many`, tables with more than 250 levels in a column: at least 6 changed, mean and median < 0, p < 0.1, mean < 0 on 2 of 3 splits. It corrects an oversight, hence the mild p. A useless part would pass in at most 5% of cases.
+2. `ts=1` and `ts=2`, each against `cat_many`: on heavy tables mean < 0, median <= -0.3%, signed-rank p < 0.025, mean < 0 on 2 of 3 splits and without Amazon_employee; and mean < 0 against the recipe. Harm on the other tables fails it: mean above +1%, or above +0.3% with p < 0.1.
+3. If both pass, `ts=2` is taken only if it beats `ts=1` on heavy tables in mean and is not worse in median.
+4. If a statistic is taken, `cat_many` stays only if `ts=1` with it is no worse than without it on the tables with more than 250 levels; otherwise rule 1 decides.
+5. The ridge, three versions (`l2_rows=1`; with leaf values capped at 4; worth four rows whatever the share of a class, capped): on tables with classes mean < 0, median <= 0, p < 0.0167, mean < 0 on 2 of 3 splits, no table worse by 2% on every split. The best mean of those that pass is taken.
+6. **Words.** "The hole is closed" needs a mean of -2% or less against the recipe on heavy tables. A statistic that fails while its 95% interval still holds -1.5% is "undecided", not useless; then splits 21, 22 and 23 are run once and read alone by rule 2.
+7. What passes enters the recipe. The recipe is then a new one, and the final comparison says nothing about it.
 
 **The gap, said plainly**: if the lead on heavy tables became as large as elsewhere, the mean over the 50 tables would move from -0.9% to about -1.5%. That is not "clearly better than CatBoost" (I put that at -3% in the mean and 70% of the tables). This part closes a weakness; it does not reach the target alone.
+
+A look at the records before launch: on car, CatBoost's winning trials used l2 of 3.8 and 0.5, two or more leaf iterations and 6,000 to 10,000 rounds. That does not support "a smaller ridge is what car needs"; the ridge arms are a cheap test, not a favourite.
