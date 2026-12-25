@@ -453,3 +453,25 @@ def test_a_model_without_a_single_line_keeps_the_older_format(columns, tmp_path)
     assert "linear_terms" not in (tmp_path / "m/tree_ensemble.json").read_text()
     loaded = RepLeafRegressor.load_model(tmp_path / "m")
     np.testing.assert_array_equal(loaded.predict(X), m.predict(X))
+
+
+def test_repeated_predictions_sum_the_lines_once(monkeypatch):
+    X, y = _data()
+    m = RepLeafRegressor(**KW, **ROWS, linear_steps=10).fit(X, y)
+    terms, n = m.booster_.linear_terms_, m.booster_.n_trees
+    fresh = {k: LinearTerms.from_arrays(terms.to_arrays()).predict(X, k) for k in (5, n)}
+    calls, tables = [], LinearTerms.tables
+
+    def count(self, first, last):
+        calls.append((first, last))
+        return tables(self, first, last)
+
+    monkeypatch.setattr(LinearTerms, "tables", count)
+    for _ in range(3):
+        np.testing.assert_array_equal(terms.predict(X[:1], n), fresh[n][:1])
+    assert calls == [(0, n)]
+    # Another number of rounds, and a term added later, give other sums.
+    np.testing.assert_array_equal(terms.predict(X, 5), fresh[5])
+    np.testing.assert_array_equal(terms.predict(X, n), fresh[n])
+    terms.add(n - 1, terms.feature[0], terms.kind[0], 1.0, 0.0)
+    assert not np.array_equal(terms.predict(X, n), fresh[n])
