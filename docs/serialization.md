@@ -27,7 +27,8 @@ What each file owns:
 - **model_config.json** — everything needed to reconstruct the estimator
   object: class name (`RepLeafRegressor` / `RepLeafClassifier`), objective
   name, all `__init__` hyperparameters, plus subclass extras (e.g. the
-  classifier's `classes_`). A `format_version` field is checked on load and
+  classifier's `classes_`; for `RepLeafSurvival` the baseline hazard and
+  `linear_start_`, whose scores are added to those of the trees). A `format_version` field is checked on load and
   mismatches are rejected explicitly.
 - **tree_ensemble.json** — split features/thresholds, child indices, and
   per-node `missing_left` (v2; True routes NaN left — natively grown trees

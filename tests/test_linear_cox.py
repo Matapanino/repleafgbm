@@ -121,6 +121,13 @@ def test_very_few_events(events):
     assert np.isfinite(model.predict(X)).all()
 
 
+def test_the_unit_of_a_column_does_not_matter():
+    X, y, _ = _linear_world()
+    a, b = LinearCox(), LinearCox()
+    want = a.fit(X, NUMBERS, y, None, seed=0)
+    np.testing.assert_allclose(b.fit(X * 1e-12, NUMBERS, y, None, seed=0), want, atol=1e-6)
+
+
 def test_columns_without_information_give_no_score():
     y = np.arange(1.0, 31.0)
     model = LinearCox()
@@ -159,11 +166,11 @@ def test_trees_learn_what_the_line_cannot():
     assert m.score(X[1000:], frame[1000:]) > concordance_index(y[1000:], line) + 0.03
 
 
-def test_early_stopping_may_keep_no_tree_at_all():
+def test_early_stopping_may_keep_no_tree_at_all(capsys):
     """The line says all there is, so trees can only add noise; then none is kept."""
     (X, y), (Xv, yv) = _frame(400, 3), _frame(4000, 4)
     kw = {**COMMON, "num_leaves": 31, "learning_rate": 0.5, "min_samples_leaf": 2}
-    m = RepLeafSurvival(early_stopping_rounds=5, **kw).fit(X, y, eval_set=[(Xv, yv)])
+    m = RepLeafSurvival(early_stopping_rounds=5, verbose=1, **kw).fit(X, y, eval_set=[(Xv, yv)])
     assert m.best_iteration_ == 0
     encoded = RepLeafDataset(Xv, metadata=m.metadata_)._X_raw
     np.testing.assert_allclose(m.predict(Xv), m.linear_start_.predict(encoded))
@@ -173,7 +180,8 @@ def test_early_stopping_may_keep_no_tree_at_all():
     line = cox_deviance(np.where(yv.event, yv.time, -yv.time), m.predict(Xv))
     assert m.best_score_ == pytest.approx(line)
     assert np.isfinite(m.predict_survival_function(Xv, [0.5])).all()
-    assert m.summary()
+    assert "linear start" in m.summary() and "x0" in m.summary()
+    assert "best without any tree" in capsys.readouterr().out
     np.testing.assert_array_equal(m.feature_importances_, 0.0)
 
 

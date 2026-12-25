@@ -135,7 +135,8 @@ class RepLeafSurvival(BaseRepLeafModel):
         log_baseline_cumulative_hazard_: Log cumulative hazard of a row with score 0 at
             those times.
         last_time_: End of the follow-up of the training rows.
-        linear_start_: The linear model boosting started from, or None.
+        linear_start_: The linear model boosting started from, or None. Feature importances
+            do not include it: a column whose whole effect is straight may have none.
 
     Example:
         >>> y_train = pd.DataFrame({"event": status == "dead", "time": days})
@@ -354,6 +355,19 @@ class RepLeafSurvival(BaseRepLeafModel):
         if sample_weight is not None:
             sample_weight = as_sample_weight(sample_weight, n_rows=len(y))
         return concordance_index(_encode(y), self.predict(X), sample_weight)
+
+    def summary(self, top_features: int = 10) -> str:
+        """Description of the fitted model; its importances are those of the trees only."""
+        text = super().summary(top_features)
+        line = self.linear_start_
+        if line is None or line.penalty_ is None:
+            return text
+        strongest = sorted(zip(line.columns_, line.coef_), key=lambda c: -abs(c[1]))
+        names = [self.metadata_.feature_names[spec["feature"]] for spec, _ in strongest]
+        return (
+            f"{text}\nlinear start: {len(names)} columns, penalty {line.penalty_:.3g}, strongest "
+            f"{', '.join(list(dict.fromkeys(names))[:top_features])} (not part of the gains above)"
+        )
 
     def _extra_config(self) -> dict:
         return {
