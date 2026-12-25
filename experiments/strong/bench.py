@@ -119,6 +119,18 @@ def fit_catboost(X, y, cat, ntr, nva, task, k, seed, p):
     return raw.reshape(len(X) - ntr, -1), m.get_best_iteration() + 1
 
 
+@contextlib.contextmanager
+def _shrunken_level():
+    """Shrink the level of linear leaves like that of constant leaves (the library does so for censored times only)."""
+    from repleafgbm.core.leaf_models import EmbeddedLinearLeafModel as leaf
+
+    before, leaf.small_hessians = leaf.small_hessians, True
+    try:
+        yield
+    finally:
+        leaf.small_hessians = before
+
+
 def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
     """The library itself (not the research trainer), with its own early stopping."""
     from repleafgbm import RepLeafClassifier, RepLeafRegressor
@@ -129,6 +141,8 @@ def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
     if p.pop("lgb_rule", False):  # LightGBM's rule for categories exists for the NumPy scan only
         from cat_rule import lightgbm_rule as rule
         p["split_backend"] = "numpy"
+    if p.pop("shrunken_level", False) and task != "regression":
+        rule = _shrunken_level
     if task == "multiclass":
         p.pop("linear_steps", None)  # the library has no lines for several classes
     if cat.all():  # linear leaves need a numeric column, so a user would pick constant leaves here

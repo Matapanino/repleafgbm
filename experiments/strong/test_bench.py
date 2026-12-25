@@ -331,3 +331,24 @@ def test_the_arms_of_the_library_acceptance_run(tmp_path, monkeypatch, task):
     assert [r["arm"] for r in rows] == [a for a, *_ in arms_w1.ARMS] and not [r["error"] for r in rows if r.get("error")]
     r = {x["arm"]: x["test"] for x in rows}
     assert r["N_nopairs"] != r["N_full"] != r["N_nosets"] and (r["N_nolines"] == r["N_full"]) == (task == "multiclass")
+
+
+@pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
+def test_the_level_of_linear_leaves_is_shrunken_for_the_log_loss_only(tmp_path, monkeypatch, task):
+    import arms_x1
+
+    rng = np.random.default_rng(2)
+    X = rng.normal(size=(900, 4))
+    s = 3 * X[:, 0] + X[:, 1]
+    y = {"regression": s, "binary": (s > 0).astype(float), "multiclass": np.digitize(s, [-2, 2]).astype(float)}[task]
+    np.savez(tmp_path / "toy.npz", X=X, y=y, cat=np.zeros(4, bool))
+    monkeypatch.setattr(bench, "DATA", tmp_path)
+    monkeypatch.setattr(bench, "ROUNDS", 60)
+    rows = bench.cell(("toy", task, 0, json.loads(json.dumps(arms_x1.ARMS))))
+    assert [r["arm"] for r in rows] == [a for a, *_ in arms_x1.ARMS] and not [r["error"] for r in rows if r.get("error")]
+    r = {x["arm"]: x["test"] for x in rows}
+    assert (r["shipped"] == r["shipped_level"]) == (task == "regression")
+
+    from repleafgbm.core.leaf_models import EmbeddedLinearLeafModel
+
+    assert EmbeddedLinearLeafModel.small_hessians is False

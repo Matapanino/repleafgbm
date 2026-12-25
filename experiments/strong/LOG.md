@@ -1110,3 +1110,13 @@ w1: the second table set (35), splits 9 and 10. w2: the development tables (37),
 - **Port**: `N_full` equals the prototype (`P_line`) if the mean difference is within 1% and the 95% interval within 2%. Otherwise the difference is looked for before anything goes to main.
 - **Rebuilt 2026-12-25 08:36, still before launch**, with library commit 22fae99. An independent review of `linear_steps` found four defects, all reproduced and fixed: the straightness test counted bins instead of rows and let steps on skewed count columns pass as lines (error 0.15 instead of 0.035 on made-up data); the estimate of luck was wrong for uneven weights; refused lines used up the budget; the quantile loss made no sense with lines (now refused). The prototype has the first and the third too, so `N_full` may now differ from `P_line` for a good reason; tables where they differ are looked at with that in mind.
 - Every part was chosen on these tables in the prototype, so the size of the gain is optimistic. The unbiased number for the prototype is the final comparison; the library has none yet.
+
+### x1 and x2: the level of linear leaves under the log loss, written 2026-12-25 10:53 before launch
+
+A review of the survival estimator found that a linear leaf does not shrink its level: it is -G/H, while a constant leaf has -G/(H + l2). For the squared error H is the number of rows, so nothing is lost. For the log loss H is n p(1-p). A leaf of 40 rows at p = 0.999 with one row of the other class moves by -24 in log odds, a constant leaf by -0.9; at p = 0.9999 by -249 against -1.0 (before the learning rate). The released default has linear leaves, so this can hurt wherever classes are nearly certain.
+
+x1: the 24 classification tables of the development set, splits 13 and 14. x2: the 21 of the second set, splits 11 and 12. Five arms, released defaults otherwise, 3000 rounds, rate 0.05. `python3 verdict_x1.py x1.jsonl x2.jsonl`, read once, after both.
+
+- **Question**: `shipped_level` against `shipped` on tables with a numeric column. It pays if the signed-rank test gives p < 0.05 and mean, median and both splits are below zero. Then a change of the default for the log loss is proposed with this report; the user decides.
+- `adaptive` (a gate chooses between linear and constant leaves) and its version with a shrunken level, and `constant`, are descriptive. In `adaptive_level` single surprising rows also no longer set the margin of the gate.
+- The switch is `EmbeddedLinearLeafModel.small_hessians`, off in the library except for censored times.
