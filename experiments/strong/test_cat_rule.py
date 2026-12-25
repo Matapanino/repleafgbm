@@ -67,7 +67,7 @@ def small(kind=None, seed=0, missing=False):
 @pytest.mark.parametrize("missing", [False, True])
 def test_two_levels_need_no_guard_of_their_own(missing):
     assert abs(small(missing=missing)) < 0.2  # the library as it is never uses the column
-    for kind in ("column", "node", "rest"):
+    for kind in ("column", "node", "missing", "rest"):
         assert small(kind, missing=missing) > 0.9
 
 
@@ -88,4 +88,17 @@ def test_more_than_two_levels_are_left_as_they_are_unless_all_rare_ones_are_spli
     assert abs(plain[out].mean() - 5) > 1 and abs(fits(3, "rest", rare=30)[0][out].mean() - 5) < 0.6
     # enough rows everywhere: nothing to change
     assert all(np.array_equal(fits(4, k)[0], fits(4)[0]) for k in ("column",))
+
+
+def test_yes_or_nothing_is_split_only_when_missing_counts():
+    r = np.random.default_rng(0)
+    b = r.random(600) < 0.5
+    df, y = pd.DataFrame({"b": pd.Series(np.where(b, "yes", None)), "x": r.normal(size=600)}), b + 0.1 * r.normal(size=600)
+    found = {}
+    for kind in (None, "node", "missing"):
+        with cat_rule.few_levels(kind) if kind else contextlib.nullcontext():
+            m = RepLeafRegressor(n_estimators=60, leaf_model="constant", split_backend="numpy").fit(df, y)
+        p = m.predict(pd.DataFrame({"b": pd.Series(["yes", None]), "x": [0.0, 0.0]}))
+        found[kind] = p[0] - p[1]
+    assert abs(found[None]) < 0.1 and abs(found["node"]) < 0.1 and found["missing"] > 0.9
 

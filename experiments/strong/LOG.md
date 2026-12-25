@@ -1156,6 +1156,8 @@ o1: the 19 development tables with categories, splits 15 to 17. o2: the 21 of th
 - **This is a repair, so the question is harm, not gain.** On the tables whose predictions change: (1) mean log ratio, each table cut at 5%, has a one-sided 95% upper bound of at most +0.5%; (2) the mean over tables with 8000 rows or more is at most +0.5%;
   (3) no table is worse on all three splits and by more than 2% on average.
 - `two_column` is the smallest change and the first choice. `two_node` replaces it if it is harmless and lower in the mean. `two_rest` is something new, not a repair: it also has to beat `two_node` with p < 0.05.
+- `two_missing` (added 13:54, before launch): as `two_node`, and missing values count as one of the two. In the released version a column that says "yes" or nothing is never used, whatever the number of rows (1200 rows, effect 1.0, found 0.0).
+  It joins the repair if it is harmless and not worse than `two_node` in the mean of the tables where they differ. Few of these tables have missing categories, so it will mostly say "no difference".
 - A pass is a proposal to change the default, with this report; the user decides. If only connect_4 speaks against `two_node`, that is what `two_column` is for: no further run.
 - My guess: `two_column` -2% in the mean, carried by kr_vs_kp and house_sales, 0 in the median; `two_node` a little worse because of connect_4; `two_rest` no better.
 

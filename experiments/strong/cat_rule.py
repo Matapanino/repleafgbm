@@ -71,7 +71,8 @@ def few_levels(kind):
     """The library's scan, but two categories are split like two bins of a number: `min_samples_leaf` is the only guard.
 
     ``column``: columns with two categories. ``node``: every node in which two categories are left. ``rest``: as ``node``, and with
-    more categories the split "all that pass the guard against all that do not" is tried as well; it looks at no gradient."""
+    more categories the split "all that pass the guard against all that do not" is tried as well; it looks at no gradient.
+    ``missing``: as ``node``, and missing values count as one of the two, so that "yes or nothing" can be split."""
     from repleafgbm.backends.numpy_backend import NumPySplitBackend, SplitCandidate, _leaf_score
 
     old = NumPySplitBackend._best_categorical_split
@@ -82,9 +83,13 @@ def few_levels(kind):
         two = n_bins == 2 if kind == "column" else here.size == 2
         best = old(self, feature, hist_f, n_bins, g_total, h_total, n_total, parent_score, min_samples_leaf, l2, cat_smooth, 1 if two else min_data_per_group, max_cat_threshold)
         common = here[count[here] >= max(min_data_per_group, 1)]
-        if kind != "rest" or two or not 0 < common.size < here.size:
+        if kind == "missing" and here.size == 1:
+            sides = [here[:0]]  # missing values alone against the only category
+        elif kind == "rest" and not two and 0 < common.size < here.size:
+            sides = [common, here[count[here] < max(min_data_per_group, 1)]]
+        else:
             return best
-        for left in (common, here[count[here] < max(min_data_per_group, 1)]):
+        for left in sides:
             lg, lh, ln = hist_f[left].sum(axis=0) + hist_f[n_bins]
             if min(ln, n_total - ln) < max(min_samples_leaf, 1):
                 continue
