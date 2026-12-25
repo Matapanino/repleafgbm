@@ -17,6 +17,14 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ### Fixed
 
+- `save_model` raised a `TypeError` when a parameter was a NumPy scalar such as
+  `np.int64(100)`, which search tools often pass.
+- A model fitted with the Rust backend kept two binned copies of the training data in
+  memory for as long as it lived. With `refit_factor`, the matrices of the first
+  training are now freed before the second starts.
+- `booster_.params` of a loaded model showed the default `grow_policy`, `cat_smooth`,
+  `min_data_per_group`, and `max_cat_threshold` instead of the ones used. Predictions
+  and the estimator's own parameters were right.
 - `fit` no longer changes the `RepLeafDataset` it is given. With
   `objective="huber"` or `"quantile"` it replaced the target by its standardized
   version, so a second fit on the same dataset learned, and predicted, the

@@ -75,6 +75,9 @@ class RustSplitBackend(BaseSplitBackend):
             self._binned_fmajor_src = binned
         return self._binned_fmajor
 
+    def release(self) -> None:
+        self._binned_fmajor = self._binned_fmajor_src = None
+
     def find_best_split(
         self,
         hist: np.ndarray,
