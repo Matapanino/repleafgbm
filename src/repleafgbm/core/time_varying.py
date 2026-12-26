@@ -90,22 +90,34 @@ class TimeBlocks:
         scores = raw[:, :1] + raw[:, 1:] * self.value
         base = np.array([v[-1] for v in self.log_hazard])
 
-        def hazard(score: np.ndarray) -> np.ndarray:
-            return np.cumsum(np.exp(np.minimum(base + score, 700.0)), axis=1)
+        def log_hazard_of_mean(score: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            """``log(-log(mean curve))``, exact near 0 and near 1, and its slope in the score."""
+            h = np.cumsum(np.exp(np.minimum(base + score, 700.0)), axis=1)
+            first = h[:, 0]
+            rest = np.exp(h[:, :1] - h)
+            with np.errstate(divide="ignore"):
+                hazard = np.where(
+                    first < 1.0,
+                    -np.log1p(np.expm1(-h).mean(axis=1)),
+                    first - np.log(rest.mean(axis=1)),
+                )
+                slope = (h * rest).sum(axis=1) / rest.sum(axis=1) / hazard
+                return np.log(hazard), slope
 
-        def survival(h: np.ndarray) -> np.ndarray:  # its order, exact near 0 and near 1
-            log_mean = np.log(np.exp(h[:, :1] - h).sum(axis=1)) - h[:, 0]
-            return np.where(brief, log_mean, np.expm1(-h).sum(axis=1))
-
-        own = hazard(scores)
-        brief = own[:, 0] > 1.0
-        want = survival(own)
+        want, _ = log_hazard_of_mean(scores)
         low, high = scores.min(axis=1), scores.max(axis=1)
-        for _ in range(50):
-            middle = (low + high) / 2
-            longer = survival(hazard(middle[:, None])) > want
-            low, high = np.where(longer, middle, low), np.where(longer, high, middle)
-        return (low + high) / 2
+        out = (low + high) / 2
+        for _ in range(60):  # Newton's steps, or halves where they leave the bounds
+            got, slope = log_hazard_of_mean(out[:, None])
+            low, high = np.where(got < want, out, low), np.where(got < want, high, out)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                step = out + (want - got) / slope
+            new = np.where((step >= low) & (step <= high), step, (low + high) / 2)
+            done = np.abs(new - out) <= 1e-13 * (1.0 + np.abs(out))
+            out = new
+            if done.all():
+                break
+        return out
 
     def cumulative_hazard(self, raw: np.ndarray, upto: np.ndarray) -> np.ndarray:
         """One row per row of ``raw``; ``upto`` counts the event times that a column includes."""

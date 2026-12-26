@@ -60,7 +60,7 @@ signed = encode_survival_target(y["event"], y["time"])   # the same target as on
 ## What the numbers mean
 
 - `predict` gives the logarithm of the hazard relative to a common baseline. A difference of 0.7
-  doubles the hazard. The level itself has no meaning.
+  doubles the hazard (not with `time_varying`). The level itself has no meaning.
 - `predict_survival_function` gives the chance of no event up to each time. Times after the end of
   the follow-up are NaN. Shortly before it only few rows are left, so do not rely on the curves
   there either.
@@ -169,9 +169,12 @@ What is known:
 How to use it:
 
 - `predict` sums up a row's curve in one number: the log relative hazard of the row with a constant
-  effect whose curve has the same mean. It orders rows by their mean chance of no event. Where
-  hazards cross, the order at one time can be another; for a question about one time use
-  `predict_survival_function`.
+  effect whose curve has the same mean. It orders rows by their mean chance of no event at up
+  to 16 times, between which equal numbers of training events lie. So early times count more where
+  events are frequent. Where hazards cross, the order at one time can be another; for a question about
+  one time use `predict_survival_function`.
+- The size of a difference between two values of `predict` means the ratio of two hazards only where
+  effects do not change.
 - `eval_metric` must be `"cox_deviance"`, the default.
 - There is no `log_baseline_cumulative_hazard_`, because no baseline could be added to `predict`.
 - Keep `l2_leaf` at 0.1 or more. Without it, small leaves can drive the second score to huge values.

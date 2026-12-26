@@ -480,6 +480,44 @@ def test_a_refit_does_not_question_a_good_target():
         assert np.isfinite(model.predict(X)).all()
 
 
+def test_folds_take_a_generator():
+    X, event, time = _table(120)
+    y = _structured(event, time)
+    kw = dict(n_folds=3, early_stopping_rounds=5)
+    a, b = (
+        _model(random_state=np.random.default_rng(3), **kw).fit(X, y).predict(X) for _ in range(2)
+    )
+    np.testing.assert_array_equal(a, b)
+
+
+def test_too_few_events_for_the_concordance_index_name_the_way_out():
+    X = np.arange(12.0)[:, None]
+    y = np.r_[np.full(10, -1.0), 2.0, 3.0]
+    with pytest.raises(ValueError, match="comparable pair.*cox_deviance"):
+        _model(n_folds=2, early_stopping_rounds=5, eval_metric="concordance").fit(X, y)
+
+
+@pytest.mark.parametrize("key", ["config", "n_fold_models", "fold_level", "event_times_"])
+def test_a_damaged_directory_of_fold_models_names_the_file(tmp_path, key):
+    X, event, time = _table(120)
+    y = _structured(event, time)
+    _model(n_folds=2, early_stopping_rounds=5).fit(X, y).save_model(tmp_path / "m")
+    file = tmp_path / "m" / "model_config.json"
+    saved = json.loads(file.read_text())
+    del (saved if key in saved else saved["config"])[key]
+    file.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match=f"model_config.json.*{key}"):
+        RepLeafSurvival.load_model(tmp_path / "m")
+
+
+def test_other_estimators_say_whose_the_fold_models_are(tmp_path):
+    X, event, time = _table(120)
+    y = _structured(event, time)
+    _model(n_folds=2, early_stopping_rounds=5).fit(X, y).save_model(tmp_path / "m")
+    with pytest.raises(ValueError, match="RepLeafSurvival"):
+        RepLeafRegressor.load_model(tmp_path / "m")
+
+
 def test_what_a_mean_of_fold_models_says_about_itself():
     X, event, time = _table(400)
     y = _structured(event, time)

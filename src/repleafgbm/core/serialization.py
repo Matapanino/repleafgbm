@@ -198,6 +198,11 @@ def load_model_dir(path: str | Path) -> dict:
 
     model_config = _load_json(path / "model_config.json")
     version = model_config.get("format_version")
+    if version == FOLDS_FORMAT_VERSION:
+        raise ValueError(
+            f"{path} holds fold models (format version {version}); "
+            "load it with RepLeafSurvival.load_model"
+        )
     if version not in READABLE_VERSIONS:
         raise ValueError(
             f"Unsupported model format version {version!r}; this build reads "

@@ -17,7 +17,12 @@ from sklearn.base import clone
 from repleafgbm.core.booster import Booster, BoosterParams
 from repleafgbm.core.linear_cox import LinearCox
 from repleafgbm.core.metrics import BaseMetric
-from repleafgbm.core.serialization import FOLDS_FORMAT_VERSION, _dump_json, _load_json
+from repleafgbm.core.serialization import (
+    FOLDS_FORMAT_VERSION,
+    _dump_json,
+    _load_json,
+    _require_keys,
+)
 from repleafgbm.core.survival import (
     CoxDeviance,
     checked_time,
@@ -381,7 +386,8 @@ class RepLeafSurvival(BaseRepLeafModel):
                 "(and a positive weight); lower n_folds, or set n_folds=None"
             )
         # Not the random numbers that the models draw from the same seed.
-        rng = np.random.default_rng(None if self.random_state is None else [self.random_state, 4])
+        seed = self.random_state
+        rng = np.random.default_rng([seed, 4] if isinstance(seed, (int, np.integer)) else seed)
         fold = np.empty(dataset.n_rows, dtype=np.int64)
         for rows in (np.flatnonzero(event), np.flatnonzero(~event)):
             fold[rng.permutation(rows)] = np.arange(len(rows)) % n
@@ -584,8 +590,8 @@ class RepLeafSurvival(BaseRepLeafModel):
         """Log relative hazard: the higher, the earlier the event is expected.
 
         With ``time_varying`` it is that of the row with a constant relative hazard whose survival
-        curve has the same mean over the time. For a question about one time use
-        :meth:`predict_survival_function`.
+        curve has the same mean over up to 16 times, between which equal numbers of events lie. For
+        a question about one time use :meth:`predict_survival_function`.
         """
         raw = self._predict_raw(X)
         return raw if self._blocks_ is None else self._blocks_.single_score(raw)
@@ -675,7 +681,12 @@ class RepLeafSurvival(BaseRepLeafModel):
         saved = _load_json(file) if file.exists() else {}
         if saved.get("format_version") != FOLDS_FORMAT_VERSION:
             return super().load_model(path)
+        _require_keys(saved, ("config",), file.name)
         config = saved["config"]
+        blocks = "time_blocks_" in config
+        baseline = "time_blocks_" if blocks else "log_baseline_cumulative_hazard_"
+        needed = ("n_fold_models", "fold_level", "event_times_", baseline, "last_time_")
+        _require_keys(config, needed, file.name)
         model = cls(**{k: config[k] for k in cls._get_param_names() if k in config})
         folds = [cls.load_model(path / f"fold_{k}") for k in range(config["n_fold_models"])]
         model._keep_folds(folds, config["fold_level"])
