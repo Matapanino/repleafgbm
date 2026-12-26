@@ -129,9 +129,15 @@ class RepLeafDataset:
         return self._X_routing
 
     def get_numerical_features(self) -> np.ndarray:
-        """Numerical columns only, used as encoder input in v0."""
-        idx = self.metadata.numerical_indices
-        return self._X_raw[:, idx]
+        """Numerical columns only, used as encoder input in v0.
+
+        An infinite value is given as missing: it has no place on the scale of a
+        linear leaf, and would turn the mean of its column, and with it every
+        prediction, into NaN. Trees still route it by its raw value.
+        """
+        X = self._X_raw[:, self.metadata.numerical_indices]
+        X[np.isinf(X)] = np.nan
+        return X
 
     def get_embeddings(self, encoder: Any) -> np.ndarray:
         """Return encoder embeddings for all rows, with simple caching.

@@ -24,6 +24,12 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ### Fixed
 
+- One infinite value in a DataFrame turned every prediction into NaN, with nothing but a
+  NumPy warning, for all leaf models except `"constant"`. It now counts as missing in the
+  leaves; the trees still route it as a very large or small number. Arrays with infinite
+  values are refused, as before.
+- Building a dataset from a DataFrame looked up all column labels again for every column. A
+  frame with 5,000 columns now takes a fraction of a second instead of 11 seconds.
 - `save_model` raised a `TypeError` when a parameter was a NumPy scalar such as
   `np.int64(100)`, which search tools often pass.
 - A model fitted with the Rust backend kept two binned copies of the training data in
