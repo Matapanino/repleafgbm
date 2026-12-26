@@ -208,3 +208,33 @@ def test_fit_leaves_the_weights_of_the_dataset_alone():
     np.testing.assert_array_equal(
         RepLeafRegressor(n_estimators=5).fit(train).predict(X), plain
     )
+
+
+@pytest.mark.parametrize("encoder", ["identity", "plr", "periodic", "cross"])
+def test_an_infinite_value_in_a_frame_does_not_spoil_the_other_rows(encoder):
+    """Trees route it like any large number; for the leaves it counts as missing."""
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.normal(size=(300, 3)), columns=list("abc"))
+    y = df["a"].to_numpy()
+    clean = RepLeafRegressor(n_estimators=20, encoder=encoder).fit(df, y)
+    df.loc[7, "b"], df.loc[8, "c"] = np.inf, -np.inf
+    model = RepLeafRegressor(n_estimators=20, encoder=encoder).fit(df, y)
+    assert np.isfinite(model.predict(df)).all() and np.isfinite(clean.predict(df)).all()
+    assert model.score(df, y) > 0.8
+    assert np.isinf(RepLeafDataset(df).get_raw_features()).sum() == 2
+
+
+def test_wide_frames_do_not_look_up_all_labels_for_every_column():
+    calls = []
+
+    class Label(str):
+        def __str__(self):
+            calls.append(1)
+            return str.__str__(self)
+
+        __hash__ = str.__hash__
+
+    df = pd.DataFrame(np.zeros((3, 40)))
+    df.columns = pd.Index([Label(f"g{i}") for i in range(40)], dtype=object)
+    RepLeafDataset(df)
+    assert 40 <= len(calls) <= 12 * 40  # it was more than 40 * 40
