@@ -248,8 +248,9 @@ small on the typical table and rests on a few tables.
 These raise an error. With fewer than two numerical routing features `split_pairs` has no
 effect and says so in a warning.
 
-**Time.** The costs multiply. Over the 72 tables the median fit took 43 seconds on one thread,
-against 4 seconds with the defaults. One made-up table with 10,000 training rows, 40 numerical
+**Time.** The costs multiply. Over the 72 tables the median fit took 43 seconds,
+against 4 seconds with the defaults, both with four fits side by side on one Kaggle CPU
+machine. One made-up table with 10,000 training rows, 40 numerical
 features and a categorical one, with constant leaves, `subsample=0.8`, and early stopping
 after 30 rounds, took on a laptop with the Rust backend:
 
