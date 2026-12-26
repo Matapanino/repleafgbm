@@ -20,9 +20,10 @@
 //! without that the per-feature stride across a row-major matrix is memory-bound
 //! and barely scales.
 
-use ndarray::{Array3, ArrayView1, ArrayView3};
+use ndarray::{Array2, Array3, ArrayView1, ArrayView3};
 use numpy::{
-    IntoPyArray, PyArray1, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
+    IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArray3, PyReadwriteArray2,
 };
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -183,6 +184,223 @@ fn partition_rows<'py>(
 #[inline]
 fn leaf_score(g: f64, h: f64, l2: f64) -> f64 {
     g * g / (h + l2)
+}
+
+type Totals = (f64, f64, f64, f64);
+
+fn node_totals(row: ArrayView1<'_, f64>) -> Totals {
+    (row[0], row[1], row[2], row[3])
+}
+
+/// Accumulate the non-missing prefix in bin order. Adding the missing bin
+/// to the running sum itself would change the rounding of later candidates.
+#[inline]
+fn prefix_gain(
+    prefix: &mut [f64; 3],
+    cell: [f64; 3],
+    missing: [f64; 3],
+    (g, h, n, parent): Totals,
+    minimum: f64,
+    l2: f64,
+    invalid: f64,
+) -> f64 {
+    for j in 0..3 {
+        prefix[j] += cell[j];
+    }
+    let count = prefix[2] + missing[2];
+    if count >= minimum && n - count >= minimum {
+        let gl = prefix[0] + missing[0];
+        let hl = prefix[1] + missing[1];
+        let gain = leaf_score(gl, hl, l2) + leaf_score(g - gl, h - hl, l2) - parent;
+        if gain.is_finite() {
+            return gain;
+        }
+    }
+    invalid
+}
+
+/// Parallelize over features only. Each bin sees the nodes in input order,
+/// including negative gains and the veto of an invalid node in strict mode.
+#[pyfunction]
+fn level_gains<'py>(
+    py: Python<'py>,
+    hists: Vec<PyReadonlyArray3<'py, f64>>,
+    bins: PyReadonlyArray1<'py, i64>,
+    totals: PyReadonlyArray2<'py, f64>,
+    minimum: f64,
+    l2: f64,
+    require_all: bool,
+) -> Bound<'py, PyArray2<f64>> {
+    let hists: Vec<_> = hists.iter().map(|h| h.as_array()).collect();
+    let bins = bins.as_array();
+    let width = hists[0].shape()[1];
+    let totals = totals.as_array();
+    let invalid = if require_all { f64::NEG_INFINITY } else { 0.0 };
+    let mut sums = Array2::from_elem((bins.len(), width), invalid);
+    let scan = |(f, scores): (usize, &mut [f64])| {
+        let k = bins[f] as usize;
+        if k < 2 {
+            return;
+        }
+        let scores = &mut scores[..k - 1];
+        for (node, hist) in hists.iter().enumerate() {
+            let total = node_totals(totals.row(node));
+            let cell = |b: usize| [hist[[f, b, 0]], hist[[f, b, 1]], hist[[f, b, 2]]];
+            let missing = cell(k);
+            let mut prefix = [0.0; 3];
+            for (b, score) in scores.iter_mut().enumerate() {
+                let gain = prefix_gain(&mut prefix, cell(b), missing, total, minimum, l2, invalid);
+                *score = if node == 0 { gain } else { *score + gain };
+            }
+        }
+    };
+    let out = sums.as_slice_mut().unwrap();
+    if out.len() * hists.len() < PARALLEL_MIN_CELLS {
+        out.chunks_mut(width).enumerate().for_each(scan);
+    } else {
+        out.par_chunks_mut(width).enumerate().for_each(scan);
+    }
+    sums.into_pyarray(py)
+}
+
+/// Leave stable category ordering and pairwise reduction over nodes to NumPy.
+#[pyfunction]
+fn level_set_gains<'py>(
+    py: Python<'py>,
+    cells: PyReadonlyArray3<'py, f64>,
+    codes: PyReadonlyArray1<'py, i64>,
+    totals: PyReadonlyArray2<'py, f64>,
+    minimum: f64,
+    l2: f64,
+    require_all: bool,
+) -> Bound<'py, PyArray2<f64>> {
+    let cells = cells.as_array();
+    let codes = codes.as_array();
+    let totals = totals.as_array();
+    let invalid = if require_all { f64::NEG_INFINITY } else { 0.0 };
+    // Keep nodes contiguous for NumPy's sum(axis=0), as in _level_set_gains.
+    let mut gains = Array2::zeros((codes.len(), totals.nrows()));
+    for (i, row) in totals.rows().into_iter().enumerate() {
+        let total = node_totals(row);
+        let cell = |b: usize| [cells[[i, b, 0]], cells[[i, b, 1]], cells[[i, b, 2]]];
+        let missing = cell(cells.shape()[1] - 1);
+        let mut prefix = [0.0; 3];
+        for (c, &b) in codes.iter().enumerate() {
+            gains[[c, i]] = prefix_gain(
+                &mut prefix,
+                cell(b as usize),
+                missing,
+                total,
+                minimum,
+                l2,
+                invalid,
+            );
+        }
+    }
+    gains.reversed_axes().into_pyarray(py)
+}
+
+/// Map IEEE bits to signed integer sort keys and back. Negative values
+/// have reversed magnitude order, so flip their non-sign bits.
+fn flip_negative(bits: i64) -> i64 {
+    bits ^ ((bits >> 63) & i64::MAX)
+}
+
+fn thresholds(values: &[i64], qs: &[f64]) -> Option<Vec<f64>> {
+    let value = |i: usize| f64::from_bits(flip_negative(values[i]) as u64);
+    let mut cuts = Vec::new();
+    for i in 1..values.len() {
+        if values[i] == values[i - 1] {
+            continue;
+        }
+        if cuts.len() == qs.len() {
+            // More than max_bins distinct values: use the same linspace
+            // grid and the same two interpolation directions as _sorted_quantile.
+            cuts.clear();
+            for &q in qs {
+                let at = (values.len() - 1) as f64 * q;
+                let j = at.floor() as usize;
+                let t = at - j as f64;
+                let a = value(j);
+                let b = value(j + 1);
+                let step = b - a;
+                let cut = if t >= 0.5 {
+                    b - step * (1.0 - t)
+                } else {
+                    a + step * t
+                };
+                if !cut.is_finite() || cut.to_bits() == (-0.0_f64).to_bits() {
+                    return None;
+                }
+                cuts.push(cut);
+            }
+            cuts.sort_unstable_by(f64::total_cmp);
+            cuts.dedup();
+            break;
+        }
+        let midpoint = (value(i - 1) + value(i)) / 2.0;
+        if !midpoint.is_finite() {
+            return None;
+        }
+        cuts.push(midpoint);
+    }
+    cuts.shrink_to_fit();
+    Some(cuts)
+}
+
+/// Mirror compute_bin_thresholds on the original NumPy linspace grid.
+/// Non-finite arithmetic and ties between opposite signed zeros go back to
+/// NumPy: its unstable sort determines which zero survives deduplication.
+fn bin_column(col: ArrayView1<'_, f64>, qs: &[f64], out: &mut [u16]) -> Option<Vec<f64>> {
+    let mut values = Vec::with_capacity(col.len());
+    let mut zeros = 0;
+    for &x in col {
+        if x.is_nan() {
+            continue;
+        }
+        if x.is_infinite() {
+            return None;
+        }
+        if x == 0.0 {
+            zeros |= if x.is_sign_negative() { 1 } else { 2 };
+        }
+        values.push(flip_negative(x.to_bits() as i64));
+    }
+    if zeros == 3 {
+        return None;
+    }
+    values.sort_unstable();
+    let cuts = thresholds(&values, qs)?;
+    for (&x, b) in col.iter().zip(out) {
+        *b = if x.is_nan() {
+            (cuts.len() + 1) as u16
+        } else {
+            cuts.partition_point(|&t| t < x) as u16
+        };
+    }
+    Some(cuts)
+}
+
+#[pyfunction]
+fn bin_extra_columns<'py>(
+    py: Python<'py>,
+    columns: PyReadonlyArray2<'py, f64>,
+    qs: PyReadonlyArray1<'py, f64>,
+    mut output: PyReadwriteArray2<'py, u16>,
+) -> PyResult<Option<Vec<Bound<'py, PyArray1<f64>>>>> {
+    let columns = columns.as_array();
+    let qs = qs.as_slice()?;
+    let n = columns.nrows();
+    // Four u16 output columns pay for one f64 sort buffer. Bound scratch
+    // space by the separate pair-bin matrix that this fused path avoids.
+    let cuts: Option<Vec<_>> = output
+        .as_slice_mut()?
+        .par_chunks_mut(n)
+        .with_min_len(4)
+        .enumerate()
+        .map(|(f, out)| bin_column(columns.column(f), qs, out))
+        .collect();
+    Ok(cuts.map(|v| v.into_iter().map(|c| c.into_pyarray(py)).collect()))
 }
 
 type Split = (i64, i64, f64, i64, i64, Option<Vec<i64>>);
@@ -977,6 +1195,9 @@ fn apply_tree<'py>(
 
 #[pymodule]
 fn repleafgbm_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(level_gains, m)?)?;
+    m.add_function(wrap_pyfunction!(level_set_gains, m)?)?;
+    m.add_function(wrap_pyfunction!(bin_extra_columns, m)?)?;
     m.add_function(wrap_pyfunction!(build_histograms, m)?)?;
     m.add_function(wrap_pyfunction!(partition_rows, m)?)?;
     m.add_function(wrap_pyfunction!(find_best_split, m)?)?;
