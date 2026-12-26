@@ -1321,3 +1321,21 @@ For a new final comparison, if pk1 makes one worth its price. `dev3_plan.json`: 
 - *Not checked*: rows shared with the 143 earlier tables. Those files exist only on Kaggle; the build tests it there and puts a reserve in the place of a table that fails. The test draws random numbers,
   so a borderline pair can change with the tables around it. That is accepted: a replacement is made before any fit.
 - *Known weak points*: several tables have repeated subjects (Parkinson, mice), some targets are reconstructions (age from a questionnaire), and some hold little signal. Both sides meet the same tables.
+
+### w1 and w2 read by their rules, once, 2026-12-26 13:55: the bundle pays, every part belongs to it, and the port equals the prototype
+
+144 of 144 cells, no failed fit. Full output: `verdict_w1.txt`; records in the ledger's folder.
+
+| 72 tables, two splits each | mean, 95% | median | p | better on | verdict |
+|---|---|---|---|---|---|
+| **`N_full` against the released defaults** | **-7.92 [-11.68, -3.99]** | -3.28 | < 0.0001 | 64 of 72 | **pays: goes to main as an opt-in setting** |
+| oblivious growth, given the rest | -2.65 [-5.26, +0.04] | -0.29 | 0.036 | 44 of 72 | in |
+| category sets, given the rest | -1.97 [-3.99, +0.10] | -0.03 | 0.019 | 21 of 40 | in |
+| pair columns, given the rest | -1.49 [-3.01, +0.05] | -0.45 | 0.0001 | 49 of 72 | in |
+| lines, given the rest | -0.45 [-1.08, +0.17] | -0.16 | 0.035 | 36 of 61 | in |
+| `N_full` against the prototype | +0.18 [-0.40, +0.78] | -0.02 | 0.99 | 35 of 61 | equal by the rule |
+
+- *One table is worse by more than 5%*: SGEMM_GPU, +5.1. The gain is the same with and without categorical columns (-7.9, -8.0) and in every task.
+- *Described only, one setting each, no search and no refit*: `N_full` against CatBoost's published tuned default -4.55 [-6.81, -2.23], better on 60 of 72; the released defaults against the same +3.66 [-1.07, +8.62], better on 31.
+- *What this does not say*: every part was chosen on these tables in the prototype, so the sizes are optimistic. The final comparison on 50 untouched tables found -0.9 for the prototype against a CatBoost searched over 20 settings, not significant.
+- **The price is time**: 3.4 hours for the 144 fits against 0.35 for the defaults and 0.9 for CatBoost; median fit 43 s against 4 s and 6 s. The prototype needs 0.8 hours for the same 144 cells. So most of the time is the port, not the method: next piece of work.
