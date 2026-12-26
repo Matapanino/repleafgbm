@@ -106,9 +106,31 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # A repleafgbm release that doesn't bump the native version (native is
+      # versioned separately) builds the published version again. skip-existing goes
+      # by file name, which changes with the build tools, and PyPI refuses new files
+      # for an old release, so a version that is complete on PyPI is not sent at all.
+      - name: Is this version already complete on PyPI?
+        id: published
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib, sys, urllib.error, urllib.request
+
+          files = [p.name for p in pathlib.Path("dist").iterdir()]
+          version = next(n for n in files if n.endswith(".tar.gz"))[:-7].rpartition("-")[2]
+          try:
+              url = f"https://pypi.org/pypi/repleafgbm-native/{version}/json"
+              with urllib.request.urlopen(url) as r:
+                  there = len(json.load(r)["urls"])
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+              there = 0
+          print(f"{version}: {there} files on PyPI, {len(files)} built", file=sys.stderr)
+          print(f"complete={'true' if there >= len(files) else 'false'}")
+          PY
       - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.published.outputs.complete != 'true'
         with:
-          # A repleafgbm release that doesn't bump the native version (native is
-          # versioned separately) re-runs this on the same `v*` tag; skip the
-          # already-published wheels instead of failing on the duplicate.
+          # Continue an upload that stopped halfway.
           skip-existing: true
