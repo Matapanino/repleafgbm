@@ -23,12 +23,12 @@ def line(name, x):
     return v, bool(p < 0.05 and v.mean() < 0 and v.median() < 0 and (each < 0).all())
 
 
-def read(tables, d):
+def read(tables, d, arms=frozenset(ARMS)):
     """The log of the loss per cell and arm, or the reason why nothing may be read yet."""
     info = pd.DataFrame([r for r in tables if r["role"] == "dev"]).set_index("name")
     if "error" in d and d.error.notna().any():
         raise ValueError(f"{int(d.error.notna().sum())} failed fits; repair them first")
-    want = {(n, s, a) for n in info.index for s in SPLITS for a in ARMS}
+    want = {(n, s, a) for n in info.index for s in SPLITS for a in arms}
     have = set(d[[*K, "arm"]].itertuples(index=False, name=None))
     if want != have or len(d) != len(want):
         raise ValueError(f"{len(want - have)} results missing, {len(have - want)} not planned, {len(d) - len(have)} double")

@@ -73,6 +73,33 @@ def test_sides_tested_on_other_rows_are_not_read(tmp_path, monkeypatch):
         V.main()
 
 
+def test_the_library_is_read_with_the_same_rule(tmp_path):
+    import subprocess
+
+    table, rows = records(tmp_path, -0.05)
+    lib = [dict(json.loads(x), arm="N_full_slow_refit") for x in open(rows) if json.loads(x)["arm"] == V.OURS]
+    (tmp_path / "lib.jsonl").write_text("\n".join(map(json.dumps, lib)))
+    out = subprocess.run([sys.executable, "verdict_final2_lib.py", table, rows, str(tmp_path / "lib.jsonl")], capture_output=True, text=True)
+    assert "RESULT: the library" in out.stdout and "clearly" in out.stdout, out.stderr
+    (tmp_path / "lib.jsonl").write_text("\n".join(map(json.dumps, lib[1:])))
+    out = subprocess.run([sys.executable, "verdict_final2_lib.py", table, rows, str(tmp_path / "lib.jsonl")], capture_output=True, text=True)
+    assert "1 results missing" in out.stderr
+
+
+def test_the_library_arm_runs_on_every_task():
+    import bench
+    from arms_final2_lib import ARMS
+
+    (_, _, p), r = ARMS[0], np.random.default_rng(0)
+    assert p["member"][1]["learning_rate"] == 0.025 and p["member"][1]["linear_steps"] == 20
+    member = [p["member"][0], {**p["member"][1], "n_estimators": 12}]
+    X = np.column_stack([r.normal(size=(500, 3)), r.integers(0, 5, 500)])
+    for task, k, y in (("regression", 1, X[:, 0] + X[:, 1] * X[:, 2]), ("binary", 1, (X[:, 0] > 0) * 1.0), ("multiclass", 3, r.integers(0, 3, 500) * 1.0)):
+        bench._FITS.clear()
+        raw, it, more = bench.fit_refit(X, y, np.array([0, 0, 0, 1], bool), 300, 100, task, k, 0, dict(member=member, stretch=1.2))
+        assert np.isfinite(raw).all() and len(raw) == 200 and more["asked"] == max(round(1.2 * bench.member_fit(X, y, np.array([0, 0, 0, 1], bool), 300, 100, task, k, 0, member)[1]), 1), task
+
+
 def test_doubled_records_are_not_read(tmp_path, monkeypatch):
     table, rows = records(tmp_path, -0.05)
     monkeypatch.setattr(sys, "argv", ["verdict", table, rows, rows])

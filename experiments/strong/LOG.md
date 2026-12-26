@@ -1386,3 +1386,5 @@ It is read apart and changes nothing above. Its setting is frozen here, because 
   This narrows the claim: "up to 10000 training rows *and 1.7 million training values*". It also lowers the chances given above a little.
 - The two sides run in kernels of their own (`arms_final2_ours.py`, `arms_final2_cat.py`; they share no fit): one for ours, three for CatBoost. The verdict now also refuses to read if the two sides were not tested on the same rows.
 - One vote per table, the arms, the rule, and what follows from it are as before.
+
+*The library's run, 2026-12-26 19:23, still before any fit*: `arms_final2_lib.py` (`N_full_slow_refit`: rate 0.025, at most 6000 rounds, patience 200, refit with 1.2 times the rounds) and `verdict_final2_lib.py`, on the same 182 cells, in one kernel with the published native module 0.4.0. It is sent after the four kernels above, and read apart.
