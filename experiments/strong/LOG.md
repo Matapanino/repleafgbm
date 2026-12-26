@@ -1355,3 +1355,24 @@ For a new final comparison, if pk1 makes one worth its price. `dev3_plan.json`: 
 - *What this does not say*: every part was chosen on these tables in the prototype, so the sizes are optimistic. The final comparison on 50 untouched tables found -0.9 for the prototype against a CatBoost searched over 20 settings, not significant.
 - **The price is time**: 3.4 hours for the 144 fits against 0.35 for the defaults and 0.9 for CatBoost; median fit 43 s against 4 s and 6 s. The prototype needs 0.8 hours for the same 144 cells. So most of the time is the port, not the method: next piece of work.
 - *Correction to the times above, 2026-12-26*: they are not like for like. Four fits ran side by side. CatBoost and the prototype use one thread per fit; the Rust part of the library was not held to one (`bench.py` limits OpenMP and BLAS only, not rayon). `N_full` against `N_shipped` is fair, the comparison with CatBoost and the prototype is only a rough one. Set `RAYON_NUM_THREADS=1` before the next timing.
+
+## The second final comparison: eight settings of ours against 20 of CatBoost's, on 100 new tables. Rules, 2026-12-26 18:10, before the tables exist
+
+**Question**: does the best of our eight frozen settings, chosen on validation, have a lower test loss than the best of 20 CatBoost settings, on tables that nobody has fitted?
+The first comparison (50 tables, one setting of ours) showed no difference: -0.9, better on 31. pk1 then found that a choice among eight is worth -1.7, by a hair.
+
+- *Tables*: the third set, `dev3.json` (100 planned, reserves fill gaps by the rule of its builder). Whatever number it ends with is used. Splits 0 and 1, 60/20/20, at most 10000 training rows. No table is dropped after a fit.
+- *Ours* (`P8_slow_refit`): exactly pk1's arm. *CatBoost* (`C_half_refit`): exactly the rival of the first comparison. Both choose on validation, train the choice again at half its rate, and refit it on all labelled rows. CatBoost has 20 tries, we have 8.
+- *Loss*: test loss plus 1% of the loss of a guess. One table is one vote: log ratio averaged over the two splits.
+- **Rule**: we win if the two-sided signed-rank test over the tables gives p < 0.05, and mean, median and both splits are below zero. The win is *clear* if the mean is also -3 or lower (chosen, not measured).
+  Otherwise the sentence is "no difference was shown". Read once, complete, by `verdict_final2.py`; it refuses a run with a failed, missing or doubled cell. No second try with other splits, settings or tables.
+- *Chance*, from finished runs: if the -0.9 of the first comparison is the truth, 100 tables show it in 77 of 100 cases without any gain from the choice, and in 97 if half of pk1's gain is real. If the truth is zero, in about 2. The -0.9 itself was not significant, so the first two numbers are optimistic.
+- *What a win supports*: "typically lower loss than a CatBoost tuned over 20 settings, on tables of up to 10000 training rows", for the research prototype. Nothing about the released library, larger tables, or time.
+- *Described, not judged*: our one setting; CatBoost's first eight tries, so that both sides have as many; CatBoost without the treatments; by task, kind of columns, size, and regression that CatBoost predicts well.
+- **Then**: after a win the eight settings are ported to the library as one documented choice. After no win the third set is spent, the goal "clearly better than CatBoost" is reported as not reached, and the user decides what follows.
+- *Price*: about 0.6 core hours per cell, 120 in all: five kernels of 20 tables, about 8 hours each.
+
+**The library, a question of its own, fixed now and run later on the same cells**: `N_full` of w1 (the released opt-in parts, one setting), at half its rate and refitted, against the same `C_half_refit`, by the same rule.
+It is read apart and changes nothing above. Its setting is frozen here, because CatBoost's numbers will be known by then.
+
+`arms_final2.py`, `verdict_final2.py`, `test_verdict_final2.py`.
