@@ -133,3 +133,32 @@ dI = change of the integrated Brier score in %, dC = change of Harrell's C in po
 **So the whole lead is the linear part, and any booster can be given it** (`base_margin` in XGBoost). It is worth having because no library does it by itself, not because our trees are better.
 CatBoost's Cox loses mainly on large tables (dI +4 against `log`): one setting, a depth of 4; not looked into.
 
+
+## sv2 read once by its rules, 2026-12-26 17:34: use every event for learning; laws from theory are given up (written 2026-12-26 17:36)
+
+30 development tables, 206 cells, 14,214 fits, none failed. `verdict_sv1.py` unchanged since before sv1 was sent. Full table: `verdict_sv2.txt`; records: `results_sv2.jsonl`.
+`start_rotate` = four `start` models, each with another quarter of the training rows held out for the rounds, averaged. `ridge_rotate` = the same with the linear model.
+
+| arm against | all 30: dI, dC | under 500 events (13) | 500 or more (17) |
+|---|---|---|---|
+| `start_rotate` against `start` | -0.68, +0.43, better on 30 of 30 | -1.04, +0.62 | -0.40, +0.29 |
+| `start_rotate` against `same_five` | -0.57, +0.37 | -0.88, +0.52 | -0.34, +0.26 |
+| `start_rotate` against `ridge_rotate` | -0.73, +0.34 | -0.35, +0.30, does not pass | -1.03, +0.37 |
+| `start_two_heads` against `start` | -0.36, +0.10 | -0.43, +0.14 | -0.30, +0.07, does not pass |
+| `start_pull100` against `start` | -0.07, +0.05, does not pass | does not pass | does not pass |
+| `theories` against `other_five` | +0.08, -0.04, does not pass | does not pass | does not pass |
+
+**What the decision tree says.**
+
+- Branch 1 again: `start` does not beat `ridge` under 500 events.
+- Branch 2: `start_pull100` does not beat `start`. **`pull*` is given up**: the formula works as a starting point, not as a pull.
+- Branch 3: `start_rotate` beats `start`, `same_five` and `ridge_rotate` on all tables. **Rows spent on choosing the rounds are the limit, and averaging alone does not explain the gain.** Under 500 events it does not beat `ridge_rotate`:
+  there the gain is no edge of boosting, the linear model has it too.
+- Branch 4 is met by the letter only: `own_shape` beats `log` with 500 events or more (dI -0.36). After a linear start, which the library has now, neither `start_own_shape` nor `start_two_heads` passes in that group.
+  Over all tables `start_two_heads` beats `start` (-0.36). So nothing is built yet: the next run asks for it again, on new repeats and on top of the rotation. This departs from "goes into the library" and is the stricter reading.
+  `hazard`, `timed`, `hitting` are given up.
+- Branch 5: `theories` beats `same_five` but not `other_five`. **Variety helps, theory does not; the laws are given up.**
+- **Size**: `start_rotate` is noticeable against `log` (+1.36 C), but its step beyond `start` (+0.43 C, 0.58 points of skill) is below the line of 1 and 2 drawn beforehand.
+
+**Not claimed**: nothing here was compared with tuned rivals. `other_five`, a mix of five different models, is as good as `start_rotate` (dI +0.09, p 0.19).
+**Next (sv3)**: new repeats. Is one model trained on all rows, with the rounds learned by cross-fitting, as good as four models? Does the second score still add something?
