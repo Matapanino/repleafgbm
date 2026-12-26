@@ -77,11 +77,17 @@ class Censored(RepLeafRegressor):
 TREE = dict(learning_rate=0.05, num_leaves=8, min_samples_leaf=10, leaf_model="constant", subsample=0.8, subsample_freq=1, colsample_bytree=0.8, min_data_per_group=20)
 
 
+def path_of(fitted):
+    """The loss on the validation rows after every round."""
+    return list(next(iter(next(iter(fitted.evals_result_.values())).values())))
+
+
 def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     """One score per row. ``loss``: cox, coxmm, aft; every other key is a parameter of the library or of the loss."""
     p = {**TREE, **p}
     loss, log_leaf, m = p.pop("loss"), p.pop("log_leaf", False), p.pop("min_events", 0)
     start, shift, pull, slope = p.pop("start", None), p.pop("shift", 0), p.pop("pull", 0), p.pop("slope", None)
+    rounds = p.pop("rounds", None)  # known already: learn from ntr rows without looking at others
     kw = {k: p.pop(k) for k in ("power", "noise", "sigma", "theta") if k in p}
     objective = inner = dict(cox=CoxPH, coxmm=CoxMM, aft=AFT, frailty=Frailty)[loss](**kw)
     if loss == "aft":
@@ -108,11 +114,21 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
     if all(cat) and not see_start:
         p["leaf_model"] = "constant"  # as the library advises: linear leaves need a numerical column
     F = frame(X, cat).assign(**({"start": offset} if see_start else {}))
+    if rounds is not None:
+        assert loss == "coxmm" and not pull
+        if rounds:
+            est = Censored(objective=objective, eval_metric=metric, n_estimators=rounds, random_state=seed + shift, **p)
+            with plugged(log_leaf, m, slope):
+                est.fit(F.iloc[:ntr], y[:ntr])
+            offset = est._predict_raw(F) + offset
+        return offset, dict(rounds=rounds, valid=np.nan)
     est = Censored(objective=objective, eval_metric=metric, n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed + shift, **p)
     with plugged(log_leaf, m, slope):
         est.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
     raw = est._predict_raw(F) + offset
-    info = dict(rounds=est.best_iteration_, objective=inner, valid=est.best_score_)
+    info = dict(rounds=est.best_iteration_, objective=inner, valid=est.best_score_, path=path_of(est))
+    if start and loss == "coxmm":
+        info["path"] = [cox_deviance(y[ntr:ntr + nva], offset[ntr:ntr + nva]), *info["path"]]  # with no tree at all
     if loss == "frailty":
         info["theta"] = inner.theta = inner.history[est.best_iteration_ - 1]
         info["curves"] = lambda rows, at: inner.curves(y[:ntr], raw[:ntr], raw[rows], at)
@@ -125,7 +141,7 @@ def fit_repleaf(p, X, cat, y, ntr, nva, seed):
 
 def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     p = {**TREE, **p}
-    kind, start = p.pop("loss", None), p.pop("start", None)
+    kind, start, rounds = p.pop("loss", None), p.pop("start", None), p.pop("rounds", None)
     model = dict(cure=Cure, hitting=FirstHitting).get(kind, lambda: OwnLaw(p.pop("s", 0.5), clock=p.pop("clock")) if kind == "law" else TwoHeads(p.pop("s", 0.5)))()
     one = p.pop("one_head", False)
     leaf = (LogLeaf if p.pop("log_leaf", False) else ConstantLeafModel)(l2=p.get("l2_leaf", 1.0))
@@ -142,8 +158,15 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
     if start:
         offset[:, 0] = crossfit_ridge(X, cat, y, ntr, seed)[0]
     boosted = OffsetHeads(model, {ntr: offset[:ntr], nva: offset[ntr:ntr + nva]}) if start else model
-    b = MulticlassBooster(BoosterParams(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed, **p), boosted)
+    b = MulticlassBooster(BoosterParams(n_estimators=rounds or ROUNDS, early_stopping_rounds=PATIENCE if rounds is None else None, random_state=seed, **p), boosted)
     times = S.horizons(y[:ntr])
+    if rounds is not None:
+        assert kind is None and start
+        raw = offset
+        if rounds:
+            b.fit(train, None, leaf)
+            raw = b.predict_raw(RepLeafDataset(F, metadata=train.metadata).get_raw_features(), None) + offset
+        return raw, dict(rounds=rounds, valid=np.nan, curves=lambda rows, at: two_head_curves(y[:ntr], raw[:ntr], raw[rows], model, at))
     score = (lambda a, r: S.grouped_nll(a, model.curves(r, times), times)) if kind == "hitting" else (lambda a, r: boosted.loss(a, r) / (a > 0).sum())
     b.fit(train, None, leaf, eval_sets=[("valid_0", valid)], eval_metric=make_metric(score, "cox2"))
     if kind == "hitting":
@@ -157,7 +180,9 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
             return model.curves(raw[rows], at)
         return two_head_curves(y[:ntr], raw[:ntr], raw[rows], model, at)
 
-    info = dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves)
+    info = dict(rounds=b.best_iteration_, valid=b.best_score_, curves=curves, path=path_of(b))
+    if start:
+        info["path"] = [boosted.loss(y[ntr:ntr + nva], np.zeros((nva, 2))) / (y[ntr:ntr + nva] > 0).sum(), *info["path"]]
     if one:
         info["second"] = float(np.mean(leaf.kept[:b.best_iteration_]))  # share of rounds that went to the second score
     return raw, info
@@ -397,6 +422,9 @@ def fit_ridge(p, X, cat, y, ntr, nva, seed):
     if "design" in p:  # exactly the linear part of a model that starts from it: no validation row is used
         raw, lam = crossfit_ridge(X, cat, y, ntr, seed, design=p["design"])
         return raw, dict(rounds=lam, valid=cox_deviance(y[ntr:ntr + nva], raw[ntr:ntr + nva]))
+    if p.get("all"):  # every known row learns; its own score comes from a fit without it
+        raw, lam = crossfit_ridge(X, cat, y, ntr + nva, seed)
+        return raw, dict(rounds=lam, valid=cox_deviance(y[ntr:ntr + nva], raw[ntr:ntr + nva]))
     Z, best, b = linear_design(X, cat, ntr), None, None
     for lam in LAMBDAS:
         b = ridge_cox(Z[:ntr], y[:ntr], lam, b)
@@ -473,13 +501,64 @@ def fit_blend(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=two["rounds"], valid=cox_deviance(y[rows], raw[rows]), picked=share)
 
 
+def quarters(y, seed, folds):
+    """A part for every known row, with the same number of events in each."""
+    r, fold = np.random.default_rng([seed, 4]), np.empty(len(y), int)
+    for rows in (np.flatnonzero(y > 0), np.flatnonzero(y < 0)):
+        fold[r.permutation(rows)] = np.arange(len(rows)) % folds
+    return fold
+
+
+def pooled_rounds(paths):
+    """The round where the mean loss of all parts is lowest; 0 = no trees. A part that stopped early keeps its last loss."""
+    long = max(map(len, paths))
+    return int(np.argmin(np.mean([np.r_[v, np.full(long - len(v), v[-1])] for v in paths], axis=0)))
+
+
+def fit_refit(p, X, cat, y, ntr, nva, seed):
+    """One model on every known row. ``folds`` models tell the number of rounds: 1 = the split all models share, 4 = every known row
+    is held out once. ``rule``: "pool" as in ``pooled_rounds``, or "mean" of the best rounds. ``copies`` with other random numbers are averaged.
+    A held-out row keeps the score, and the curve, of the model that did not learn from it: the repair of the curves needs such rows."""
+    family, q = p["member"]
+    folds, n = p.get("folds", 4), ntr + nva
+    fold = quarters(y[:n], seed + p.get("split", 0), folds) if folds > 1 else np.r_[np.full(ntr, -1), np.zeros(nva, int)]
+    place, parts = np.empty((folds, len(y)), int), []
+    for k in range(folds):
+        order = np.concatenate([np.flatnonzero(fold != k), np.flatnonzero(fold == k), np.arange(n, len(y))])
+        place[k, order] = np.arange(len(y))
+        parts.append(MODELS[family](dict(q), X[order], cat, y[order], int((fold != k).sum()), int((fold == k).sum()), seed))
+    if p.get("rule", "pool") == "pool":
+        rounds = pooled_rounds([info["path"] for _, info in parts])
+    else:
+        rounds = max(1, round(np.mean([info["rounds"] for _, info in parts])))
+    shifts = [q.get("shift", 0) + 1000 * c for c in range(p.get("copies", 1))]
+    finals = [MODELS[family](dict(q, rounds=rounds, **({"shift": v} if v else {})), X, cat, y, n, 0, seed) for v in shifts]
+    raw = np.mean([score - score[:n].mean(0) for score, _ in finals], axis=0)
+    held = fold if rounds else np.full(n, -1)  # without trees the known rows already have scores of linear models that did not see them
+    for k, (score, _) in enumerate(parts):
+        mine = np.flatnonzero(held == k)
+        raw[mine] = score[place[k, mine]] - score[place[k, :n]].mean(0)
+    info = dict(rounds=rounds, valid=cox_deviance(y[ntr:n], raw[ntr:n] if raw.ndim == 1 else raw[ntr:n, 0]))
+    if "curves" in finals[0][1]:
+        assert len(finals) == 1, "curves are not averaged"
+
+        def curves(rows, at):
+            rows = np.asarray(rows)
+            out, part = finals[0][1]["curves"](rows, at), np.r_[held, np.full(len(y) - n, -1)][rows]
+            for k in np.unique(part[part >= 0]):
+                out[part == k] = parts[k][1]["curves"](place[k, rows[part == k]], at)
+            return out
+
+        info["curves"] = curves
+    return raw, info
+
+
 def fit_rotate(p, X, cat, y, ntr, nva, seed, folds=4):
     """One model per quarter of the known rows held out, so that every event helps to learn and to choose the number of rounds.
     A known row gets the score of the model that did not learn from it, all other rows the mean of the models."""
     family, q = p["member"]
-    n, r, fold = ntr + nva, np.random.default_rng([seed, 4]), np.empty(ntr + nva, int)
-    for rows in (np.flatnonzero(y[:n] > 0), np.flatnonzero(y[:n] < 0)):
-        fold[r.permutation(rows)] = np.arange(len(rows)) % folds
+    n = ntr + nva
+    fold = quarters(y[:n], seed, folds)
     raw, rounds = np.zeros(len(y)), []
     for k in range(folds):
         order = np.concatenate([np.flatnonzero(fold != k), np.flatnonzero(fold == k), np.arange(n, len(y))])
@@ -510,7 +589,7 @@ def fit_mixture(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=max(i["rounds"] for _, i in fits), valid=S.grouped_nll(y[rows], curves(rows, times), times), picked=share.max(), curves=curves)
 
 
-MODELS = dict(library=fit_library, mixture=fit_mixture, rotate=fit_rotate, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
+MODELS = dict(library=fit_library, mixture=fit_mixture, rotate=fit_rotate, refit=fit_refit, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):
