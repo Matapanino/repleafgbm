@@ -1,0 +1,17 @@
+== THE COMPARISON
+P8_slow_refit against C_half_refit   n 91 mean -1.62 [-3.27, +0.06] median -0.12 p 0.11890 better 52 worse 39 splits [-1.54, -1.7]
+RESULT: no difference shown  | tables better / worse by more than 2%: 20 12 | by more than 5%: 10 7
+without the five best and the five worst tables: -0.58 best {'flchain': -45.1, 'EaseMyTrip_Flight_Fare_Travel_Listings': -24.1, 'sf_police_incidents': -17.5, 'mocap_hand_postures': -17.0, 'Pantheon_Project_Historical_Popularity_Index': -14.4} worst {'Gender_Recognition_by_Voice': 5.5, 'employee_salaries': 5.7, 'Motorcycle_Dataset': 9.0, 'GermanHousePrices': 10.1, 'Dubai_Properties_Apartments': 10.5}
+== only descriptive
+E_slow_refit against C_half_refit    n 91 mean -1.37 [-2.99, +0.28] median -0.08 p 0.15766 better 52 worse 39 splits [-1.08, -1.65]
+P8_slow_refit against E_slow_refit   n 91 mean -0.26 [-0.69, +0.17] median -0.01 p 0.09532 better 49 worse 35 splits [-0.47, -0.05]
+P8_slow_refit against C8_half_refit  n 91 mean -1.70 [-3.28, -0.09] median -0.10 p 0.07621 better 51 worse 40 splits [-1.42, -1.97]
+P8_slow_refit against C_best         n 91 mean -4.07 [-6.06, -2.03] median -1.19 p 0.00000 better 77 worse 14 splits [-4.2, -3.94]
+C_half_refit against C8_half_refit   n 91 mean -0.08 [-0.35, +0.20] median +0.00 p 0.57054 better 38 worse 33 splits [0.12, -0.27]
+C_half_refit against C_best          n 91 mean -2.49 [-3.47, -1.49] median -0.75 p 0.00000 better 80 worse 11 splits [-2.7, -2.28]
+  by task {'binary': (39, -2.52, -0.34, 26), 'multiclass': (17, -2.1, -0.11, 11), 'regression': (35, -0.38, 0.22, 15)}
+  by kind {'cat_major': (20, 0.63, 0.09, 9), 'cat_major_high': (17, -3.2, -0.47, 9), 'other': (54, -1.95, -0.25, 34)}
+  by quiet {'all others': (90, -1.64, -0.12, 51), 'regression CatBoost predicts well': (1, -0.17, -0.17, 1)}
+  by rows {'to 1000': (24, 0.43, -0.02, 12), 'to 6000': (35, -1.93, -0.1, 20), 'more': (32, -2.8, -0.35, 20)}
+  without the floor -2.13 | hours {'C8_half_refit': 4.2, 'C_best': 0.0, 'C_half_refit': 34.4, 'E_slow_refit': 1.8, 'P8_slow_refit': 5.5}
+  our choice {0.0: 34, 1.0: 36, 2.0: 27, 3.0: 24, 4.0: 16, 5.0: 15, 6.0: 14, 7.0: 16} | CatBoost's: a default 39 of 182

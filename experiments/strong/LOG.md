@@ -1388,3 +1388,22 @@ It is read apart and changes nothing above. Its setting is frozen here, because 
 - One vote per table, the arms, the rule, and what follows from it are as before.
 
 *The library's run, 2026-12-26 19:23, still before any fit*: `arms_final2_lib.py` (`N_full_slow_refit`: rate 0.025, at most 6000 rounds, patience 200, refit with 1.2 times the rounds) and `verdict_final2_lib.py`, on the same 182 cells, in one kernel with the published native module 0.4.0. It is sent after the four kernels above, and read apart.
+
+### The second final comparison: result, read once, 2026-12-27 06:51
+
+364 of 364 cells, no failed fit. `results_final2_*.jsonl`, everything in `verdict_final2.txt`; the first line was recomputed from the raw records without the verdict script.
+
+**No difference was shown.** The best of our eight settings against the best of 20 CatBoost settings, 91 new tables: mean -1.62% [-3.27, +0.06], median -0.12%, p 0.119, better on 52, worse on 39, splits -1.54 and -1.70.
+The goal "clearly better than CatBoost" is not reached. The third set of tables is spent.
+
+*Described, not judged*
+
+- Better by more than 2% on 20 tables, worse on 12; the rest are ties. The mean hangs on a few tables: without the five best and the five worst it is -0.58.
+- The choice among eight is worth -0.26 [-0.69, +0.17] over our one setting (which stands at -1.37 against CatBoost), not the -1.7 of pk1. pk1 passed by a hair on tables that had been used before; this is what that is worth.
+- With as many tries for CatBoost as for us (8): -1.70, p 0.076. CatBoost's 12 further tries are worth 0.08.
+- By task: binary -2.5, multiclass -2.1, regression -0.4 (median +0.2). Four of our five worst tables are regressions with many categories (prices, salaries). The earlier gap on tables with mostly categorical columns: +0.6 with few levels, -3.2 with many.
+- Up to 1000 rows +0.4, above 6000 rows -2.8.
+- Time of all fits with the search: 5.5 hours for our eight, 1.8 for our one, 34.4 for CatBoost's 20.
+- *After the fact*, so no evidence of its own: our one setting met the same rival in both final comparisons, on 141 different tables: -1.21 [-2.46, -0.23], median -0.18, better on 83, p 0.022. The honest summary is "about level, perhaps 1% ahead in the mean, not in the typical table".
+
+**What follows by the rule**: the eight settings are not ported. The user decides what comes next.
