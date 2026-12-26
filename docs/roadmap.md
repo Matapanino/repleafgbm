@@ -524,7 +524,9 @@ v2 polish and v3 (GPU/scale) are plans, not promises.
   `experiments/results/2026-07-08-grow-policy-real-data.md`; verdict
   `experiments/results/2026-07-08-grow-policy-real-data-verdict.md`.
 - **Open follow-ups (feature work; no longer gating any default):**
-  categorical-subset and multi-output symmetric; a compact oblivious storage +
+  ~~categorical-subset symmetric~~ (opt-in and experimental as
+  `level_cat_subsets`, ADR 0016);
+  multi-output symmetric; a compact oblivious storage +
   bitwise-indexed predictor.
 
 ## MatGBM track (2026-10-22〜)

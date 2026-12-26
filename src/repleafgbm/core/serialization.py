@@ -6,6 +6,7 @@ Layout (see docs/serialization.md for the rationale and evolution policy):
       model_config.json      # format version, model class, hyperparameters
       tree_ensemble.json     # routing trees + init score
       leaf_params.npz        # per-tree leaf biases and weight matrices
+      linear_terms.npz       # lines fitted before the trees (linear_steps only)
       encoder_config.json    # encoder name + constructor config
       encoder_state.npz      # fitted encoder arrays
       feature_metadata.json  # feature names/types/category maps
@@ -26,6 +27,7 @@ import numpy as np
 
 from repleafgbm.core.booster import Booster, BoosterParams
 from repleafgbm.core.leaf_models import LeafValues
+from repleafgbm.core.linear_terms import LinearTerms
 from repleafgbm.core.multiclass import MulticlassBooster
 from repleafgbm.core.multioutput import MultiOutputBooster
 from repleafgbm.core.objectives import (
@@ -38,7 +40,7 @@ from repleafgbm.data.metadata import FeatureMetadata
 from repleafgbm.encoders import encoder_from_config
 from repleafgbm.encoders.base import BaseEncoder
 
-FORMAT_VERSION = 9
+FORMAT_VERSION = 11
 #: Older versions this build can still read. v1 lacks per-node
 #: ``missing_left`` (defaulted to True, the convention those trees used);
 #: v2 lacks categorical subset splits (``left_categories``), which v1/v2
@@ -56,8 +58,11 @@ FORMAT_VERSION = 9
 #: multiclass / multi-output-squared models keep writing v3/v5/v6 and load
 #: bit-for-bit on older builds; older models load with the identity transform;
 #: v8 identifies recursively composed routed/learned-reduction encoders; v9
-#: adds leaf-only metadata and named expert bundles.
-READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+#: adds leaf-only metadata and named expert bundles; v10 adds per-tree
+#: ``split_pairs`` (derived split columns), written only by models that use one;
+#: v11 adds ``linear_terms.npz`` (lines fitted before the trees), written only by
+#: models that have at least one line.
+READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
 
 def save_model_dir(
@@ -93,7 +98,14 @@ def save_model_dir(
         target_loc = getattr(booster, "target_loc_", 0.0)
         target_scale = getattr(booster, "target_scale_", 1.0)
         has_transform = bool(np.any(target_loc != 0.0) or np.any(target_scale != 1.0))
-        if metadata.leaf_only_features or (
+        linear_terms = getattr(booster, "linear_terms_", None)
+        if linear_terms is not None and not linear_terms.n_terms:
+            linear_terms = None  # every line was refused: nothing that needs v11
+        if linear_terms is not None:
+            version = 11
+        elif any(t.split_pairs is not None for t in booster.trees_):
+            version = 10
+        elif metadata.leaf_only_features or (
             encoder is not None and _encoder_uses_v9(encoder)
         ):
             version = 9
@@ -133,6 +145,9 @@ def save_model_dir(
         if has_transform:
             ensemble["target_loc"] = np.asarray(target_loc).tolist()
             ensemble["target_scale"] = np.asarray(target_scale).tolist()
+        if linear_terms is not None:
+            ensemble["linear_terms"] = True
+            np.savez(out / "linear_terms.npz", **linear_terms.to_arrays())
         _dump_json(out / "tree_ensemble.json", ensemble)
 
         leaf_arrays: dict[str, np.ndarray] = {}
@@ -206,11 +221,15 @@ def load_model_dir(path: str | Path) -> dict:
         cat_smooth=config.get("cat_smooth", defaults.cat_smooth),
         min_data_per_group=config.get("min_data_per_group", defaults.min_data_per_group),
         max_cat_threshold=config.get("max_cat_threshold", defaults.max_cat_threshold),
+        level_cat_subsets=config.get("level_cat_subsets", defaults.level_cat_subsets),
         subsample=config.get("subsample", defaults.subsample),
         subsample_freq=config.get("subsample_freq", defaults.subsample_freq),
         colsample_bytree=config.get(
             "colsample_bytree", defaults.colsample_bytree
         ),
+        split_pairs=config.get("split_pairs", defaults.split_pairs),
+        split_pair_keep=config.get("split_pair_keep", defaults.split_pair_keep),
+        linear_steps=config.get("linear_steps", defaults.linear_steps),
         random_state=config.get("random_state", defaults.random_state),
     )
     if "n_outputs" in ensemble:  # multi-output ensemble (format v6)
@@ -239,6 +258,10 @@ def load_model_dir(path: str | Path) -> dict:
         booster.target_loc_ = np.asarray(ensemble["target_loc"], dtype=np.float64)
         booster.target_scale_ = np.asarray(ensemble["target_scale"], dtype=np.float64)
     booster.trees_ = [Tree.from_dict(d) for d in ensemble["trees"]]
+    if ensemble.get("linear_terms"):  # v11
+        _require_files(path, ("linear_terms.npz",))
+        with np.load(path / "linear_terms.npz") as data:
+            booster.linear_terms_ = LinearTerms.from_arrays(dict(data))
 
     with np.load(path / "leaf_params.npz") as data:
         keys = set(data.files)

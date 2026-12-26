@@ -73,10 +73,13 @@ class BaseRepLeafModel(BaseEstimator):
             "depthwise" grows level-order to max_depth (like XGBoost);
             "symmetric" grows CatBoost-style oblivious trees where every node at
             a level shares one split, giving up to 2**max_depth leaves and strong
-            implicit regularization. "depthwise" and "symmetric" require
-            max_depth >= 1. "symmetric" is numeric/scalar-only in v0 (categorical
-            features route as ordered thresholds, not subset splits, and
-            multi-output targets are unsupported).
+            implicit regularization; "oblivious" (experimental) does the same,
+            but a node that cannot take the split sits the level out instead of
+            vetoing it. All but "leafwise" require max_depth >= 1. "symmetric"
+            and "oblivious" are numeric/scalar-only in v0 (categorical features
+            route as ordered thresholds, not subset splits, unless
+            ``level_cat_subsets`` is on, and multi-output targets are
+            unsupported).
         min_samples_leaf: Minimum rows per leaf for a split to be valid.
         leaf_model: "constant", "embedded_linear", "raw_linear", or "adaptive"
             ("select" was removed in 1.14.0; see docs/adr/0012-remove-leaf-select.md).
@@ -150,6 +153,14 @@ class BaseRepLeafModel(BaseEstimator):
             order). ``min_data_per_group`` applies to every single category,
             which is stricter than in LightGBM; on a small table with
             categorical columns try 10. See docs/categorical_features.md.
+        level_cat_subsets: Experimental, for ``grow_policy="symmetric"`` and
+            ``"oblivious"`` only (the other policies always choose a category subset per node and
+            ignore it). When True, a level may split a categorical feature into
+            two sets of categories, chosen once and shared by all its nodes,
+            instead of cutting the category codes in order. The three guards
+            above then apply to the rows of the whole level. A feature with
+            fewer than two categories of ``min_data_per_group`` rows is not
+            split at all, so lower that guard on small tables. Default False.
         subsample: Fraction of training rows used by each sampled tree, in
             ``(0, 1]``. Row sampling is active only when
             ``subsample_freq > 0``.
@@ -160,6 +171,27 @@ class BaseRepLeafModel(BaseEstimator):
         colsample_bytree: Fraction of raw routing features sampled independently
             per tree, in ``(0, 1]``. The leaf encoder remains unchanged and
             frozen; this controls raw-feature split candidates only.
+        split_pairs: Experimental. Pair columns offered to every tree as extra
+            split candidates, as a multiple of the number of numerical routing
+            features (1.0 = one pair per feature, at most 400; 0 = off, the
+            default). A pair is the difference, product, ratio, or a random
+            weighted sum of two raw features, drawn anew for each tree with a
+            preference for features that earned split gain. Routing stays a
+            function of raw features only, and leaf models are unaffected.
+            Importances credit half of a pair split to each feature. Training
+            takes several times as long (docs/design.md). Not supported by the
+            CUDA split backend.
+        split_pair_keep: Share of the pair columns, best split gain first, that
+            survives into the next tree's candidates, in ``[0, 1]``.
+        linear_steps: Experimental. Number of straight-line steps taken before
+            each tree (0 = off, the default; 20 is the value that was studied).
+            Each step moves the prediction a little along one raw numerical
+            column, so that trees need not build straight effects out of
+            splits. A line must also lower the loss on the rows the round left
+            out, so ``subsample < 1`` and ``subsample_freq >= 1`` are required.
+            Lines do not appear in feature importances, and ``colsample_bytree``
+            does not apply to them. Regression with one target (any loss but
+            quantile) and binary classification only.
         split_backend: Split kernel implementation: "auto" (compiled Rust
             kernels when the optional ``repleafgbm_native`` extension is
             installed, NumPy otherwise), "numpy", "rust", or "cuda"
@@ -309,6 +341,10 @@ class BaseRepLeafModel(BaseEstimator):
         device: str = "cpu",
         leaf_experts: list[dict | LeafExpert] | None = None,
         leaf_only_features: list[str | int] | None = None,
+        level_cat_subsets: bool = False,
+        split_pairs: float = 0.0,
+        split_pair_keep: float = 0.0,
+        linear_steps: int = 0,
         refit_factor: float | None = None,
     ) -> None:
         self.n_estimators = n_estimators
@@ -334,9 +370,13 @@ class BaseRepLeafModel(BaseEstimator):
         self.cat_smooth = cat_smooth
         self.min_data_per_group = min_data_per_group
         self.max_cat_threshold = max_cat_threshold
+        self.level_cat_subsets = level_cat_subsets
         self.subsample = subsample
         self.subsample_freq = subsample_freq
         self.colsample_bytree = colsample_bytree
+        self.split_pairs = split_pairs
+        self.split_pair_keep = split_pair_keep
+        self.linear_steps = linear_steps
         self.split_backend = split_backend
         self.early_stopping_rounds = early_stopping_rounds
         self.eval_metric = eval_metric
@@ -442,9 +482,13 @@ class BaseRepLeafModel(BaseEstimator):
             cat_smooth=self.cat_smooth,
             min_data_per_group=self.min_data_per_group,
             max_cat_threshold=self.max_cat_threshold,
+            level_cat_subsets=self.level_cat_subsets,
             subsample=self.subsample,
             subsample_freq=self.subsample_freq,
             colsample_bytree=self.colsample_bytree,
+            split_pairs=self.split_pairs,
+            split_pair_keep=self.split_pair_keep,
+            linear_steps=self.linear_steps,
             random_state=self.random_state,
             split_backend=split_backend,
             early_stopping_rounds=self.early_stopping_rounds,

@@ -156,6 +156,22 @@ def test_needs_early_stopping(rows):
         RepLeafRegressor(refit_factor=1.2).fit(X, y, eval_set=[(X, y)])
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [dict(linear_steps=8), dict(split_pairs=1.0), dict(grow_policy="oblivious", max_depth=4)],
+)
+def test_refit_keeps_the_experimental_parts(extra):
+    """A refit equals one fit on all rows with the final number of rounds."""
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(400, 4))
+    y = 2 * X[:, 0] + (X[:, 1] > X[:, 2]) + rng.normal(size=400) * 0.1
+    common = dict(leaf_model="constant", subsample=0.8, subsample_freq=1, random_state=0, **extra)
+    m = RepLeafRegressor(n_estimators=60, early_stopping_rounds=5, refit_factor=1.2, **common)
+    m.fit(X[:300], y[:300], eval_set=[(X[300:], y[300:])])
+    whole = RepLeafRegressor(n_estimators=m.best_iteration_, **common).fit(X, y)
+    np.testing.assert_allclose(m.predict(X), whole.predict(X))
+
+
 def test_the_two_trainings_do_not_hold_each_others_rows(rows, monkeypatch):
     """The rows are joined after the first training, and its own matrix is gone by the second."""
     X, y = rows
