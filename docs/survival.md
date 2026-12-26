@@ -85,8 +85,7 @@ On those small tables the trees added nothing to the linear model on average. Wi
 nothing checks whether trees help, and all `n_estimators` are kept. With few events, either
 
 - set `n_estimators=0`: the linear model alone, from all rows; or
-- pass an `eval_set` with `early_stopping_rounds` and `refit_factor=1.0`. If no tree helps,
-  `best_iteration_` is 0, and the refit uses the held-out rows for the linear model too.
+- set `n_folds=4` and `early_stopping_rounds`. A fold model whose trees do not help keeps none.
 
 What the linear part sees:
 
@@ -108,6 +107,41 @@ How to read it:
   a column has no effect; `model.summary()` names the strongest columns of the linear part.
 - `linear_start_.penalty_` is the penalty that cross-fitting chose, or None if no line predicted
   rows it had not seen. `linear_start=False` gives plain boosting.
+
+## Fold models
+
+One split for early stopping costs twice: the held-out rows teach the model nothing, and chance
+decides which rows they are. With `n_folds` every row is used for both:
+
+```python
+model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50, n_folds=4)
+model.fit(X[:500], y[:500])                         # all rows you have, no eval_set
+```
+
+This divides the rows into four parts with equal numbers of events and trains four models. Each
+one leaves out another part and stops by it. `predict` is the mean of the four scores, each centred
+on the rows given to `fit`. The curves use one baseline from all rows, where every row has the score
+of the model that did not learn from it.
+
+What is known:
+
+- On 30 public tables four fold models predicted better than one split into training and held-out
+  rows: the integrated Brier score was lower on 29 of them, by 0.7% on average.
+- With fewer than about 500 events they were not shown to beat the linear model alone
+  (`n_estimators=0`, trained on all rows).
+- Training takes three to four times as long as with one split.
+- Not known yet: whether more than four folds help.
+
+How to use it:
+
+- `fold_models_` holds the models, each an ordinary `RepLeafSurvival`. `best_iteration_` (rounded),
+  `best_score_` and the importances are means over them, and `evals_result_` has one entry per
+  model. `booster_` and `linear_start_` exist only in the single models.
+- `best_score_` is a little too good, because the same rows chose the number of trees. Keep a test
+  set.
+- The parts are drawn by row, from `random_state`. Several rows of one person can end up in
+  different parts, and early stopping can then come too late; keep one row per person.
+- `n_folds` excludes `eval_set` and `refit_factor`, and needs at least as many events as folds.
 
 ## Settings
 

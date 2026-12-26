@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import pickle
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.base import clone
 
 from repleafgbm import RepLeafDataset, RepLeafRegressor, RepLeafSurvival
 from repleafgbm.core.metrics import make_metric
+from repleafgbm.core.survival import log_baseline_hazard
 from repleafgbm.survival import concordance_index, encode_survival_target
 
 
@@ -357,3 +361,266 @@ def test_a_fit_that_fails_leaves_the_earlier_model_whole():
 def test_concordance_goes_by_position():
     y = pd.Series([1.0, 2.0, -3.0], index=[2, 1, 0])
     assert concordance_index(y, pd.Series([0.0, 2.0, 1.0])) == pytest.approx(1 / 3)
+
+
+def _folds(**kw):
+    return _model(**{"n_folds": 4, "early_stopping_rounds": 5, "random_state": 7, **kw})
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_the_mean_of_the_fold_models_is_that_of_a_loop_written_by_hand(weighted):
+    X, event, time = _table(303)
+    y = np.where(event, time, -time)
+    w = np.random.default_rng(1).choice([0.0, 1.0, 2.5], 303) if weighted else None
+    model = _folds().fit(X, y, sample_weight=w)
+
+    rng, part = np.random.default_rng([7, 4]), np.empty(303, int)
+    counts = event if w is None else event & (w > 0)
+    for rows in (np.flatnonzero(counts), np.flatnonzero(~counts)):
+        part[rng.permutation(rows)] = np.arange(len(rows)) % 4
+    Xt = _table(50, seed=1)[0]
+    new, own, rounds = [], np.empty(303), []
+    for k in range(4):
+        a, b = part != k, part == k
+        one = _model(early_stopping_rounds=5, random_state=7)
+        if w is None:
+            one.fit(X[a], y[a], eval_set=[(X[b], y[b])])
+        else:
+            learn = RepLeafDataset(X[a], y[a], sample_weight=w[a])
+            held = RepLeafDataset(X[b], y[b], sample_weight=w[b], metadata=learn.metadata)
+            one.fit(learn, eval_set=[held])
+        level = np.average(one.predict(X), weights=w)
+        own[b] = one.predict(X[b]) - level
+        new.append(one.predict(Xt) - level)
+        rounds.append(one.best_iteration_)
+    np.testing.assert_allclose(model.predict(Xt), np.mean(new, axis=0), rtol=0, atol=1e-12)
+    times, log_base = log_baseline_hazard(y, own, w)
+    np.testing.assert_array_equal(model.event_times_, times)
+    np.testing.assert_allclose(model.log_baseline_cumulative_hazard_, log_base, atol=1e-12)
+    assert model.last_time_ == time[slice(None) if w is None else w > 0].max()
+    assert [m.best_iteration_ for m in model.fold_models_] == rounds and len(set(rounds)) > 1
+    assert model.best_iteration_ == round(np.mean(rounds))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"n_folds": 1}, "at least 2"),
+        ({"n_folds": True}, "at least 2"),
+        ({"n_folds": 4.0}, "at least 2"),
+        ({"early_stopping_rounds": None}, "needs early_stopping_rounds"),
+        ({"refit_factor": 1.0}, "refit_factor=None"),
+        ({"n_folds": 20}, "lower n_folds"),
+    ],
+)
+def test_folds_say_what_they_need(change, message):
+    X, event, time = _table(30)
+    assert 4 < event.sum() < 20
+    with pytest.raises(ValueError, match=message):
+        _folds(**change).fit(X, _structured(event, time))
+
+
+def test_folds_take_no_eval_set_and_count_events_that_have_weight():
+    X, event, time = _table(80)
+    y = _structured(event, time)
+    with pytest.raises(ValueError, match="add the rows of eval_set"):
+        _folds().fit(X, y, eval_set=[(X, y)])
+    weight = np.ones(80)
+    weight[np.flatnonzero(event)[3:]] = 0.0
+    with pytest.raises(ValueError, match="only 3"):
+        _folds().fit(X, y, sample_weight=weight)
+    assert np.isfinite(_folds(n_folds=3).fit(X, y, sample_weight=weight).predict(X)).all()
+
+
+def test_folds_take_every_form_of_the_data():
+    X, event, time = _table(200)
+    signed, weight = np.where(event, time, -time), np.r_[np.ones(100), np.full(100, 2.0)]
+    want = _folds().fit(X, signed).predict(X)
+    frame = pd.DataFrame({"time": time, "event": event})
+    shuffled = X.set_index(np.arange(200)[::-1])  # rows go by position
+    for data in (
+        (X, _structured(event, time)),
+        (shuffled, frame),
+        (X, pd.Series(signed)),
+        (RepLeafDataset(X, signed),),
+    ):
+        np.testing.assert_array_equal(_folds().fit(*data).predict(X), want)
+    numbers = X[["a", "b"]]
+    a, b = (_folds().fit(v, frame).predict(v) for v in (numbers, numbers.to_numpy()))
+    np.testing.assert_array_equal(a, b)
+    with_weights = RepLeafDataset(X, signed, sample_weight=weight)
+    a = _folds().fit(X, signed, sample_weight=weight).predict(X)
+    np.testing.assert_array_equal(_folds().fit(with_weights).predict(X), a)
+    assert (a != want).any()
+    assert with_weights.n_rows == 200 and with_weights.start is None
+
+
+def test_the_parts_of_a_good_target_are_not_questioned():
+    """A part may lack censored rows, or hold only times of 1, where all rows together are fine."""
+    X, event, time = _table(80)
+    one_censored = np.where(np.arange(80) == 0, -time, time)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _folds().fit(X, pd.DataFrame({"event": np.ones(80, bool), "time": time}))
+        _folds().fit(X, pd.DataFrame({"event": event, "time": np.ones(80)}))
+        _folds().fit(RepLeafDataset(X, one_censored))
+    with pytest.warns(UserWarning, match="no row") as seen:
+        _folds().fit(X, time)
+    assert len(seen) == 1 and seen[0].filename == __file__
+
+
+def test_a_refit_does_not_question_a_good_target():
+    X, _, time = _table(120)
+    for event, t in ((np.ones(120, bool), time), (time > 1, np.ones(120))):
+        y = pd.DataFrame({"event": event, "time": t})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            model = _model(early_stopping_rounds=5, refit_factor=1.0)
+            model.fit(X[:90], y[:90], eval_set=[(X[90:], y[90:])])
+        assert np.isfinite(model.predict(X)).all()
+
+
+def test_what_a_mean_of_fold_models_says_about_itself():
+    X, event, time = _table(400)
+    y = _structured(event, time)
+    model = _folds().fit(X, y)
+    models = model.fold_models_
+    assert len(models) == 4 and all(type(m) is RepLeafSurvival for m in models)
+    for kind in ("gain", "split"):
+        want = np.mean([m.get_feature_importance(kind) for m in models], axis=0)
+        np.testing.assert_allclose(model.get_feature_importance(kind), want)
+    assert model.feature_importances_.sum() == pytest.approx(1.0)
+    assert model.best_score_ == pytest.approx(np.mean([m.best_score_ for m in models]))
+    assert list(model.evals_result_) == ["fold_0", "fold_1", "fold_2", "fold_3"]
+    assert model.evals_result_["fold_2"] == models[2].evals_result_["valid_0"]
+    assert "mean of 4 models" in model.summary() and model.summary().count("linear start") == 4
+    for name in ("booster_", "linear_start_", "phase_seconds_"):
+        with pytest.raises(AttributeError, match=f"4 models.*fold_models_.*{name}"):
+            getattr(model, name)
+    assert list(model.feature_names_in_) == ["a", "b", "g"] == list(model.routing_feature_names_)
+    assert model.n_features_in_ == 3 and model.encoder_ is None
+    assert model.score(X, y) == concordance_index(np.where(event, time, -time), model.predict(X))
+    curves = model.predict_survival_function(X[:9])
+    assert curves.shape == (9, len(np.unique(time[event])))
+    assert (np.diff(curves, axis=1) <= 0).all() and (curves > 0).all()
+    with pytest.raises(AttributeError, match="no attribute 'booster_'"):
+        _folds().booster_
+    assert _folds().fold_models_ is None and _folds().best_iteration_ is None
+    assert _model().fit(X, y).fold_models_ is None
+
+
+def test_a_dataset_with_the_metadata_of_the_model_is_read_by_all_fold_models():
+    """Also if a level is missing where some of them learned."""
+    X, event, time = _table(200)
+    X.loc[17, "g"] = "rare"
+    model = _folds().fit(X, _structured(event, time))
+    data = RepLeafDataset(X, metadata=model.metadata_)
+    np.testing.assert_array_equal(model.predict(data), model.predict(X))
+    with pytest.raises(ValueError, match="metadata"):
+        model.predict(RepLeafDataset(X[["b", "a", "g"]]))
+
+
+def test_saved_fold_models_are_the_same_model(tmp_path):
+    X, event, time = _table(300)
+    model = _folds().fit(X, _structured(event, time))
+    want, curves = model.predict(X), model.predict_survival_function(X)
+    _model().fit(X, _structured(event, time)).save_model(tmp_path / "m")
+    model.save_model(tmp_path / "m")  # nothing of the earlier model is left
+    names = {p.name for p in (tmp_path / "m").iterdir()}
+    folds = {f"fold_{k}" for k in range(4)}
+    assert names == folds | {"model_config.json", "summary.txt"}
+    assert [p.name for p in tmp_path.iterdir()] == ["m"]
+    loaded = RepLeafSurvival.load_model(tmp_path / "m")
+    loaded.set_params(n_folds=3).save_model(tmp_path / "again")  # what was fitted counts
+    for other in (loaded, RepLeafSurvival.load_model(tmp_path / "again")):
+        np.testing.assert_array_equal(other.predict(X), want)
+        np.testing.assert_array_equal(other.predict_survival_function(X), curves)
+        assert other.best_iteration_ == model.best_iteration_
+        assert other.best_score_ == model.best_score_ and other.summary() == model.summary()
+        np.testing.assert_array_equal(other.feature_importances_, model.feature_importances_)
+        with pytest.raises(AttributeError, match="4 models"):
+            other.linear_start_
+    assert loaded.set_params(n_folds=4).get_params() == model.get_params()
+    for part in (tmp_path / "m" / "fold_3").iterdir():
+        part.unlink()
+    with pytest.raises(FileNotFoundError, match="fold_3"):
+        RepLeafSurvival.load_model(tmp_path / "m")
+    with pytest.raises(ValueError, match="format version"):
+        RepLeafRegressor.load_model(tmp_path / "m")
+
+
+def test_a_model_without_folds_is_saved_as_before_they_existed(tmp_path):
+    X, event, time = _table(100)
+    model = _model(n_estimators=2).fit(X, _structured(event, time))
+    model.save_model(tmp_path / "m")
+    saved = json.loads((tmp_path / "m" / "model_config.json").read_text())
+    assert saved["format_version"] == 3
+    assert not [k for k in saved["config"] if "fold" in k]
+    assert RepLeafSurvival.load_model(tmp_path / "m").get_params() == model.get_params()
+
+
+def test_folds_are_an_ordinary_parameter():
+    X, event, time = _table(150)
+    y = _structured(event, time)
+    assert RepLeafSurvival().get_params()["n_folds"] is None
+    model = _folds(n_estimators=5).fit(X, y)
+    again = clone(model)
+    assert again.get_params() == model.get_params() and again.fold_models_ is None
+    np.testing.assert_array_equal(again.fit(X, y).predict(X), model.predict(X))
+    copied = pickle.loads(pickle.dumps(model))
+    np.testing.assert_array_equal(copied.predict(X), model.predict(X))
+    np.testing.assert_array_equal(
+        copied.predict_survival_function(X), model.predict_survival_function(X)
+    )
+    assert np.isfinite(_folds(n_estimators=5, random_state=None).fit(X, y).predict(X)).all()
+
+
+@pytest.mark.parametrize("first", [None, 4])
+def test_a_fold_fit_that_is_interrupted_leaves_the_earlier_model_whole(first, monkeypatch):
+    X, event, time = _table(150)
+    y = _structured(event, time)
+    model = _folds(n_folds=first, early_stopping_rounds=first and 5).fit(X, y)
+    before = dict(vars(model))
+    raw, curves = model.predict(X), model.predict_survival_function(X)
+    model.set_params(n_folds=3, early_stopping_rounds=5)
+    calls, one_fit = [], RepLeafSurvival._after_boosting
+
+    def interrupted(self, dataset):
+        calls.append(self)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        one_fit(self, dataset)
+
+    monkeypatch.setattr(RepLeafSurvival, "_after_boosting", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        model.fit(X[["b", "a"]], y)
+    assert len(calls) == 2
+    model.set_params(n_folds=first, early_stopping_rounds=first and 5)
+    assert vars(model) == before
+    np.testing.assert_array_equal(model.predict(X), raw)
+    np.testing.assert_array_equal(model.predict_survival_function(X), curves)
+
+
+def test_a_new_fit_keeps_nothing_of_the_other_kind():
+    X, event, time = _table(150)
+    y = _structured(event, time)
+    model = _folds().fit(X, y)
+    model.set_params(n_folds=None, early_stopping_rounds=None).fit(X, y)
+    plain = _model(random_state=7).fit(X, y)
+    assert vars(model).keys() == vars(plain).keys() and model.fold_models_ is None
+    np.testing.assert_array_equal(model.predict(X), plain.predict(X))
+    model.set_params(n_folds=4, early_stopping_rounds=5).fit(X, y)
+    folds = _folds().fit(X, y)
+    assert vars(model).keys() == vars(folds).keys() and not hasattr(model, "booster_")
+    np.testing.assert_array_equal(model.predict(X), folds.predict(X))
+
+
+def test_fold_models_without_trees_are_a_mean_of_lines():
+    X, event, time = _table(150)
+    model = _folds(n_estimators=0).fit(X, _structured(event, time))
+    assert model.best_iteration_ == 0 and not model.feature_importances_.any()
+    lines = [m.predict(X) - m.predict(X).mean() for m in model.fold_models_]
+    np.testing.assert_allclose(model.predict(X), np.mean(lines, axis=0), atol=1e-12)
+    # With no start and no tree there is nothing that early stopping could choose.
+    model = _folds(n_estimators=0, linear_start=False).fit(X, _structured(event, time))
+    assert model.best_iteration_ is None and not model.predict(X).any()

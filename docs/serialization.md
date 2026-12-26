@@ -91,7 +91,7 @@ inside prediction, with the offending file named in the error:
 
 - `format_version` increments on any breaking layout change.
 - Loaders reject unknown versions rather than guessing.
-- Supported read versions: **1 through 10**. v1 directories lack
+- Supported read versions: **1 through 12**. v1 directories lack
   `missing_left` (loaded with the all-True default those trees were trained
   under, covered by `test_format_v1_compat`); v1/v2 lack `left_categories`
   (categorical subset splits, v3; covered by `test_format_v2_compat`);
@@ -113,8 +113,11 @@ inside prediction, with the offending file named in the error:
   tests/test_pair_growth.py). v11 adds `linear_terms.npz`, the lines fitted before
   the trees (round, column, kind of score, slope, and center of every step, and the bin
   thresholds and scores of the columns they use; covered by
-  tests/test_linear_steps.py). Models using none of these retain their older
-  written version.
+  tests/test_linear_steps.py). v12 is a directory of another kind: `RepLeafSurvival`
+  with `n_folds` writes one ordinary model directory per fold model (`fold_0/`,
+  `fold_1/`, ...), `model_config.json` with the common baseline, and `summary.txt`
+  (covered by tests/test_survival_estimator.py). Models using none of these retain
+  their older written version.
 - Custom (callable) eval metrics are stored by name only; a reloaded model
   must be handed the metric object again before refitting with eval sets.
 - Additive estimator controls such as `subsample`, `subsample_freq`, and

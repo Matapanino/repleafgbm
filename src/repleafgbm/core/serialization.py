@@ -41,6 +41,9 @@ from repleafgbm.encoders import encoder_from_config
 from repleafgbm.encoders.base import BaseEncoder
 
 FORMAT_VERSION = 11
+#: Format version of a directory that holds one model directory per fold model
+#: (``RepLeafSurvival`` with ``n_folds``, which writes and reads it itself).
+FOLDS_FORMAT_VERSION = 12
 #: Older versions this build can still read. v1 lacks per-node
 #: ``missing_left`` (defaulted to True, the convention those trees used);
 #: v2 lacks categorical subset splits (``left_categories``), which v1/v2

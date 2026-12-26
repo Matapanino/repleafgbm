@@ -14,6 +14,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   `concordance`, and survival curves. Boosting starts from a linear Cox model
   (`linear_start=False` turns this off). See [docs/survival.md](docs/survival.md) and
   [ADR 0018](docs/adr/0018-censored-times.md).
+- `n_folds` for `RepLeafSurvival`: `fit` without an `eval_set` trains that many models, each of
+  which leaves out another part of the rows for early stopping, and predicts with their mean.
+  On 30 public tables this was better than one split, for three to four times the training time.
+  Off by default. Such models are saved as one directory per fold model (format v12); all others
+  keep their format.
 
 ### Changed
 

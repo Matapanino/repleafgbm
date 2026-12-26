@@ -63,6 +63,14 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   - "No effect" is a candidate for the penalty; copies of a row share a fold; a few values that
     lie absurdly far out are pulled in before a column is standardized; events set the unit of
     the weights; tables of more than a million cells choose the penalty on a sample.
+- **Fold models** (`n_folds`, off by default). `fit` without an `eval_set` trains one model per
+  part of the rows, stops it by that part, and predicts with the mean. On the same 30 tables, new
+  repeats, four of them lowered the integrated Brier score by 0.73% (95% interval 0.49 to 1.00)
+  and raised Harrell's C by 0.5 points against one split. One model trained on all rows, for the
+  rounds that cross-fitting chose, gained less (0.56%), and `refit_factor=1` least (0.17%). With
+  fewer than 500 events none of them was shown to beat the linear model on all rows. Each row
+  enters the baseline with the score of the model that did not learn from it. Such a model is a
+  directory of model directories (format v12).
 - **Curves** use Breslow's baseline with the same treatment of ties, estimated from the
   training rows with the scores the trees saw, and the rounds that prediction uses. Times after
   the end of the follow-up give NaN, not a flat line.
@@ -88,8 +96,8 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 - Linear leaves are refused. They did not help on the 30 tables, and in a leaf where next to no
   events were expected their slopes have no bound (scores of 170 in a test). They may return with
   such a bound if a run with stronger shrinkage of the slopes, already queued, speaks for them.
-- Without an `eval_set` all trees are kept, although small tables would be better off without
-  them. A gate that adds trees only if they predict rows held out by cross-fitting is planned.
+- Without an `eval_set` and without `n_folds` all trees are kept, although small tables would be
+  better off without them. Whether `n_folds` should be the default is open.
 - The number of leaves together with a linear start, losses beyond Cox, and a correction of the
   curves are being compared on the same 30 public tables; 10 more are kept back for one final
   check.

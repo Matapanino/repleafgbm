@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import copy
+import os
 import re
+import shutil
+import tempfile
 import warnings
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+from sklearn.base import clone
 
 from repleafgbm.core.linear_cox import LinearCox
 from repleafgbm.core.metrics import BaseMetric
+from repleafgbm.core.serialization import FOLDS_FORMAT_VERSION, _dump_json, _load_json
 from repleafgbm.core.survival import (
     checked_time,
     concordance_index,
@@ -34,6 +41,18 @@ _FLAGS = (
 )
 #: Times this close are the same: 0.1 in single precision is 0.10000000149.
 _SAME = 1.0 + 1e-7
+#: What follows from the columns and from constant leaves, so that all fold models agree on it.
+_SHARED_BY_FOLDS = (
+    "metadata_",
+    "n_features_in_",
+    "feature_names_in_",
+    "routing_feature_names_",
+    "encoder_",
+    "leaf_embedding_input_dim_",
+    "leaf_embedding_dim_",
+    "leaf_reduction_",
+    "linear_leaf_fraction_",
+)
 
 
 def _column(name: Any, values: Any) -> np.ndarray:
@@ -98,6 +117,33 @@ def _encode(y: Any) -> np.ndarray:
     return encode_survival_target(columns[flags[0]], columns[times[0]])
 
 
+def _part(dataset: RepLeafDataset, weight: np.ndarray | None, rows: np.ndarray) -> RepLeafDataset:
+    """The given rows of a dataset whose target has passed the checks as a whole."""
+    part = copy.copy(dataset)
+    part._X_raw, part._X_routing, part.y = dataset._X_raw[rows], None, dataset.y[rows]
+    part.sample_weight = None if weight is None else weight[rows]
+    part.clear_embedding_cache()
+    part._target_checked = True
+    return part
+
+
+class _OfOneModel:
+    """An attribute that is set by fitting one model; a mean of fold models does not have it."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    def __get__(self, model: Any, owner: type) -> Any:
+        if model is None:
+            return self
+        if model.fold_models_ is None:
+            raise AttributeError(f"{owner.__name__!r} object has no attribute {self.name!r}")
+        raise AttributeError(
+            f"this is the mean of {len(model.fold_models_)} models; look at each of them, "
+            f"for example fold_models_[0].{self.name}"
+        )
+
+
 class RepLeafSurvival(BaseRepLeafModel):
     """Gradient boosting for times that may be right-censored (Cox's model).
 
@@ -126,6 +172,12 @@ class RepLeafSurvival(BaseRepLeafModel):
     ``eval_set`` all trees are kept; with few events ``n_estimators=0``, the linear model
     alone, is often as good. See ``docs/survival.md`` for what the linear part needs.
 
+    With ``n_folds=4`` the rows are divided at random into 4 parts with equal numbers of events.
+    Four models are trained, each without another part, which tells it when to stop
+    (``early_stopping_rounds`` is needed, ``eval_set`` is not). The prediction is the mean of
+    their scores, each centred on the rows given to ``fit``; the baseline hazard takes every
+    row with the score of the model that did not learn from it.
+
     ``eval_metric`` is "cox_deviance" by default. "concordance" is available too, but it sees
     only the order of the rows and is noisy when there are few events. A function of your own
     receives the signed times and the scores, but no weights, and is minimized unless it is
@@ -139,11 +191,15 @@ class RepLeafSurvival(BaseRepLeafModel):
         last_time_: End of the follow-up of the training rows.
         linear_start_: The linear model boosting started from, or None. Feature importances
             do not include it: a column whose whole effect is straight may have none.
+        fold_models_: With ``n_folds``, the fitted models, else None. ``best_iteration_`` (rounded),
+            ``best_score_`` and the importances are then means over them, ``evals_result_`` has
+            an entry "fold_0", "fold_1", ... for each, and what only one model can have, such as
+            ``booster_`` and ``linear_start_``, is found in them.
 
     Example:
         >>> y_train = pd.DataFrame({"event": status == "dead", "time": days})
-        >>> model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50, refit_factor=1.0)
-        >>> model.fit(X_train, y_train, eval_set=[(X_valid, y_valid)])
+        >>> model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50, n_folds=4)
+        >>> model.fit(X_train, y_train)
         >>> risk = model.predict(X_test)  # higher = earlier event
         >>> curves = model.predict_survival_function(X_test, times=[365, 730])
     """
@@ -152,6 +208,11 @@ class RepLeafSurvival(BaseRepLeafModel):
     _eval_metric_name = "cox_deviance"
     _multi_output = False
     _censored = True
+
+    fold_models_: list[RepLeafSurvival] | None = None
+    booster_ = _OfOneModel()
+    linear_start_ = _OfOneModel()
+    phase_seconds_ = _OfOneModel()
 
     def __init__(
         self,
@@ -188,6 +249,7 @@ class RepLeafSurvival(BaseRepLeafModel):
         leaf_only_features: list[str | int] | None = None,
         refit_factor: float | None = None,
         linear_start: bool = True,
+        n_folds: int | None = None,
     ) -> None:
         super().__init__(
             n_estimators=n_estimators,
@@ -224,6 +286,7 @@ class RepLeafSurvival(BaseRepLeafModel):
             refit_factor=refit_factor,
         )
         self.linear_start = linear_start
+        self.n_folds = n_folds
 
     def fit(
         self,
@@ -245,14 +308,82 @@ class RepLeafSurvival(BaseRepLeafModel):
             )
         before = dict(vars(self))
         try:
+            for name in before:  # one model and a mean of fold models have different attributes
+                if name.endswith("_"):
+                    delattr(self, name)
+            if self.n_folds is not None:
+                return self._fit_folds(X, y, sample_weight, eval_set)
             return super().fit(X, y, sample_weight=sample_weight, eval_set=eval_set)
         except BaseException:  # also Ctrl-C: new trees must not meet the baseline of an old fit
             vars(self).clear()
             vars(self).update(before)
             raise
 
+    def _fit_folds(
+        self, X: Any, y: Any | None, sample_weight: Any | None, eval_set: list | None
+    ) -> RepLeafSurvival:
+        """Train one model per part of the rows, on the other parts, and keep them all."""
+        n = self.n_folds
+        if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 2:
+            raise ValueError(f"n_folds must be an integer of at least 2, or None, got {n!r}")
+        if self.early_stopping_rounds is None:
+            raise ValueError(
+                "n_folds needs early_stopping_rounds, for example 50: the part that a model "
+                "does not learn from tells it when to stop"
+            )
+        if eval_set:
+            raise ValueError(
+                "n_folds holds out rows by itself; add the rows of eval_set to X and y, "
+                "or set n_folds=None"
+            )
+        if self.refit_factor is not None:
+            raise ValueError(
+                "with n_folds every row is learned from already; set refit_factor=None, "
+                "or n_folds=None"
+            )
+        dataset = self._prepare_target(self._build_dataset(X, y), is_train=True)
+        weight = self._resolve_sample_weight(dataset, sample_weight)
+        event = dataset.y > 0 if weight is None else (dataset.y > 0) & (weight > 0)
+        if event.sum() < n:
+            raise ValueError(
+                f"each of the {n} parts needs an event, but only {event.sum()} rows have one "
+                "(and a positive weight); lower n_folds, or set n_folds=None"
+            )
+        # Not the random numbers that the models draw from the same seed.
+        rng = np.random.default_rng(None if self.random_state is None else [self.random_state, 4])
+        fold = np.empty(dataset.n_rows, dtype=np.int64)
+        for rows in (np.flatnonzero(event), np.flatnonzero(~event)):
+            fold[rng.permutation(rows)] = np.arange(len(rows)) % n
+
+        models, levels, unseen = [], [], np.empty(dataset.n_rows)
+        for k in range(n):
+            model = clone(self).set_params(n_folds=None)
+            held = _part(dataset, weight, fold == k)
+            model.fit(_part(dataset, weight, fold != k), eval_set=[held])
+            scores = model._predict_raw(dataset)
+            level = np.average(scores, weights=weight)
+            unseen[fold == k] = scores[fold == k] - level
+            models.append(model)
+            levels.append(level)
+        self._keep_folds(models, float(np.mean(levels)))
+        self.evals_result_ = {f"fold_{k}": m.evals_result_["valid_0"] for k, m in enumerate(models)}
+        self._fit_baseline(dataset.y, unseen, weight)
+        return self
+
+    def _refit(self, all_rows: RepLeafDataset) -> None:
+        all_rows._target_checked = True  # its two parts have been
+        super()._refit(all_rows)
+
+    def _keep_folds(self, models: list[RepLeafSurvival], level: float) -> None:
+        self.fold_models_ = models
+        #: Mean score of the rows given to ``fit``, over all models; prediction takes it off.
+        self._fold_level_ = level
+        for name in _SHARED_BY_FOLDS:
+            setattr(self, name, getattr(models[0], name))
+
     def _build_dataset(self, X: Any, y: Any | None) -> RepLeafDataset:
         flags = hasattr(y, "columns") or getattr(getattr(y, "dtype", None), "names", None)
+        flags = flags or getattr(X, "_target_checked", False)
         if isinstance(X, RepLeafDataset):
             self._check_signed(X)
         dataset = super()._build_dataset(X, None if y is None else _encode(y))
@@ -276,6 +407,8 @@ class RepLeafSurvival(BaseRepLeafModel):
         y = dataset.y
         if y is None:
             return  # refused later, with the message all estimators share
+        if getattr(dataset, "_target_checked", False):
+            return
         if y.ndim != 1 or not np.issubdtype(y.dtype, np.number):
             raise ValueError(
                 "inside a RepLeafDataset the target is one signed number per row, got "
@@ -319,19 +452,68 @@ class RepLeafSurvival(BaseRepLeafModel):
 
         The rows count with the scores the trees saw, whose linear part did not see the row.
         """
-        weight = dataset.sample_weight
+        self._fit_baseline(dataset.y, self._training_scores(dataset), dataset.sample_weight)
+
+    def _fit_baseline(self, y: np.ndarray, scores: np.ndarray, weight: np.ndarray | None) -> None:
         used = slice(None) if weight is None else weight > 0
         #: Log cumulative hazard, at every one of ``event_times_``, of a row with score 0.
         self.event_times_, self.log_baseline_cumulative_hazard_ = log_baseline_hazard(
-            dataset.y, self._training_scores(dataset), weight
+            y, scores, weight
         )
-        self.last_time_ = float(np.abs(dataset.y[used]).max())
+        self.last_time_ = float(np.abs(y[used]).max())
 
     def _training_scores(self, dataset: RepLeafDataset) -> np.ndarray:
         scores = self._predict_raw(dataset)
         if dataset.start is None:
             return scores
         return scores - self._start_scores(dataset) + dataset.start
+
+    def _check_is_fitted(self) -> None:
+        if self.fold_models_ is None:
+            super()._check_is_fitted()
+
+    def _predict_raw(self, X: Any) -> np.ndarray:
+        if self.fold_models_ is None:
+            return super()._predict_raw(X)
+        if self._is_dataframe(X):
+            X = RepLeafDataset(X, metadata=self.metadata_)  # read once for all models
+        return np.mean([m._predict_raw(X) for m in self.fold_models_], axis=0) - self._fold_level_
+
+    def _mean_over_folds(self, name: str) -> float | None:
+        values = [getattr(model, name) for model in self.fold_models_]
+        return None if None in values else float(np.mean(values))
+
+    @property
+    def best_iteration_(self) -> int | None:
+        """Best number of trees found by early stopping (None if unused/unfitted).
+
+        0 is possible with ``linear_start``, if no tree improved on the linear model. With
+        ``n_folds`` the rounded mean over ``fold_models_``, each of which uses its own number.
+        """
+        if self.fold_models_ is None:
+            return super().best_iteration_
+        mean = self._mean_over_folds("best_iteration_")
+        return None if mean is None else round(mean)
+
+    @property
+    def best_score_(self) -> float | None:
+        """Eval metric value at ``best_iteration_`` (None if unused/unfitted).
+
+        With ``n_folds`` the mean over ``fold_models_``, each scored on the rows it did not
+        learn from.
+        """
+        if self.fold_models_ is None:
+            return super().best_score_
+        return self._mean_over_folds("best_score_")
+
+    def get_feature_importance(self, importance_type: str = "gain") -> np.ndarray:
+        """Importance of the routing features in the trees; with ``n_folds`` the mean of the models.
+
+        See :meth:`~repleafgbm.sklearn.BaseRepLeafModel.get_feature_importance`.
+        """
+        if self.fold_models_ is None:
+            return super().get_feature_importance(importance_type)
+        return np.mean([m.get_feature_importance(importance_type) for m in self.fold_models_], 0)
 
     def predict(self, X: Any) -> np.ndarray:
         """Log relative hazard: the higher, the earlier the event is expected."""
@@ -365,6 +547,12 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     def summary(self, top_features: int = 10) -> str:
         """Description of the fitted model; its importances are those of the trees only."""
+        if self.fold_models_ is not None:
+            n = len(self.fold_models_)
+            texts = [f"mean of {n} models, each trained without another part of the rows"]
+            for k, model in enumerate(self.fold_models_):
+                texts.append(f"fold_models_[{k}]: {model.summary(top_features)}")
+            return "\n\n".join(texts)
         text = super().summary(top_features)
         line = self.linear_start_
         if line is None or line.penalty_ is None:
@@ -376,13 +564,62 @@ class RepLeafSurvival(BaseRepLeafModel):
             f"{', '.join(list(dict.fromkeys(names))[:top_features])} (not part of the gains above)"
         )
 
+    def save_model(self, path: str | Path) -> None:
+        """Save the fitted model to a directory; fold models are saved to directories inside it."""
+        if self.fold_models_ is None:
+            return super().save_model(path)
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Written aside first, as in save_model_dir: a failure leaves the old model in place.
+        with tempfile.TemporaryDirectory(prefix=".repleaf_save_", dir=path.parent) as aside:
+            out = Path(aside) / "model"
+            for k, model in enumerate(self.fold_models_):
+                model.save_model(out / f"fold_{k}")
+            config = self._serializable_config(self.get_params())
+            config.update(self._extra_config())
+            saved = {
+                "format_version": FOLDS_FORMAT_VERSION,
+                "model_class": type(self).__name__,
+                "objective": self._objective_name,
+                "config": config,
+            }
+            _dump_json(out / "model_config.json", saved)
+            (out / "summary.txt").write_text(self.summary() + "\n")
+            if path.exists():
+                shutil.rmtree(path)
+            os.replace(out, path)
+
+    @classmethod
+    def load_model(cls, path: str | Path) -> RepLeafSurvival:
+        """Load a model saved with :meth:`save_model`."""
+        path = Path(path)
+        file = path / "model_config.json"
+        saved = _load_json(file) if file.exists() else {}
+        if saved.get("format_version") != FOLDS_FORMAT_VERSION:
+            return super().load_model(path)
+        config = saved["config"]
+        model = cls(**{k: config[k] for k in cls._get_param_names() if k in config})
+        folds = [cls.load_model(path / f"fold_{k}") for k in range(config["n_fold_models"])]
+        model._keep_folds(folds, config["fold_level"])
+        model._restore_extra_config(config)
+        return model
+
+    def _serializable_config(self, config: dict) -> dict:
+        config = super()._serializable_config(config)
+        if config["n_folds"] is None:
+            del config["n_folds"]
+        return config
+
     def _extra_config(self) -> dict:
-        return {
+        config = {
             "event_times_": self.event_times_.tolist(),
             "log_baseline_cumulative_hazard_": self.log_baseline_cumulative_hazard_.tolist(),
             "last_time_": self.last_time_,
-            "linear_start_": None if self.linear_start_ is None else self.linear_start_.to_dict(),
         }
+        if self.fold_models_ is None:
+            start = self.linear_start_
+            return {**config, "linear_start_": None if start is None else start.to_dict()}
+        return {**config, "n_fold_models": len(self.fold_models_), "fold_level": self._fold_level_}
 
     def _restore_extra_config(self, config: dict) -> None:
         self.event_times_ = np.asarray(config["event_times_"], dtype=np.float64)
@@ -390,5 +627,6 @@ class RepLeafSurvival(BaseRepLeafModel):
             config["log_baseline_cumulative_hazard_"], dtype=np.float64
         )
         self.last_time_ = config["last_time_"]
-        start = config["linear_start_"]
-        self.linear_start_ = None if start is None else LinearCox.from_dict(start)
+        if self.fold_models_ is None:
+            start = config["linear_start_"]
+            self.linear_start_ = None if start is None else LinearCox.from_dict(start)
