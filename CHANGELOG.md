@@ -7,6 +7,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-26
+
+Adds training on all rows after early stopping, four experimental ways to grow stronger
+models, faster binning, and bug fixes. Defaults are unchanged, and models that use none of
+the new pair columns or straight-line steps keep format v9. The optional
+`repleafgbm-native` extension stays at 0.4.0.
+
 ### Added
 
 - Experimental `split_pairs` and `split_pair_keep`: trees may also split on the
