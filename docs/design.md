@@ -205,21 +205,38 @@ unchanged. Prediction adds one bin lookup per column that has a line. See
 ## The experimental growth options together
 
 `split_pairs`, `grow_policy="oblivious"`, `level_cat_subsets`, and `linear_steps` can be
-on in one fit (tests/test_all_growth_options.py). A comparison of all four with the
-defaults on real tables is planned but not finished (experiments/strong/LOG.md, w1 and
-w2), so this shows what the combination needs and is not a recommendation:
+on in one fit (tests/test_all_growth_options.py). Together they are the most accurate
+setting measured so far, at about ten times the training time of the defaults:
 
 ```python
-RepLeafRegressor(
-    grow_policy="oblivious", max_depth=5,              # a finite depth is required
+model = RepLeafRegressor(
+    n_estimators=3000, learning_rate=0.05, early_stopping_rounds=100,
+    leaf_model="constant",
+    grow_policy="oblivious", max_depth=6, num_leaves=64, min_samples_leaf=1,
     level_cat_subsets=True, min_data_per_group=10,     # the default guard of 100 rows is strict
     split_pairs=1.0,
     linear_steps=20, subsample=0.8, subsample_freq=1,  # lines need rows that a round leaves out
 )
+model.fit(X_train, y_train, eval_set=[(X_valid, y_valid)])
 ```
 
-With `learning_rate` lowered, raise `n_estimators` too: the default of 100 rounds ends
-training before early stopping can.
+For three or more classes leave `linear_steps` out.
+
+**Evidence.** 72 public tables with at most 10,000 training rows, two splits each. The rules
+were fixed before the run. Both sides had the same rounds, rate, and early stopping, and
+nothing was tuned per table. The numbers are changes of the test loss:
+
+| Comparison | Mean | 95% interval | Median | Tables improved |
+|---|---|---|---|---|
+| this setting against the defaults | -7.9% | -11.7% to -4.0% | -3.3% | 64 of 72 |
+| `grow_policy="oblivious"` instead of leaf-wise trees, the rest on | -2.7% | -5.3% to 0.0% | -0.3% | 44 of 72 |
+| with `level_cat_subsets`, the rest on | -2.0% | -4.0% to +0.1% | 0.0% | 21 of 40 |
+| with `split_pairs`, the rest on | -1.5% | -3.0% to +0.1% | -0.5% | 49 of 72 |
+| with `linear_steps`, the rest on | -0.5% | -1.1% to +0.2% | -0.2% | 36 of 61 |
+
+One table got more than 5% worse (SGEMM_GPU, +5.1%). The options were developed on these same
+tables with a research trainer, so expect less on new data. The gain of a single option is
+small on the typical table and rests on a few tables.
 
 | Fit | Not available |
 |---|---|
@@ -231,7 +248,9 @@ training before early stopping can.
 These raise an error. With fewer than two numerical routing features `split_pairs` has no
 effect and says so in a warning.
 
-**Time.** The costs multiply. One made-up table with 10,000 training rows, 40 numerical
+**Time.** The costs multiply. Over the 72 tables the median fit took 43 seconds,
+against 4 seconds with the defaults, both with four fits side by side on one Kaggle CPU
+machine. One made-up table with 10,000 training rows, 40 numerical
 features and a categorical one, with constant leaves, `subsample=0.8`, and early stopping
 after 30 rounds, took on a laptop with the Rust backend:
 

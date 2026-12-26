@@ -8,7 +8,7 @@ An axis-aligned tree approximates a boundary such as `x_i > x_j` or a product
 effect with a staircase of splits. Linear leaves do not remove that cost: they
 act inside a leaf that raw splits have already carved out.
 
-The first screen of `experiments/strong/LOG.md` (37 public tables, one seed)
+A first screen (37 public tables, one seed)
 compared a research trainer with and without such columns, at equal row and
 column sampling:
 
@@ -22,6 +22,9 @@ column sampling:
 The first two rows are the best of several pair arms, so their size is
 optimistic until it is replicated on other seeds. None of these arms was shown
 to beat CatBoost. The screen used the research trainer, not this implementation.
+
+This implementation was measured later, together with the other growth options, on 72
+tables: see [design.md](../design.md#the-experimental-growth-options-together).
 
 ## Decision
 

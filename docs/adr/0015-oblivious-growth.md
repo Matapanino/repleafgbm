@@ -26,5 +26,6 @@ for `symmetric`.
 
 ## Evidence
 
-None on real data yet. `experiments/strong/LOG.md` (screen b1) compares the two
-policies on 37 public tables and states in advance how the result will be read.
+Measured against leaf-wise trees, with the other experimental options on in both, on 72
+public tables: see [design.md](../design.md#the-experimental-growth-options-together). A
+comparison with `symmetric` alone has not been made with this implementation.

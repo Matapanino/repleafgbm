@@ -7,6 +7,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-26
+
+Adds training on all rows after early stopping, four experimental ways to grow stronger
+models, faster binning, and bug fixes. Defaults are unchanged, and models that use none of
+the new pair columns or straight-line steps keep format v9. The optional
+`repleafgbm-native` extension stays at 0.4.0.
+
 ### Added
 
 - Experimental `split_pairs` and `split_pair_keep`: trees may also split on the
@@ -26,6 +33,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   ([ADR 0017](docs/adr/0017-linear-steps.md)). Off by default. Regression with one
   target and binary classification only; needs row sampling. Models that use it are
   saved in format v11; all other models keep their format.
+- The four options above together lowered the test loss by 7.9% on average against the
+  defaults on 72 public tables (95% interval 4.0 to 11.7; median 3.3%; better on 64 of
+  72). Training takes about ten times as long, and the options were developed on the same
+  tables, so expect less on new data. The exact setting is in
+  [docs/design.md](docs/design.md#the-experimental-growth-options-together).
 - `refit_factor` (default `None`, no change). After early stopping, the model is
   trained again on the training rows and the first `eval_set` together, for
   `refit_factor * best_iteration_` rounds. On 35 public tables `refit_factor=1.2`

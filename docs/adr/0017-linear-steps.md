@@ -21,7 +21,8 @@ left the rest to the trees. The numbers are the change in test loss; negative is
 The larger version also draws lines inside nodes and on pair columns. Over 72 tables it
 was 0.6% better than this one, mostly on two tables. So lines help regression and do
 little for classification, and one table with almost no noise (visualizing_soil) got
-18% worse. The effect of this implementation on real data has not been measured.
+18% worse. This implementation was measured later, on 61 tables:
+see [design.md](../design.md#the-experimental-growth-options-together).
 
 ## Decision
 

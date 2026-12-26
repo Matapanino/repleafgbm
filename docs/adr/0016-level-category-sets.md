@@ -21,8 +21,9 @@ all else equal. The number is the change in test loss; negative is better.
 Three tables carry much of the first row: without them its mean is -1.6%. The
 trainer differs from this library in two ways that matter here. It asked for 10 rows
 per category, where `min_data_per_group` defaults to 100. And it did not enforce
-`min_samples_leaf` in symmetric trees, so no node could veto a set. The effect of
-this implementation on real data has not been measured.
+`min_samples_leaf` in symmetric trees, so no node could veto a set. This
+implementation was measured later, on 40 tables with categorical columns: see
+[design.md](../design.md#the-experimental-growth-options-together).
 
 ## Decision
 
