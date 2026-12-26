@@ -1290,3 +1290,21 @@ The machine restarted on 2026-12-26 and the temporary folder with the launcher a
 
 - **wall_robot_navigation is noise of a solved table**: 2 to 7 wrong rows of 1,092 for every method, and the order of the methods turns with the split. No work on it.
 - **sarcos is not settled**: our fit ended at its limit of 6,000 rounds on both splits, LightGBM with lines at 10,000 and then 24,000. The table rewards very long runs, so the gap of 5.5% holds an unknown part of round limit.
+
+## pk1: a choice among eight of our own settings. Rules, 2026-12-26 09:33, before launch
+
+The final comparison set one setting of ours against the best of 20 of CatBoost's. What would a small choice of our own be worth? First from finished runs, nothing new fitted.
+
+- *Which settings*: the recipe and seven shapes of v1/v2. Chosen on the first table set alone (v2, 37 tables), one after the other by what each adds to a choice on validation, no table counting for more than 10%:
+  charge, two_sums, leafwise, names, leaf, nopair, run. After six the gain stands still (-1.2, and that is flattered by the choosing).
+- *Honest estimate* on the second set (v1, 35 tables, splits 7 and 8), which had no part in choosing the eight: **-3.40 [-6.48, -0.21], median -0.68, p 0.001, better on 23**; without the three best and three worst -1.5. The first four alone: -2.1, median -0.35.
+  naval_propulsion_plant (-33%) and auction_verification (-30%) carry much of the mean.
+- *What it cannot say*: those fits had neither half the rate nor the refit, which may already give a part of this.
+
+**Run**: 35 tables of `dev2.json`, splits 3 and 4 (cells of u1, where the best of 20 CatBoost settings with the same treatment is known) and 16 and 17 (new). The eight at the usual rate; the best on validation again at half its rate and refitted, like CatBoost's.
+
+- **The choice enters the recipe** if `P8_slow_refit` against `E_slow_refit` has signed-rank p < 0.05 over the 35 tables, and mean, median and all four splits are below zero.
+- **A new final comparison** (100 new tables, two splits) is worth its price if it enters and the mean is -1.5 or lower. If the mean is above -0.5, the line of shapes ends here. Both limits are chosen, not measured.
+- Only described: the first four; both against the best of 20 CatBoost on splits 3 and 4. These tables flatter us (-3.0 for the recipe here, -0.9 in the final comparison), so no win is claimed from them.
+- Checks: `E_slow_refit` and `P_base` repeat u1 cell by cell. Read once, complete, by `verdict_pk1.py`.
+- *My expectation*: -1.5 to -2 in the mean, median near -0.4.

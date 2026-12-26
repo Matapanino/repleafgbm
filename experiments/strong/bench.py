@@ -367,6 +367,14 @@ def fit_search(X, y, cat, ntr, nva, task, k, seed, p):
     return *member_fit(X, y, cat, ntr, nva, task, k, seed, member), extra
 
 
+def fit_choose(X, y, cat, ntr, nva, task, k, seed, p):
+    """The best of a fixed list of ``members`` on validation; its partner in ``then`` is fitted again on all labelled rows."""
+    fits = [member_fit(X, y, cat, ntr, nva, task, k, seed, m) for m in p["members"]]
+    b = int(np.argmin([score(task, y[ntr:ntr + nva], raw[:nva])[0] for raw, _ in fits]))
+    raw, it, more = fit_refit(X, y, cat, ntr, nva, task, k, seed, dict(member=p["then"][b], stretch=p["stretch"]))
+    return raw, it, dict(trial=b) | more
+
+
 def fit_student(X, y, cat, ntr, nva, task, k, seed, p):
     """Train on ``(1 - share) y + share t``, t = the prediction of a model that did not see the row. ``share=None`` returns the mean of those teachers."""
     if task == "multiclass":
@@ -389,7 +397,7 @@ def fit_student(X, y, cat, ntr, nva, task, k, seed, p):
     return raw, it, {}
 
 
-WRAPPERS = {"team": fit_team, "bag": fit_bag, "refit": fit_refit, "student": fit_student, "log": fit_log, "search": fit_search}
+WRAPPERS = {"team": fit_team, "bag": fit_bag, "refit": fit_refit, "student": fit_student, "log": fit_log, "search": fit_search, "choose": fit_choose}
 
 
 def resolve(params, task):

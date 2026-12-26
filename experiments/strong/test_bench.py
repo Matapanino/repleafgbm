@@ -391,6 +391,50 @@ def test_the_arms_of_the_library_acceptance_run(tmp_path, monkeypatch, task):
     assert r["N_nopairs"] != r["N_full"] != r["N_nosets"] and (r["N_nolines"] == r["N_full"]) == (task == "multiclass")
 
 
+def test_choose_takes_the_best_member_on_validation_and_refits_its_partner(monkeypatch):
+    y, seen = np.arange(60.0), []
+
+    def fake(X, y, cat, ntr, nva, task, k, seed, p):
+        seen.append((p["name"], ntr, p.get("rounds")))
+        off = np.full(len(y) - ntr, p["test"])  # the test rows say the opposite of the validation rows
+        off[:nva] = p["valid"]
+        return (y[ntr:] + off).reshape(-1, 1), 100
+
+    monkeypatch.setitem(bench.RIVALS, "fake", fake)
+    member = lambda name, valid, test: ["fake", dict(name=name, valid=valid, test=test)]  # noqa: E731
+    p = dict(members=[member("a", 2.0, 0.0), member("b", 1.0, 3.0), member("c", 3.0, 0.0)], then=[member(n, 9.0, 4.0) for n in ("A", "B", "C")], stretch=1.2)
+    bench._FITS.clear()
+    raw, it, extra = bench.fit_choose(np.zeros((60, 1)), y, None, 30, 10, "regression", 1, 0, p)
+    assert extra["trial"] == 1 and [s[0] for s in seen] == ["a", "b", "c", "B", "B"]
+    assert seen[-1] == ("B", 40, 120) and raw.shape == (30, 1) and raw[-1, 0] - y[-1] == 4.0
+    bench.fit_choose(np.zeros((60, 1)), y, None, 30, 10, "regression", 1, 0, {**p, "members": p["members"][:1], "then": p["then"][:1]})
+    assert [s[0] for s in seen[5:]] == ["A", "A"]  # members fitted before are not fitted again
+
+
+@pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
+def test_the_arms_of_our_own_search_run(tmp_path, monkeypatch, task):
+    import arms_pk1
+
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(400, 5))
+    X[:, 3], X[:, 4] = rng.integers(0, 4, 400), rng.integers(0, 2, 400)
+    s = X[:, 0] + X[:, 1] * X[:, 2] + (X[:, 3] == 1) + X[:, 4]
+    y = {"regression": s, "binary": (s > 0).astype(float), "multiclass": np.digitize(s, [-0.5, 0.7]).astype(float)}[task]
+    np.savez(tmp_path / "toy.npz", X=X, y=y, cat=np.array([0, 0, 0, 1, 1], bool))
+    monkeypatch.setattr(bench, "DATA", tmp_path)
+    monkeypatch.setattr(bench, "ROUNDS", 25)
+    monkeypatch.setattr(bench, "_DLL", lab.build(tmp_path / "build"))
+    small = json.loads(json.dumps(arms_pk1.ARMS), object_hook=lambda o: {**o, **({"rounds": 25} if "rounds" in o else {})})
+    rows = bench.cell(("toy", task, 0, small))
+    assert [r["arm"] for r in rows] == [a for a, *_ in arms_pk1.ARMS] and not [r["error"] for r in rows if r.get("error")]
+    r = {x["arm"]: x for x in rows}
+    singles = [r[f"P_{n}"] for n in arms_pk1.ORDER]
+    assert len({x["test"] for x in singles}) >= 6  # the shapes are different models
+    for n in (4, 8):
+        assert r[f"P{n}_slow_refit"]["trial"] == int(np.argmin([x["valid"] for x in singles[:n]]))
+        assert (r[f"P{n}_slow_refit"]["test"] == r["E_slow_refit"]["test"]) == (r[f"P{n}_slow_refit"]["trial"] == 0)
+
+
 @pytest.mark.parametrize("task", ["regression", "binary", "multiclass"])
 def test_the_level_of_linear_leaves_is_shrunken_for_the_log_loss_only(tmp_path, monkeypatch, task):
     import arms_x1
