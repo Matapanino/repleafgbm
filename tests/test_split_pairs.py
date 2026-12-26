@@ -68,3 +68,13 @@ def test_names_are_readable():
 def test_bad_definitions_are_rejected(op, left, right):
     with pytest.raises(ValueError):
         SplitPairs(op, left, right)
+
+
+def test_pair_columns_hold_no_negative_zero():
+    """0 * -3 is -0.0. Next to 0.0 it made the sign of a threshold at zero depend on the
+    sort, so two equal fits could save different files, and the native binning gave up."""
+    X = np.random.default_rng(0).integers(-3, 4, size=(200, 2)).astype(float)
+    pairs = SplitPairs(["prod", "diff", "ratio", "sum"], [0] * 4, [1] * 4, np.full((4, 2), -0.5))
+    out = pairs.compute(X)
+    assert (out == 0).any(axis=0).all()
+    assert not np.signbit(out[out == 0]).any()

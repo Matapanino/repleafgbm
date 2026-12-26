@@ -107,6 +107,13 @@ def bin_features(
     columns are assembled in order, so the result is bitwise-identical to the
     serial loop regardless of thread count.
     """
+    return _bin_features(X, thresholds, n_threads, "C")
+
+
+def _bin_features(
+    X: np.ndarray, thresholds: list[np.ndarray], n_threads: int | None, order: str
+) -> np.ndarray:
+    """Assemble directly in the backend's layout without a second full matrix."""
     n_rows, n_features = X.shape
 
     def _bin_column(j: int) -> np.ndarray:
@@ -122,7 +129,7 @@ def bin_features(
         _bin_column, n_features,
         work_cells=n_rows * n_features, n_threads=n_threads,
     )
-    binned = np.empty((n_rows, n_features), dtype=np.uint16)
+    binned = np.empty((n_rows, n_features), dtype=np.uint16, order=order)
     for j in range(n_features):
         binned[:, j] = columns[j]
     return binned
