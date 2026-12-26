@@ -10,7 +10,7 @@ from __future__ import annotations
 import heapq
 import itertools
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover - depends on optional extension
     _native = None
 
 from repleafgbm.backends.base import SplitCandidate
+from repleafgbm.core.split_pairs import SplitPairs
 from repleafgbm.core.splitter import Splitter
 
 
@@ -51,6 +52,9 @@ class Tree:
     #: NaN), follow ``missing_left``. None for trees without any categorical
     #: split.
     left_categories: list | None = None
+    #: Pair columns this tree splits on. With ``d`` raw features,
+    #: ``feature[i] == d + k`` means pair ``k``. None when every split is raw.
+    split_pairs: SplitPairs | None = None
 
     @property
     def n_leaves(self) -> int:
@@ -67,6 +71,8 @@ class Tree:
         (also used when an older extension predates ``apply_tree``). Both return
         index-identical leaf ids — asserted in tests/test_tree_routing_native.py.
         """
+        if self.split_pairs is not None:
+            return self._apply_with_pairs(X_raw)
         if _native is not None and hasattr(_native, "apply_tree"):
             cat_offsets, cat_values = self._cat_csr()
             return _native.apply_tree(
@@ -81,6 +87,33 @@ class Tree:
                 cat_values,
             )
         return self._apply_numpy(X_raw)
+
+    def _apply_with_pairs(self, X_raw: np.ndarray) -> np.ndarray:
+        """Route on the raw features this tree uses plus its pair columns."""
+        n_raw = X_raw.shape[1]
+        is_pair = self.feature >= n_raw
+        is_raw = (self.feature >= 0) & ~is_pair
+        used, position = np.unique(self.feature[is_raw], return_inverse=True)
+        feature = self.feature.copy()
+        feature[is_raw] = position
+        feature[is_pair] += len(used) - n_raw
+        columns = np.hstack([X_raw[:, used], self.split_pairs.compute(X_raw)])
+        return replace(self, feature=feature, split_pairs=None).apply(columns)
+
+    def add_importance(self, importance: np.ndarray, importance_type: str) -> None:
+        """Add this tree's split credit to ``importance`` (one slot per raw feature).
+
+        A split on a pair column credits half to each of its two features.
+        """
+        internal = self.feature >= 0
+        feature = self.feature[internal]
+        credit = self.gain[internal] if importance_type == "gain" else np.ones(feature.shape[0])
+        is_pair = feature >= importance.shape[0]
+        np.add.at(importance, feature[~is_pair], credit[~is_pair])
+        if is_pair.any():
+            k = feature[is_pair] - importance.shape[0]
+            for source in (self.split_pairs.left[k], self.split_pairs.right[k]):
+                np.add.at(importance, source, 0.5 * credit[is_pair])
 
     def _cat_csr(self) -> tuple[np.ndarray, np.ndarray]:
         """Per-node left-category codes as a CSR for the native router.
@@ -141,7 +174,7 @@ class Tree:
         return self.leaf_id[node].astype(np.int64)
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "feature": self.feature.tolist(),
             "threshold": [None if np.isnan(t) else float(t) for t in self.threshold],
             "left": self.left.tolist(),
@@ -155,6 +188,9 @@ class Tree:
                 else [None if c is None else c.tolist() for c in self.left_categories]
             ),
         }
+        if self.split_pairs is not None:  # format v10
+            d["split_pairs"] = self.split_pairs.to_dict()
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> Tree:
@@ -183,6 +219,9 @@ class Tree:
                     None if c is None else np.asarray(c, dtype=np.float64)
                     for c in d["left_categories"]
                 ]
+            ),
+            split_pairs=(
+                SplitPairs.from_dict(d["split_pairs"]) if "split_pairs" in d else None
             ),
         )
 
@@ -236,14 +275,18 @@ class TreeGrower:
     * ``"symmetric"``: CatBoost-style oblivious trees — every node at a level
       shares one ``(feature, threshold)`` chosen to maximize the *summed*
       per-node gain, giving a complete tree with up to ``2**max_depth`` leaves
-      and strong implicit regularization. Numeric/ordered splits and scalar
-      targets only in v0 (see :meth:`_grow_symmetric`).
+      and strong implicit regularization. Scalar targets only; categorical codes
+      are cut in order unless the splitter's ``level_cat_subsets`` lets a level
+      share a category set instead (see :meth:`_grow_symmetric`).
+    * ``"oblivious"`` (experimental): like ``symmetric``, but a node that the
+      shared split would leave with fewer than ``min_samples_leaf`` rows on a
+      side skips that level instead of vetoing the split for every node.
 
-    ``depthwise`` and ``symmetric`` require ``max_depth >= 1``. Routing always
+    All but ``leafwise`` require ``max_depth >= 1``. Routing always
     uses raw features only; leaf modeling is orthogonal (see leaf_models).
     """
 
-    _POLICIES = ("leafwise", "depthwise", "symmetric")
+    _POLICIES = ("leafwise", "depthwise", "symmetric", "oblivious")
 
     def __init__(
         self,
@@ -258,7 +301,7 @@ class TreeGrower:
             raise ValueError(
                 f"grow_policy must be one of {self._POLICIES}, got {grow_policy!r}"
             )
-        if grow_policy in ("depthwise", "symmetric") and max_depth < 1:
+        if grow_policy != "leafwise" and max_depth < 1:
             raise ValueError(
                 f"grow_policy={grow_policy!r} requires max_depth >= 1 (a finite "
                 f"depth bounds the tree); got max_depth={max_depth}. Set a positive "
@@ -288,7 +331,7 @@ class TreeGrower:
             ):
                 return self._grow_depthwise_batched(grad, hess, rows)
             return self._grow_depthwise(grad, hess, rows)
-        if self.grow_policy == "symmetric":
+        if self.grow_policy in ("symmetric", "oblivious"):
             return self._grow_symmetric(grad, hess, rows)
         return self._grow_leafwise(grad, hess, rows)
 
@@ -445,19 +488,23 @@ class TreeGrower:
     ) -> tuple[Tree, list[np.ndarray]]:
         """CatBoost-style oblivious growth: one shared split per level.
 
-        Each level picks the single ``(feature, bin)`` maximizing the summed
+        Each level picks the single ``(feature, cut)`` maximizing the summed
         per-node gain (host-side :meth:`Splitter.find_best_level_split`) and
         applies it to *every* node, doubling the level. A candidate must be valid
         at all nodes, so growth is all-or-none per level and the tree stays
-        complete (up to ``2**max_depth`` leaves). v0 limitations: scalar targets
-        only (multi-output raises), and numeric/ordered-threshold splits only
-        (categorical features route as ordered thresholds, no subset splits).
+        complete (up to ``2**max_depth`` leaves). With ``"oblivious"`` a node where it
+        is invalid stays as it is for this level instead. v0 limitations: scalar targets
+        only (multi-output raises), and categorical features route as ordered
+        thresholds unless ``level_cat_subsets`` is on; ``cut`` is then a set of
+        categories, chosen once and used by every node of the level (ADR 0016).
         """
         if grad.ndim > 1:
             raise NotImplementedError(
-                "grow_policy='symmetric' does not support multi-output / vector "
+                f"grow_policy={self.grow_policy!r} does not support multi-output / vector "
                 "targets in v0; use grow_policy='leafwise' or 'depthwise'."
             )
+        strict = self.grow_policy == "symmetric"
+        min_rows = self.splitter.min_samples_leaf
         store = self._new_store(rows)
         root_rows = store.node_rows[0]
         if not self._can_split(root_rows, depth=0):
@@ -470,22 +517,33 @@ class TreeGrower:
                 self._can_split(rows, depth) for _, rows, _ in level
             ):
                 break
-            choice = self.splitter.find_best_level_split([h for _, _, h in level])
+            choice = self.splitter.find_best_level_split(
+                [h for _, _, h in level], require_all=strict
+            )
             if choice is None:
                 break  # no globally-valid split improves the level
-            feature, bin_ = choice
+            feature, cut = choice
             build_children = depth + 1 < self.max_depth
             next_level: list[tuple[int, np.ndarray, np.ndarray]] = []
             for node_index, rows, hist in level:
-                split = self.splitter.split_at(hist, feature, bin_)
+                split = self.splitter.split_at(hist, feature, cut)
+                if not strict and (
+                    min(split.n_left, split.n_right) < min_rows or split.gain == -np.inf
+                ):
+                    next_level.append((node_index, rows, hist))
+                    continue
                 rows_l, rows_r = self.splitter.partition(rows, split)
                 li, ri = self._commit_split(store, node_index, split, rows_l, rows_r)
                 if build_children:
+                    can_l = strict or self._can_split(rows_l, depth + 1)
+                    can_r = strict or self._can_split(rows_r, depth + 1)
                     hist_l, hist_r = self._child_hists(
-                        grad, hess, hist, rows_l, rows_r, can_l=True, can_r=True
+                        grad, hess, hist, rows_l, rows_r, can_l=can_l, can_r=can_r
                     )
-                    next_level.append((li, rows_l, hist_l))
-                    next_level.append((ri, rows_r, hist_r))
+                    if can_l:
+                        next_level.append((li, rows_l, hist_l))
+                    if can_r:
+                        next_level.append((ri, rows_r, hist_r))
             level = next_level
         return self._finalize(store)
 

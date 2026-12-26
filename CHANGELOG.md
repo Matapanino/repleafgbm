@@ -14,6 +14,38 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   `concordance`, and survival curves. Boosting starts from a linear Cox model
   (`linear_start=False` turns this off). See [docs/survival.md](docs/survival.md) and
   [ADR 0018](docs/adr/0018-censored-times.md).
+
+## [1.15.0] - 2026-12-26
+
+Adds training on all rows after early stopping, four experimental ways to grow stronger
+models, faster binning, and bug fixes. Defaults are unchanged, and models that use none of
+the new pair columns or straight-line steps keep format v9. The optional
+`repleafgbm-native` extension stays at 0.4.0.
+
+### Added
+
+- Experimental `split_pairs` and `split_pair_keep`: trees may also split on the
+  difference, product, ratio, or a weighted sum of two raw numerical features
+  ([ADR 0014](docs/adr/0014-split-pairs.md)). Off by default. Models that use a
+  pair column are saved in format v10; all other models keep their format.
+- Experimental `grow_policy="oblivious"`: one shared split per level, like
+  `"symmetric"`, but a node that cannot take the split skips the level instead of
+  vetoing it ([ADR 0015](docs/adr/0015-oblivious-growth.md)).
+- Experimental `level_cat_subsets` for `grow_policy="symmetric"` and `"oblivious"`: a
+  level may split a categorical feature into two sets of categories, chosen once and
+  shared by all its nodes, instead of cutting the category codes in order
+  ([ADR 0016](docs/adr/0016-level-category-sets.md)). Off by default; the model
+  format is unchanged.
+- Experimental `linear_steps`: small straight-line steps on single numerical columns
+  before each tree, so that trees need not build straight effects out of splits
+  ([ADR 0017](docs/adr/0017-linear-steps.md)). Off by default. Regression with one
+  target and binary classification only; needs row sampling. Models that use it are
+  saved in format v11; all other models keep their format.
+- The four options above together lowered the test loss by 7.9% on average against the
+  defaults on 72 public tables (95% interval 4.0 to 11.7; median 3.3%; better on 64 of
+  72). Training takes about ten times as long, and the options were developed on the same
+  tables, so expect less on new data. The exact setting is in
+  [docs/design.md](docs/design.md#the-experimental-growth-options-together).
 - `refit_factor` (default `None`, no change). After early stopping, the model is
   trained again on the training rows and the first `eval_set` together, for
   `refit_factor * best_iteration_` rounds. On 35 public tables `refit_factor=1.2`

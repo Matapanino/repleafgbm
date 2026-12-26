@@ -21,8 +21,10 @@ import numpy as np
 from repleafgbm.backends import make_split_backend
 from repleafgbm.backends.base import BaseSplitBackend
 from repleafgbm.core.leaf_models import BaseLeafModel, LeafValues
+from repleafgbm.core.linear_terms import LinearSteps, LinearTerms, make_linear_steps
 from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.objectives import BaseObjective
+from repleafgbm.core.pair_growth import with_split_pairs
 from repleafgbm.core.prediction import predict_raw
 from repleafgbm.core.profiling import PhaseProfiler, timed
 from repleafgbm.core.sampling import TreeSampler, row_fingerprint
@@ -60,8 +62,9 @@ class BoosterParams:
     num_leaves: int = 31
     max_depth: int = -1
     #: Tree growth strategy: "leafwise" (best-gain-first, the default),
-    #: "depthwise" (level-order to max_depth), or "symmetric" (CatBoost-style
-    #: oblivious trees). "depthwise"/"symmetric" require max_depth >= 1.
+    #: "depthwise" (level-order to max_depth), "symmetric" (CatBoost-style
+    #: oblivious trees), or "oblivious" (the same, but nodes may skip a level).
+    #: All but "leafwise" require max_depth >= 1.
     grow_policy: str = "leafwise"
     min_samples_leaf: int = 20
     l2_leaf: float = 1.0
@@ -70,12 +73,21 @@ class BoosterParams:
     cat_smooth: float = 10.0
     min_data_per_group: int = 100
     max_cat_threshold: int = 32
+    #: "symmetric" and "oblivious" only: split a categorical feature into two sets of categories
+    #: shared by the whole level, instead of cutting its codes in order (ADR 0016).
+    level_cat_subsets: bool = False
     #: LightGBM-style row/column sampling. ``subsample_freq=0`` disables row
     #: sampling; otherwise rows refresh at that round interval. Features are
     #: sampled independently for every tree.
     subsample: float = 1.0
     subsample_freq: int = 0
     colsample_bytree: float = 1.0
+    #: Pair columns offered to every tree, as a multiple of the numerical
+    #: routing features (0 = off), and the share kept for the next tree.
+    split_pairs: float = 0.0
+    split_pair_keep: float = 0.0
+    #: Straight-line steps on single columns before each tree (0 = off, ADR 0017).
+    linear_steps: int = 0
     random_state: int | None = 42
     #: Split kernel implementation: "auto" (Rust extension when installed,
     #: NumPy otherwise), "numpy", or "rust".
@@ -95,6 +107,9 @@ class Booster:
     already-fitted (frozen) encoder, a leaf model, and an objective.
     """
 
+    #: Lines fitted before the trees; None without ``linear_steps`` and in older pickles.
+    linear_terms_: LinearTerms | None = None
+
     def __init__(self, params: BoosterParams, objective: BaseObjective) -> None:
         self.params = params
         self.objective = objective
@@ -107,6 +122,8 @@ class Booster:
         #: prediction uses the first ``best_iteration_`` trees by default.
         self.best_iteration_: int | None = None
         self.best_score_: float | None = None
+        #: Lines fitted before the trees (None without ``linear_steps``).
+        self.linear_terms_: LinearTerms | None = None
         #: The split backend constructed for the last native ``fit`` (None until
         #: fitted, and for the frozen-route replay path which never splits). A
         #: runtime-only introspection handle — never serialized — so profiling
@@ -158,6 +175,7 @@ class Booster:
             cat_smooth=p.cat_smooth,
             min_data_per_group=p.min_data_per_group,
             max_cat_threshold=p.max_cat_threshold,
+            level_cat_subsets=p.level_cat_subsets,
             profiler=profiler,
         )
         self.split_backend_ = splitter.backend
@@ -166,11 +184,15 @@ class Booster:
         # leaf model is a fit-local, so the handle is never serialized; it is
         # still reset afterwards in case a caller reuses the leaf model.
         leaf_model.fit_backend = splitter.backend
-        grower = TreeGrower(
-            splitter,
-            num_leaves=p.num_leaves,
-            max_depth=p.max_depth,
-            grow_policy=p.grow_policy,
+        grower = with_split_pairs(
+            TreeGrower(
+                splitter,
+                num_leaves=p.num_leaves,
+                max_depth=p.max_depth,
+                grow_policy=p.grow_policy,
+            ),
+            dataset,
+            p,
         )
         try:
             return self._run_boosting(
@@ -180,6 +202,7 @@ class Booster:
                 eval_sets=eval_sets,
                 eval_metric=eval_metric,
                 profiler=profiler,
+                lines=make_linear_steps(dataset, p, self.objective),
             )
         finally:
             leaf_model.fit_backend = None
@@ -238,6 +261,7 @@ class Booster:
         eval_sets: list[tuple[str, RepLeafDataset]] | None,
         eval_metric: BaseMetric | None,
         profiler: PhaseProfiler | None = None,
+        lines: LinearSteps | None = None,
     ) -> Booster:
         """The boosting loop, generic over where trees come from.
 
@@ -296,6 +320,10 @@ class Booster:
             p.random_state,
         )
         X_raw = dataset.get_raw_features()
+        eval_codes: list[np.ndarray] = []
+        if lines is not None:
+            self.linear_terms_ = LinearTerms()
+            eval_codes = [lines.codes(Xe) for _, Xe, *_ in evals]
         for it in range(n_rounds):
             grad, hess = self.objective.weighted_grad_hess(y, F, w)
             sampled_rows = sampler.rows(it)
@@ -303,6 +331,12 @@ class Booster:
             self.sampled_row_counts_.append(sampled_rows.shape[0])
             self.sampled_row_fingerprints_.append(row_fingerprint(sampled_rows))
             self.sampled_features_.append(sampled_features.copy())
+            if lines is not None:
+                with timed(profiler, "lines"):
+                    F += lines.step(it, grad, hess, sampled_rows, self.linear_terms_)
+                    for (*_, Fe), codes in zip(evals, eval_codes):
+                        Fe += lines.move(self.linear_terms_, it, codes)
+                    grad, hess = weight_grad_hess(*self.objective.grad_hess(y, F), w)
             tree, leaf_rows = next_tree(
                 grad, hess, sampled_rows, sampled_features
             )
@@ -376,6 +410,8 @@ class Booster:
             Z,
             n_trees=n_trees,
         )
+        if self.linear_terms_ is not None:
+            raw += self.linear_terms_.predict(X_raw, self.n_trees if n_trees is None else n_trees)
         # Identity by default; un-standardizes for robust objectives fit in
         # standardized target space (core/prediction.py stays pure for parity).
         return self.target_loc_ + self.target_scale_ * raw
@@ -399,9 +435,7 @@ class Booster:
         importance = np.zeros(n_features, dtype=np.float64)
         n_trees = self.n_trees if self.best_iteration_ is None else self.best_iteration_
         for tree in self.trees_[:n_trees]:
-            internal = tree.feature >= 0
-            weights = tree.gain[internal] if importance_type == "gain" else 1.0
-            np.add.at(importance, tree.feature[internal], weights)
+            tree.add_importance(importance, importance_type)
         return importance
 
     @property

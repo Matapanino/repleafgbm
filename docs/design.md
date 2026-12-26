@@ -185,6 +185,91 @@ All draws use `check_random_state(random_state)`. Boosters retain compact
 `sampled_row_counts_`, `sampled_row_fingerprints_`, and `sampled_features_`
 diagnostics; full row-index sets are intentionally not retained.
 
+## Pair columns (experimental)
+
+`split_pairs > 0` offers each tree extra split candidates computed from two raw
+numerical features (difference, product, ratio, or a random weighted sum). The
+grower appends the binned columns to the raw matrix before growing a tree, and
+the finished tree keeps the definitions it uses, so `Tree.apply` can rebuild
+them from raw features. Leaf models and encoders never see these columns. See
+[ADR 0014](adr/0014-split-pairs.md).
+
+## Straight-line steps (experimental)
+
+`linear_steps > 0` lets the booster take small straight-line steps on single raw
+numerical columns before each tree (`core/linear_terms.py`). They change the scores and
+hence the gradients the tree sees; the tree, the splitter, and the leaf models are
+unchanged. Prediction adds one bin lookup per column that has a line. See
+[ADR 0017](adr/0017-linear-steps.md).
+
+## The experimental growth options together
+
+`split_pairs`, `grow_policy="oblivious"`, `level_cat_subsets`, and `linear_steps` can be
+on in one fit (tests/test_all_growth_options.py). Together they are the most accurate
+setting measured so far, at about ten times the training time of the defaults:
+
+```python
+model = RepLeafRegressor(
+    n_estimators=3000, learning_rate=0.05, early_stopping_rounds=100,
+    leaf_model="constant",
+    grow_policy="oblivious", max_depth=6, num_leaves=64, min_samples_leaf=1,
+    level_cat_subsets=True, min_data_per_group=10,     # the default guard of 100 rows is strict
+    split_pairs=1.0,
+    linear_steps=20, subsample=0.8, subsample_freq=1,  # lines need rows that a round leaves out
+)
+model.fit(X_train, y_train, eval_set=[(X_valid, y_valid)])
+```
+
+For three or more classes leave `linear_steps` out.
+
+**Evidence.** 72 public tables with at most 10,000 training rows, two splits each. The rules
+were fixed before the run. Both sides had the same rounds, rate, and early stopping, and
+nothing was tuned per table. The numbers are changes of the test loss:
+
+| Comparison | Mean | 95% interval | Median | Tables improved |
+|---|---|---|---|---|
+| this setting against the defaults | -7.9% | -11.7% to -4.0% | -3.3% | 64 of 72 |
+| `grow_policy="oblivious"` instead of leaf-wise trees, the rest on | -2.7% | -5.3% to 0.0% | -0.3% | 44 of 72 |
+| with `level_cat_subsets`, the rest on | -2.0% | -4.0% to +0.1% | 0.0% | 21 of 40 |
+| with `split_pairs`, the rest on | -1.5% | -3.0% to +0.1% | -0.5% | 49 of 72 |
+| with `linear_steps`, the rest on | -0.5% | -1.1% to +0.2% | -0.2% | 36 of 61 |
+
+One table got more than 5% worse (SGEMM_GPU, +5.1%). The options were developed on these same
+tables with a research trainer, so expect less on new data. The gain of a single option is
+small on the typical table and rests on a few tables.
+
+| Fit | Not available |
+|---|---|
+| three or more classes | `linear_steps` |
+| several targets | `linear_steps`, `grow_policy="oblivious"` and `"symmetric"` |
+| `objective="quantile"` | `linear_steps` |
+| CUDA split backend | `split_pairs` |
+
+These raise an error. With fewer than two numerical routing features `split_pairs` has no
+effect and says so in a warning.
+
+**Time.** The costs multiply. Over the 72 tables the median fit took 43 seconds,
+against 4 seconds with the defaults, both with four fits side by side on one Kaggle CPU
+machine. One made-up table with 10,000 training rows, 40 numerical
+features and a categorical one, with constant leaves, `subsample=0.8`, and early stopping
+after 30 rounds, took on a laptop with the Rust backend:
+
+| Settings | Seconds | Rounds |
+|---|---|---|
+| leaf-wise trees, `learning_rate=0.1` | 0.9 | 188 |
+| oblivious trees, category sets, lines | 2.6 | 272 |
+| the same and pairs | 15 | 160 |
+| the same and `learning_rate=0.05` | 23 | 293 |
+| the same and `refit_factor=1.2` | 63 | 293 + 316 |
+
+Most of it is spent on the quantiles of the pair columns, which every tree computes anew
+over all rows.
+
+**Memory.** Pairs set the peak (the sum is in [ADR 0014](adr/0014-split-pairs.md)); lines
+add 2 bytes per row and numerical feature. With `refit_factor` the second fit works on a
+joined copy of the training rows and the first `eval_set`; the matrices of the first fit
+are freed before it starts.
+
 ## Multiclass training
 
 Targets with three or more classes use softmax boosting with one tree per

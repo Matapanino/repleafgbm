@@ -91,7 +91,7 @@ inside prediction, with the offending file named in the error:
 
 - `format_version` increments on any breaking layout change.
 - Loaders reject unknown versions rather than guessing.
-- Supported read versions: **1 through 9**. v1 directories lack
+- Supported read versions: **1 through 10**. v1 directories lack
   `missing_left` (loaded with the all-True default those trees were trained
   under, covered by `test_format_v1_compat`); v1/v2 lack `left_categories`
   (categorical subset splits, v3; covered by `test_format_v2_compat`);
@@ -107,8 +107,14 @@ inside prediction, with the offending file named in the error:
   `test_save_load_roundtrip` in tests/test_multioutput.py).
   v7 adds optional robust-target location/scale arrays. v8 identifies models
   containing the recursive `column_subset` or `target_correlation` encoder
-  config. v9 adds leaf-only metadata and the recursive expert bundle; models
-  not using either retain their older written version.
+  config. v9 adds leaf-only metadata and the recursive expert bundle. v10 adds
+  an optional per-tree `split_pairs` entry (operation, two raw feature indices,
+  and weights for each derived split column; covered by
+  tests/test_pair_growth.py). v11 adds `linear_terms.npz`, the lines fitted before
+  the trees (round, column, kind of score, slope, and center of every step, and the bin
+  thresholds and scores of the columns they use; covered by
+  tests/test_linear_steps.py). Models using none of these retain their older
+  written version.
 - Custom (callable) eval metrics are stored by name only; a reloaded model
   must be handed the metric object again before refitting with eval sets.
 - Additive estimator controls such as `subsample`, `subsample_freq`, and

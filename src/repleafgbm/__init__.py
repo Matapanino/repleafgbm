@@ -13,7 +13,7 @@ from repleafgbm.encoders import LeafExpert
 from repleafgbm.regressor import RepLeafRegressor
 from repleafgbm.survival import RepLeafSurvival
 
-__version__ = "1.14.1"
+__version__ = "1.15.0"
 
 __all__ = [
     "RepLeafRegressor",
