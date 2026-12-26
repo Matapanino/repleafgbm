@@ -1309,6 +1309,21 @@ The final comparison set one setting of ours against the best of 20 of CatBoost'
 - Checks: `E_slow_refit` and `P_base` repeat u1 cell by cell. Read once, complete, by `verdict_pk1.py`.
 - *My expectation*: -1.5 to -2 in the mean, median near -0.4.
 
+### pk1 read by its rules, once, 2026-12-26 17:56: the choice among eight enters the recipe, narrowly
+
+140 of 140 cells, no failed fit; `E_slow_refit` and `P_base` repeat u1 in 70 of 70 cells. Full output: `verdict_pk1.txt`.
+
+| 35 tables, four splits | mean, 95% | median | p | better on | splits |
+|---|---|---|---|---|---|
+| **`P8_slow_refit` against the recipe** | **-1.70 [-3.74, +0.38]** | -0.25 | 0.0495 | 24 of 35 | -3.0, -1.8, -0.9, -1.1 |
+| the first four alone (described) | -1.64 [-3.56, +0.32] | -0.15 | 0.0099 | 24 of 35 | -3.5, -1.8, -0.5, -0.7 |
+
+- *By the rule*: it enters (p below 0.05, mean, median and all four splits below zero), and the mean passes -1.5, so a new final comparison is worth its price.
+- **It passes by a hair**: p 0.0495 against a limit of 0.05, and the interval of the mean holds zero. naval_propulsion_plant alone gives -25; without the three best and three worst tables the mean is -0.8. The usual table gains a quarter of a percent.
+- As expected before launch (-1.5 to -2, median near -0.4), and about half of the -3.4 that the same choice gave before half the rate and the refit.
+- *Described only, on tables that flatter us*: against the best of 20 CatBoost settings with the same treatment -5.4 [-10.1, -0.5], median -1.3, better on 27 of 35; the recipe alone -3.0, better on 22.
+- **No win is claimed.** Whether the recipe with its choice beats a searched CatBoost is decided on tables that nobody has fitted yet.
+
 ## A third table set is planned, not yet built. 2026-12-26 11:22, before any fit on it
 
 For a new final comparison, if pk1 makes one worth its price. `dev3_plan.json`: 100 tables (40 regression, 40 two classes, 20 several classes; 37 with more than half of the columns categorical,
