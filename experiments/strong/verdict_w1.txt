@@ -1,0 +1,23 @@
+cells 144 tables 72 errors 0 
+== THE QUESTION
+PAYS N_full against N_shipped                                  mean -7.92 [-11.68, -3.99] median -3.28 p 0.0000 better on 64 of 72, worst SGEMM_GPU +5.1, best auction_verification -73.9
+RESULT: the bundle goes to main as an opt-in setting
+== each part, given all the others (a part belongs to the bundle if leaving it out is worse on average and on both splits)
+PAYS with linear_steps, against without                        mean -0.45 [-1.08, +0.17] median -0.16 p 0.0349 better on 36 of 61, worst qsar_biodeg +7.3, best Moneyball -7.9
+        IN  per split [-0.17, -0.74]
+PAYS with split_pairs, against without                         mean -1.49 [-3.01, +0.05] median -0.45 p 0.0001 better on 49 of 72, worst auction_verification +27.5, best naval_propulsion_plant -24.7
+        IN  per split [-1.81, -1.18]
+PAYS with level_cat_subsets, against without                   mean -1.97 [-3.99, +0.10] median -0.03 p 0.0187 better on 21 of 40, worst kr_vs_kp +11.1, best fps_benchmark -29.3
+        IN  per split [-2.85, -1.08]
+PAYS with oblivious growth, against without                    mean -2.65 [-5.26, +0.04] median -0.29 p 0.0363 better on 44 of 72, worst kr_vs_kp +15.5, best visualizing_soil -55.7
+        IN  per split [-3.38, -1.91]
+== the port: equal to the research trainer if the mean is within 1% and the interval within 2%
+no   N_full against P_line (no multiclass)                     mean +0.18 [-0.40, +0.78] median -0.02 p 0.9914 better on 35 of 61, worst kr_vs_kp +13.3, best auction_verification -5.5
+== only descriptive
+no   N_shipped against C_td (one setting)                      mean +3.66 [-1.07, +8.62] median +0.44 p 0.0502 better on 31 of 72, worst auction_verification +309.4, best fps_benchmark -30.6
+PAYS N_full against C_td (one setting)                         mean -4.55 [-6.81, -2.23] median -2.37 p 0.0000 better on 60 of 72, worst wall_robot_navigation +17.7, best fps_benchmark -45.3
+PAYS N_nopairs against C_td (one setting)                      mean -3.10 [-5.67, -0.46] median -1.08 p 0.0001 better on 52 of 72, worst segment +19.1, best fps_benchmark -55.7
+  by task {'binary': (34, -5.84, -3.23), 'multiclass': (11, -9.31, -4.06), 'regression': (27, -9.92, -3.34)}
+  by categories {'none': (32, -8.0, -5.53), 'some': (40, -7.85, -2.64)}
+  tables worse by more than 5%: {'SGEMM_GPU': 5.1}
+  hours {'C_td': 0.92, 'N_full': 3.42, 'N_leafwise': 1.14, 'N_nolines': 3.37, 'N_nopairs': 2.17, 'N_nosets': 2.6, 'N_shipped': 0.35, 'P_line': 0.82}
