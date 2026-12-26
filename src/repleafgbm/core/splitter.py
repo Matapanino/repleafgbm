@@ -12,7 +12,7 @@ import numpy as np
 from repleafgbm.backends import numpy_backend as _nb
 from repleafgbm.backends.base import BaseSplitBackend, SplitCandidate, _as_host
 from repleafgbm.backends.numpy_backend import NumPySplitBackend
-from repleafgbm.core.histogram import bin_features, compute_bin_thresholds
+from repleafgbm.core.histogram import _bin_features, compute_bin_thresholds
 from repleafgbm.core.profiling import PhaseProfiler, timed
 
 
@@ -75,7 +75,9 @@ class Splitter:
             numeric_X = X_raw.copy()
             numeric_X[:, self.is_categorical] = np.nan  # skip quantile work
             self.thresholds = compute_bin_thresholds(numeric_X, max_bins=max_bins)
-            self.binned = bin_features(numeric_X, self.thresholds)
+            self.binned = _bin_features(
+                numeric_X, self.thresholds, n_threads=None, order=self.backend.bin_order
+            )
             self.n_bins_per_feature = np.array(
                 [len(t) + 1 for t in self.thresholds], dtype=np.int64
             )
@@ -102,12 +104,12 @@ class Splitter:
         """
         with timed(self._profiler, "binning"):
             categorical, thresholds, binned, n_bins = self._raw_state
-            extra = compute_bin_thresholds(columns, max_bins=self._max_bins)
+            extra, joined = self.backend.bin_extra_columns(binned, columns, self._max_bins)
             self.is_categorical = np.concatenate(
                 [categorical, np.zeros(columns.shape[1], dtype=bool)]
             )
             self.thresholds = [*thresholds, *extra]
-            self.binned = np.hstack([binned, bin_features(columns, extra)])
+            self.binned = joined
             self.n_bins_per_feature = np.concatenate(
                 [n_bins, np.array([len(t) + 1 for t in extra], dtype=np.int64)]
             )
@@ -216,8 +218,7 @@ class Splitter:
         node at the level); see
         :func:`~repleafgbm.backends.numpy_backend.find_best_level_split`. Runs on
         the host for every backend (device-resident histograms are pulled with
-        ``_as_host``), so NumPy and Rust agree automatically — there is no
-        per-backend kernel here.
+        ``_as_host``).
         """
         with timed(self._profiler, "split_scan"):
             features = self.active_features
@@ -225,7 +226,7 @@ class Splitter:
                 _as_host(h) if self._all_features_active() else _as_host(h)[features]
                 for h in hists
             ]
-            choice = _nb.find_best_level_split(
+            choice = self.backend.find_best_level_split(
                 selected,
                 self.n_bins_per_feature[features],
                 self.min_samples_leaf,

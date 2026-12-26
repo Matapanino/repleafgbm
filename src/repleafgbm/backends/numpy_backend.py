@@ -164,6 +164,18 @@ def _leaf_score(g, h, l2: float):
     return g * g / (h + l2)
 
 
+def _node_totals(hist: np.ndarray, l2: float) -> tuple[float, float, float, float]:
+    """Use NumPy's reduction order even when a native kernel scans the bins."""
+    g, h, n = hist[:, :, 0], hist[:, :, 1], hist[:, :, 2]
+    # Every feature's bins partition the same rows, so per-feature totals
+    # all equal the node totals; read them off feature 0.
+    g_total = float(g[0].sum())
+    h_total = float(h[0].sum())
+    n_total = float(n[0].sum())
+    parent_score = _leaf_score(g_total, h_total, l2)
+    return g_total, h_total, n_total, parent_score
+
+
 def _numeric_split_table(
     hist: np.ndarray,
     n_bins_per_feature: np.ndarray,
@@ -184,12 +196,7 @@ def _numeric_split_table(
     n_features, n_bins_max = g.shape
     feat_idx = np.arange(n_features)
 
-    # Every feature's bins partition the same rows, so per-feature totals
-    # all equal the node totals; read them off feature 0.
-    g_total = float(g[0].sum())
-    h_total = float(h[0].sum())
-    n_total = float(n[0].sum())
-    parent_score = _leaf_score(g_total, h_total, l2)
+    g_total, h_total, n_total, parent_score = _node_totals(hist, l2)
 
     # Missing values (bin index n_bins_per_feature[f]) always go left.
     miss_g = g[feat_idx, n_bins_per_feature][:, None]
@@ -326,6 +333,17 @@ def find_best_level_split(
         totals.append(node_totals)
     if summed is None:
         return None
+    return _choose_level_split(
+        summed, hists, n_bins_per_feature, totals, min_samples_leaf, l2, require_all,
+        categorical_mask, cat_smooth, min_data_per_group, max_cat_threshold,
+    )
+
+
+def _choose_level_split(
+    summed, hists, n_bins_per_feature, totals, min_samples_leaf, l2, require_all,
+    categorical_mask, cat_smooth, min_data_per_group, max_cat_threshold, set_gains=None,
+):
+    """Numeric candidates win exact ties against category sets."""
     if categorical_mask is not None:
         summed[categorical_mask] = -np.inf
     best_flat = int(np.argmax(summed))
@@ -338,7 +356,7 @@ def find_best_level_split(
         for f in np.flatnonzero(categorical_mask):
             found = _best_level_set(
                 hists, int(f), int(n_bins_per_feature[f]), totals, min_samples_leaf, l2,
-                cat_smooth, min_data_per_group, max_cat_threshold, require_all,
+                cat_smooth, min_data_per_group, max_cat_threshold, require_all, set_gains,
             )
             if found is not None and (best is None or found[0] > best_gain):
                 best_gain, best = found[0], (int(f), found[1])
@@ -349,13 +367,14 @@ def _best_level_set(
     hists: list[np.ndarray],
     feature: int,
     n_bins: int,
-    totals: list[tuple[float, float, float, float]],
+    totals: list[tuple[float, float, float, float]] | np.ndarray,
     min_samples_leaf: int,
     l2: float,
     cat_smooth: float,
     min_data_per_group: int,
     max_cat_threshold: int,
     require_all: bool = True,
+    set_gains=None,
 ) -> tuple[float, np.ndarray] | None:
     """Best set of categories for a whole level: ``(summed gain, sorted codes)``.
 
@@ -373,27 +392,35 @@ def _best_level_set(
         return None
     ratio = pooled[present, 0] / (pooled[present, 1] + cat_smooth)
     order = present[np.argsort(ratio, kind="stable")]
-    g_total, h_total, n_total, parent_score = np.array(totals).T[:, :, None]  # (nodes, 1) each
+    if set_gains is None:
+        set_gains = _level_set_gains
+    totals = np.asarray(totals)
 
     best: tuple[float, np.ndarray] | None = None
     for direction in (order, order[::-1]):
-        left = np.cumsum(cells[:, direction[:limit]], axis=1) + cells[:, n_bins:]
-        left_g, left_h, left_n = left[:, :, 0], left[:, :, 1], left[:, :, 2]
-        valid = (left_n >= min_samples_leaf) & (n_total - left_n >= min_samples_leaf)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            gain = (
-                _leaf_score(left_g, left_h, l2)
-                + _leaf_score(g_total - left_g, h_total - left_h, l2)
-                - parent_score
-            )
-        # -inf at one node keeps its -inf in the sum: the level drops that prefix.
-        # Without require_all that node adds zero and sits the level out.
-        invalid = -np.inf if require_all else 0.0
-        summed = np.where(valid & np.isfinite(gain), gain, invalid).sum(axis=0)
+        gain = set_gains(cells, direction[:limit], totals, min_samples_leaf, l2, require_all)
+        summed = gain.sum(axis=0)
         c = int(np.argmax(summed))
         if summed[c] > 1e-12 and (best is None or summed[c] > best[0]):
             best = float(summed[c]), np.sort(direction[: c + 1]).astype(np.int64)
     return best
+
+
+def _level_set_gains(cells, codes, totals, min_samples_leaf, l2, require_all):
+    """Per-node gains for each prefix of one category order."""
+    g_total, h_total, n_total, parent_score = totals.T[:, :, None]  # (nodes, 1) each
+    left = np.cumsum(cells[:, codes], axis=1) + cells[:, -1:]
+    left_g, left_h, left_n = left[:, :, 0], left[:, :, 1], left[:, :, 2]
+    valid = (left_n >= min_samples_leaf) & (n_total - left_n >= min_samples_leaf)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gain = (
+            _leaf_score(left_g, left_h, l2)
+            + _leaf_score(g_total - left_g, h_total - left_h, l2)
+            - parent_score
+        )
+    # A strict level drops the prefix. Otherwise the node sits this level out.
+    invalid = -np.inf if require_all else 0.0
+    return np.where(valid & np.isfinite(gain), gain, invalid)
 
 
 def split_at(

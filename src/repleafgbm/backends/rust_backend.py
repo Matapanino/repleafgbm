@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from repleafgbm.backends import numpy_backend as _nb
 from repleafgbm.backends.base import BaseSplitBackend, SplitCandidate
 
 
@@ -31,11 +32,60 @@ class RustSplitBackend(BaseSplitBackend):
                 'or use split_backend="numpy".'
             ) from exc
         self._native = repleafgbm_native
-        # Cached feature-major (n_features, n_rows) copy of the binned matrix.
+        # Cached feature-major (n_features, n_rows) view or copy.
         # Runtime-only handle — the backend is never serialized
         # (Booster.__getstate__ drops split_backend_).
         self._binned_fmajor: np.ndarray | None = None
         self._binned_fmajor_src: np.ndarray | None = None
+
+    # Both the raw matrix and the joined matrix transpose to contiguous views.
+    bin_order = "F"
+
+    def bin_extra_columns(
+        self, raw: np.ndarray, columns: np.ndarray, max_bins: int
+    ) -> tuple[list[np.ndarray], np.ndarray]:
+        native = getattr(self._native, "bin_extra_columns", None)
+        # Each simultaneous f64 sort needs the space of four u16 columns.
+        if (
+            native is not None and columns.dtype == np.float64 and 1 <= max_bins <= 65535
+            and columns.shape[1] >= 4 and columns.shape[0] == raw.shape[0] > 0
+        ):
+            qs = np.linspace(0.0, 1.0, max_bins + 1)[1:-1]
+            n, p = raw.shape
+            joined = np.empty((p + columns.shape[1], n), dtype=np.uint16)
+            extra = native(columns, qs, joined[p:])
+            if extra is not None:
+                joined[:p] = raw.T
+                return extra, joined.T
+            del joined
+        return super().bin_extra_columns(raw, columns, max_bins)
+
+    def find_best_level_split(
+        self, hists: list[np.ndarray], n_bins_per_feature: np.ndarray,
+        min_samples_leaf: int, l2: float, require_all: bool = True,
+        categorical_mask: np.ndarray | None = None, cat_smooth: float = 10.0,
+        min_data_per_group: int = 100, max_cat_threshold: int = 32,
+    ) -> tuple[int, int | np.ndarray] | None:
+        native = getattr(self._native, "level_gains", None)
+        if (
+            native is None or not hists or any(h.dtype != np.float64 for h in hists)
+            or np.result_type(np.float64, l2) != np.float64
+        ):
+            return super().find_best_level_split(
+                hists, n_bins_per_feature, min_samples_leaf, l2, require_all,
+                categorical_mask=categorical_mask, cat_smooth=cat_smooth,
+                min_data_per_group=min_data_per_group, max_cat_threshold=max_cat_threshold,
+            )
+        totals = np.array([_nb._node_totals(hist, l2) for hist in hists])
+        numeric = n_bins_per_feature
+        if categorical_mask is not None:
+            numeric = np.where(categorical_mask, 0, numeric)
+        summed = native(hists, numeric, totals, min_samples_leaf, l2, require_all)
+        return _nb._choose_level_split(
+            summed, hists, n_bins_per_feature, totals, min_samples_leaf, l2, require_all,
+            categorical_mask, cat_smooth, min_data_per_group, max_cat_threshold,
+            getattr(self._native, "level_set_gains", None),
+        )
 
     def build_histograms(
         self,
@@ -54,13 +104,13 @@ class RustSplitBackend(BaseSplitBackend):
         )
 
     def _feature_major(self, binned: np.ndarray) -> np.ndarray:
-        """Cached feature-major ``(n_features, n_rows)`` copy of ``binned``.
+        """Cached feature-major ``(n_features, n_rows)`` view or copy of ``binned``.
 
         The native kernel parallelizes over features and reads each feature's
         bins as a contiguous slice; a row-major matrix would force a strided
         per-feature gather that is memory-bound and barely scales (~1.3x). The
-        transpose is computed once per binned matrix — the Splitter reuses one
-        for the whole fit — and reused across every node and class. Values are
+        transpose is a view for column-major bins. Otherwise a single copy
+        per matrix is reused across every node and class. Values are
         unchanged, so NumPy/Rust histograms stay bitwise-identical.
 
         Invalidated by object identity; the cache also *holds* a reference to the

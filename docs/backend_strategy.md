@@ -26,7 +26,9 @@ to float noise (tested). Subsequent native kernels cover `leaf_linear_stats`
 for embeddings up to 64 dims, scalar fused linear prediction, and
 `partition_rows` for numeric and categorical row routing. The PR #30
 `partition_rows` kernel is index-identical to the NumPy reference and reduced
-medium/large multiclass Rust fit by 9-12%. Tree-growing logic
+medium/large multiclass Rust fit by 9-12%. `level_gains`, `level_set_gains`, and
+`bin_extra_columns` cover level-wise split search and the binning of pair columns, bit for
+bit like NumPy. Tree-growing logic
 (`core/tree.py`) must never depend on backend internals.
 
 The experimental CUDA backend (`split_backend="cuda"`, ADR 0005) is a third
