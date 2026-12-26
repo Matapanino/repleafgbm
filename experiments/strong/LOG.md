@@ -1268,3 +1268,25 @@ The machine restarted on 2026-12-26 and the temporary folder with the launcher a
 - **w1 and w2 now hold the library of 7111d6f instead of 22fae99**: main with #79 to #85 and the fixes of the joint review. Arms and rule are unchanged. This is the version that would go to main.
 - sv2 was packed from c09c3aa, the commit of sv1, because the prototypes have changed since.
 - a2 and f1, planned on 2026-12-23, stay unsent: their kernels are lost and later runs have answered or replaced their questions.
+
+### y1 read by its rules, once, 2026-12-26 09:15: nothing passes; statistics of the target are not what the recipe lacks
+
+165 of 165 cells, no failed fit. Full output: `verdict_y1.txt`; records in the ledger's folder.
+
+| part | tables | mean | median | better on | verdict |
+|---|---|---|---|---|---|
+| `cat_many` (keep the frequent of more than 250 levels) | 10 | +1.0 | +0.6 | 3 | fails |
+| `ts=1` against `cat_many`, more than half categorical | 23 | +9.6 | +0.2 | 8 | fails, harmful |
+| `ts=2` (with crosses), the same tables | 23 | +8.3 | +0.5 | 10 | fails, harmful |
+| the ridge that keeps its worth in rows, three versions | 36 | +0.3 each | 0.0 | 17 | fail |
+
+- Neither statistic is "undecided", so splits 21 to 23 are not run. The recipe is unchanged.
+- **My premise was wrong.** I took CatBoost's statistics for the reason why it holds its own on tables full of categories. Without them (one-hot up to 255 levels, no crosses) CatBoost's own defaults get *better*: -5.6 in the mean on those 23 tables, median -0.1, better on 14; -9.4, median -0.1, on the other 28.
+- **The harm is probably not a defect of our version**: CatBoost's statistics hurt the same tables. car +148 (ours +314), auction_verification +182 (+101), PhishingWebsites +16 (+36), connect_4 +15 (+20). Of the 10 tables that move by 2% in both, 8 move the same way. These tables are close to a rule without noise: there a level's mean, seen through few earlier rows, blurs what a split on the level says exactly. On car our fit stops after 219 rounds instead of 2907. (Reading, not a test.)
+- They do help on Amazon_employee, ours by 6 to 7%. That is one table of 23.
+- **Where the recipe stands on these 23 tables**, against CatBoost's untuned defaults: mean -4.3, median +0.2, better on 10. Against its one-hot version: -2.9, +0.2, 10. So the typical table is a tie, and no large part for categories is missing. **The search for one ends here.**
+
+### sarcos and wall_robot_navigation, looked at by hand as promised for z1 (2026-12-26 09:20)
+
+- **wall_robot_navigation is noise of a solved table**: 2 to 7 wrong rows of 1,092 for every method, and the order of the methods turns with the split. No work on it.
+- **sarcos is not settled**: our fit ended at its limit of 6,000 rounds on both splits, LightGBM with lines at 10,000 and then 24,000. The table rewards very long runs, so the gap of 5.5% holds an unknown part of round limit.
