@@ -219,3 +219,33 @@ An arm is *good* if it beats both `start` and `ridge_all`: better than today, an
 - "The trees add nothing" looked at `cv_refit` alone, although `start_rotate` could beat the linear model. "Averaging is part of the gain" could follow from `cv_refit_four` beating `cv_refit`, which sv2 makes almost certain beforehand (five copies beat one).
   The mean of the fold models could be recommended although a linear model on every row was as good. All three came from asking different things of the two candidates; now both must be *good*.
 - The rule about chance looked in one direction only: a lucky `cv_refit` went unnoticed.
+
+### sv3: result, read once, 2026-12-26 22:45
+
+206 of 206 units, 8652 fits, none failed. `results_sv3.jsonl`, all pairs in `verdict_sv3.txt`. dI: change of the integrated Brier score in % (lower is better). dC: change of Harrell's C in points (higher is better). 30 tables, 10 new repeats.
+
+| against `start` | dI | dC | tables better (dI) |
+|---|---|---|---|
+| `start_rotate`, mean of the four fold models | -0.73 [-1.00, -0.49] | +0.46 | 29 of 30 |
+| `cv_refit`, one model on every row | -0.56 [-0.78, -0.36] | +0.37 | 28 |
+| `refit`, rounds of one split | -0.17 [-0.30, -0.04] | +0.23 | 20 |
+| `cv_two_heads`, `cv_refit` with a second score | -0.97 [-1.25, -0.70] | +0.48 | 29 |
+| `start_placebo` | -0.03 [-0.10, +0.03] | +0.01 | 17 |
+
+**The branches**
+
+- **2b: the library gets the mean of the fold models.** One model on every row is good, but behind it: dI +0.17 [+0.06, +0.29], dC -0.09; worse in both draws of the method. sv2 is confirmed on new repeats (-0.68 there, -0.73 here).
+  Averaging is only a part of the reason: four copies of the model on every row gain 0.04 over one copy and stay behind the fold models (+0.13).
+- **5 does not apply.** `refit` is behind both, most with under 500 events (+0.98 against the fold models), so `refit_factor=1` is not the advice for survival.
+- **6: the second score goes on to the library.** It is good, beats `cv_refit` (dI -0.40, dC +0.11), and also with 500 events or more (-0.40, +0.14).
+- **7: 8 leaves stay.** Four leaves are as good, not better.
+- **8: chance is small.** The two draws of `cv_refit` do not beat each other.
+
+**Limits**
+
+- With under 500 events (13 tables) neither the fold models nor the second score is shown to beat a *linear* model on every row (dI -0.33 and -0.47, both intervals touch or nearly touch zero). The gain over the linear model comes from the larger tables (-0.95 and -1.26).
+- *Looked at after the verdict, not judged*: `cv_two_heads` against `start_rotate` is dI -0.24 [-0.41, -0.08], median -0.12, better on 18 of 30; dC the same. The two ideas were never tested **together**: the fold models carried one score, the second score sat on one model.
+- *Time per fit*: `start` 4.5 s, `start_rotate` 13.7 s, `cv_refit` 16.6 s, `cv_two_heads` 22.0 s.
+- These are the development tables, used three times now. The numbers choose between our own arms; they are no claim against other libraries.
+
+**Next**: build the mean of the fold models. Before the second score becomes part of it, sv4 asks whether both together beat each alone, on repeats 20 and up.
