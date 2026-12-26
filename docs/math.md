@@ -135,6 +135,37 @@ to both counts, is
 b_l = log( (O_l + λ) / (E_l + λ) ) = log( 1 - G_l / (H_l + λ) )
 ```
 
+### Two scores for effects that change over time
+
+With `time_varying` the hazard is `h0(t) exp(F(x) + a(t) G(x))`. `a(t)` is constant in 16 blocks `b` of
+time that hold equal numbers of training events (by weight), with mean 0 and standard deviation
+`s = 0.5` over the events:
+
+```text
+a_b = s sqrt(12) ( (b + 0.5) / 16 - 0.5 ),   b = 0..15
+```
+
+The loss is a sum of ordinary Cox losses. That of block `b` has the score `F + a_b G`, and in it the
+events of all other blocks count as censored. With `g_b` and `h_b` the gradients and Hessians of
+block `b`,
+
+```text
+g_F = sum_b g_b ,   h_F = sum_b h_b ,   g_G = sum_b a_b g_b ,   h_G = sum_b a_b^2 h_b
+```
+
+Each round grows a tree for `F` and one for `G` and keeps the one with the larger
+`sum_l G_l^2 / (H_l + λ_k)`, where `λ_F = λ` and `λ_G = s^2 λ` because `G` is measured in units of
+`1 / s`. Leaves of `F` have the values above, those of `G` take the plain Newton step.
+
+`predict` is the constant score `c` whose curve has the same mean as that of the row, over the ends
+`t_b` of the blocks. With `H_0` the cumulative hazard of a row with both scores 0,
+
+```text
+mean_b exp( -H_0(t_b) exp(c) ) = mean_b S(t_b | x)
+```
+
+So `predict` is `F` where `G = 0`.
+
 ## Embedded linear leaf model
 
 For leaf `l`, an affine model over the representation `z_i = z_theta(x_i)`:

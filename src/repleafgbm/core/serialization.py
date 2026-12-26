@@ -35,6 +35,7 @@ from repleafgbm.core.objectives import (
     get_multioutput_objective,
     get_objective,
 )
+from repleafgbm.core.time_varying import TimeVaryingBooster, TimeVaryingCox
 from repleafgbm.core.tree import Tree
 from repleafgbm.data.metadata import FeatureMetadata
 from repleafgbm.encoders import encoder_from_config
@@ -91,7 +92,7 @@ def save_model_dir(
     out = Path(tempfile.mkdtemp(prefix=".repleaf_save_", dir=path.parent))
     try:
         multiclass = isinstance(booster, MulticlassBooster)
-        multioutput = isinstance(booster, MultiOutputBooster)
+        multioutput = isinstance(booster, (MultiOutputBooster, TimeVaryingBooster))
         vector_init = multiclass or multioutput
         # Each schema addition bumps the written version only for models that
         # use it, so unaffected models stay readable by older builds:
@@ -235,7 +236,12 @@ def load_model_dir(path: str | Path) -> dict:
         linear_steps=config.get("linear_steps", defaults.linear_steps),
         random_state=config.get("random_state", defaults.random_state),
     )
-    if "n_outputs" in ensemble:  # multi-output ensemble (format v6)
+    if model_config["objective"] == TimeVaryingCox.name:  # two scores, stored as in v6
+        booster: Booster | MulticlassBooster | MultiOutputBooster = TimeVaryingBooster(
+            params, TimeVaryingCox()
+        )
+        booster.init_score_ = np.asarray(ensemble["init_score"], dtype=np.float64)
+    elif "n_outputs" in ensemble:  # multi-output ensemble (format v6)
         # The saved objective name selects the loss (squared_error / huber /
         # quantile); loss parameters are not persisted, but every multi-output
         # loss has an identity transform, so a fitted model predicts
@@ -244,9 +250,7 @@ def load_model_dir(path: str | Path) -> dict:
         mo_objective = get_multioutput_objective(
             model_config["objective"], int(ensemble["n_outputs"])
         )
-        booster: Booster | MulticlassBooster | MultiOutputBooster = MultiOutputBooster(
-            params, mo_objective
-        )
+        booster = MultiOutputBooster(params, mo_objective)
         booster.init_score_ = np.asarray(ensemble["init_score"], dtype=np.float64)
     elif "n_classes" in ensemble:  # multiclass ensemble (format v5)
         objective = MulticlassSoftmax(int(ensemble["n_classes"]))

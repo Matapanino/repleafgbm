@@ -55,6 +55,7 @@ signed = encode_survival_target(y["event"], y["time"])   # the same target as on
   you code it as censored, one minus the curve is *not* the chance of the event. It overstates it.
 - **The ratio of the hazards of two rows stays the same over time.** Where this is wrong, the order
   of the rows can still be good while the curves are off.
+  [`time_varying=True`](#effects-that-change-over-time) does without this assumption.
 
 ## What the numbers mean
 
@@ -142,6 +143,38 @@ How to use it:
 - The parts are drawn by row, from `random_state`. Several rows of one person can end up in
   different parts, and early stopping can then come too late; keep one row per person.
 - `n_folds` excludes `eval_set` and `refit_factor`, and needs at least as many events as folds.
+
+## Effects that change over time
+
+A treatment may help at first and harm later; a risk factor may lose its force. With one score per
+row the model can only learn an average. With `time_varying` it learns two:
+
+```python
+model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50, n_folds=4, time_varying=True)
+model.fit(X[:500], y[:500])
+curves = model.predict_survival_function(X[500:], times=[0.5, 1.0, 2.0])   # these may cross
+```
+
+The hazard is `h0(t) * exp(F(x) + a(t) * G(x))`. `a(t)` rises from the early to the late events, so a
+row with a positive `G` has more of its risk late. Each round adds one tree, to the score that gains
+more. The linear start belongs to `F`.
+
+What is known:
+
+- On 30 public tables, together with `n_folds=4`, the curves were a little better than with one
+  score. With fewer than about 500 events this was not shown to beat the linear model alone
+  (`n_estimators=0`).
+- Training takes about two to five times as long. The factor is largest on small tables.
+
+How to use it:
+
+- `predict` sums up a row's curve in one number: the log relative hazard of the row with a constant
+  effect whose curve has the same mean. It orders rows by their mean chance of no event. Where
+  hazards cross, the order at one time can be another; for a question about one time use
+  `predict_survival_function`.
+- `eval_metric` must be `"cox_deviance"`, the default.
+- There is no `log_baseline_cumulative_hazard_`, because no baseline could be added to `predict`.
+- Keep `l2_leaf` at 0.1 or more. Without it, small leaves can drive the second score to huge values.
 
 ## Settings
 

@@ -28,7 +28,8 @@ What each file owns:
   object: class name (`RepLeafRegressor` / `RepLeafClassifier`), objective
   name, all `__init__` hyperparameters, plus subclass extras (e.g. the
   classifier's `classes_`; for `RepLeafSurvival` the baseline hazard and
-  `linear_start_`, whose scores are added to those of the trees). A `format_version` field is checked on load and
+  `linear_start_`, whose scores are added to those of the trees; with `time_varying` the baseline is
+  `time_blocks_`, the hazard in each block of time). A `format_version` field is checked on load and
   mismatches are rejected explicitly.
 - **tree_ensemble.json** — split features/thresholds, child indices, and
   per-node `missing_left` (v2; True routes NaN left — natively grown trees
@@ -104,7 +105,9 @@ inside prediction, with the offending file named in the error:
   `test_binary_models_keep_format_v3`); v6 adds multi-output regression
   ensembles (`n_outputs` + vector `init_score`, 2-D bias / 3-D weights) and
   is only written for multi-output models (covered by
-  `test_save_load_roundtrip` in tests/test_multioutput.py).
+  `test_save_load_roundtrip` in tests/test_multioutput.py) and for `RepLeafSurvival` with
+  `time_varying`, whose leaves hold a value for each of the two scores (objective
+  `cox_time_varying`; covered by tests/test_survival_time_varying.py).
   v7 adds optional robust-target location/scale arrays. v8 identifies models
   containing the recursive `column_subset` or `target_correlation` encoder
   config. v9 adds leaf-only metadata and the recursive expert bundle. v10 adds

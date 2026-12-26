@@ -14,14 +14,22 @@ from typing import Any
 import numpy as np
 from sklearn.base import clone
 
+from repleafgbm.core.booster import Booster, BoosterParams
 from repleafgbm.core.linear_cox import LinearCox
 from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.serialization import FOLDS_FORMAT_VERSION, _dump_json, _load_json
 from repleafgbm.core.survival import (
+    CoxDeviance,
     checked_time,
     concordance_index,
     encode_survival_target,
     log_baseline_hazard,
+)
+from repleafgbm.core.time_varying import (
+    TimeBlocks,
+    TimeVaryingBooster,
+    TimeVaryingCox,
+    TimeVaryingDeviance,
 )
 from repleafgbm.data import RepLeafDataset
 from repleafgbm.encoders import LeafExpert
@@ -144,6 +152,19 @@ class _OfOneModel:
         )
 
 
+class _OfOneScore(_OfOneModel):
+    """An attribute that a model with ``time_varying`` does not have."""
+
+    def __get__(self, model: Any, owner: type) -> Any:
+        if model is not None and model._blocks_ is not None:
+            raise AttributeError(
+                "with time_varying the ratio of two hazards changes over time, so there is no "
+                "baseline that predict() could be added to; "
+                "use predict_cumulative_hazard_function"
+            )
+        return super().__get__(model, owner)
+
+
 class RepLeafSurvival(BaseRepLeafModel):
     """Gradient boosting for times that may be right-censored (Cox's model).
 
@@ -178,6 +199,11 @@ class RepLeafSurvival(BaseRepLeafModel):
     their scores, each centred on the rows given to ``fit``; the baseline hazard takes every
     row with the score of the model that did not learn from it.
 
+    With ``time_varying`` a row has two scores, and its hazard is that of the baseline times
+    ``exp(F(x) + a(t) G(x))``, where ``a(t)`` rises from early to late events. Effects may then
+    change over time and curves may cross; ``predict`` sums a curve up in one number. Training
+    takes longer, and "cox_deviance" is the only metric.
+
     ``eval_metric`` is "cox_deviance" by default. "concordance" is available too, but it sees
     only the order of the rows and is noisy when there are few events. A function of your own
     receives the signed times and the scores, but no weights, and is minimized unless it is
@@ -187,7 +213,7 @@ class RepLeafSurvival(BaseRepLeafModel):
     Attributes:
         event_times_: Distinct times at which training rows had the event.
         log_baseline_cumulative_hazard_: Log cumulative hazard of a row with score 0 at
-            those times.
+            those times. Not there with ``time_varying``.
         last_time_: End of the follow-up of the training rows.
         linear_start_: The linear model boosting started from, or None. Feature importances
             do not include it: a column whose whole effect is straight may have none.
@@ -213,6 +239,9 @@ class RepLeafSurvival(BaseRepLeafModel):
     booster_ = _OfOneModel()
     linear_start_ = _OfOneModel()
     phase_seconds_ = _OfOneModel()
+    log_baseline_cumulative_hazard_ = _OfOneScore()
+    #: Set by fitting with ``time_varying``: raw scores then have two columns.
+    _blocks_: TimeBlocks | None = None
 
     def __init__(
         self,
@@ -250,6 +279,7 @@ class RepLeafSurvival(BaseRepLeafModel):
         refit_factor: float | None = None,
         linear_start: bool = True,
         n_folds: int | None = None,
+        time_varying: bool = False,
     ) -> None:
         super().__init__(
             n_estimators=n_estimators,
@@ -287,6 +317,7 @@ class RepLeafSurvival(BaseRepLeafModel):
         )
         self.linear_start = linear_start
         self.n_folds = n_folds
+        self.time_varying = time_varying
 
     def fit(
         self,
@@ -355,18 +386,21 @@ class RepLeafSurvival(BaseRepLeafModel):
         for rows in (np.flatnonzero(event), np.flatnonzero(~event)):
             fold[rng.permutation(rows)] = np.arange(len(rows)) % n
 
-        models, levels, unseen = [], [], np.empty(dataset.n_rows)
+        models, levels = [], []
+        unseen = np.empty((dataset.n_rows, 2) if self.time_varying else dataset.n_rows)
         for k in range(n):
             model = clone(self).set_params(n_folds=None)
             held = _part(dataset, weight, fold == k)
             model.fit(_part(dataset, weight, fold != k), eval_set=[held])
             scores = model._predict_raw(dataset)
-            level = np.average(scores, weights=weight)
+            level = np.average(scores, axis=0, weights=weight)
             unseen[fold == k] = scores[fold == k] - level
             models.append(model)
             levels.append(level)
-        self._keep_folds(models, float(np.mean(levels)))
+        self._keep_folds(models, np.mean(levels, axis=0).tolist())
         self.evals_result_ = {f"fold_{k}": m.evals_result_["valid_0"] for k, m in enumerate(models)}
+        if self.time_varying:
+            self._blocks_ = TimeBlocks(dataset.y, weight)
         self._fit_baseline(dataset.y, unseen, weight)
         return self
 
@@ -374,7 +408,7 @@ class RepLeafSurvival(BaseRepLeafModel):
         all_rows._target_checked = True  # its two parts have been
         super()._refit(all_rows)
 
-    def _keep_folds(self, models: list[RepLeafSurvival], level: float) -> None:
+    def _keep_folds(self, models: list[RepLeafSurvival], level: float | list[float]) -> None:
         self.fold_models_ = models
         #: Mean score of the rows given to ``fit``, over all models; prediction takes it off.
         self._fold_level_ = level
@@ -431,21 +465,49 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     def _fit_start(self, dataset: RepLeafDataset) -> np.ndarray | None:
         self.linear_start_ = None
-        if not isinstance(self.linear_start, (bool, np.bool_)):
-            raise ValueError(f"linear_start must be True or False, got {self.linear_start!r}")
+        for name in ("linear_start", "time_varying"):
+            if not isinstance(getattr(self, name), (bool, np.bool_)):
+                raise ValueError(f"{name} must be True or False, got {getattr(self, name)!r}")
+        if self.time_varying:
+            self._blocks_ = TimeBlocks(dataset.y, dataset.sample_weight)
         if not self.linear_start:
             return None
         self.linear_start_ = LinearCox()
-        return self.linear_start_.fit(
+        scores = self.linear_start_.fit(
             dataset._X_raw,
             dataset.metadata.categorical_indices,
             dataset.y,
             dataset.sample_weight,
             seed=self.random_state,
         )
+        return self._with_second_score(scores)
 
     def _start_scores(self, dataset: RepLeafDataset) -> np.ndarray | None:
-        return None if self.linear_start_ is None else self.linear_start_.predict(dataset._X_raw)
+        if self.linear_start_ is None:
+            return None
+        return self._with_second_score(self.linear_start_.predict(dataset._X_raw))
+
+    def _with_second_score(self, scores: np.ndarray) -> np.ndarray:
+        """The linear effects do not change over time: their second score is 0."""
+        if self._blocks_ is None:
+            return scores
+        return np.column_stack([scores, np.zeros(len(scores))])
+
+    def _make_booster(self, params: BoosterParams) -> Booster:
+        if self._blocks_ is None:
+            return super()._make_booster(params)
+        return TimeVaryingBooster(params, TimeVaryingCox(self._blocks_))
+
+    def _resolve_eval_metric(self) -> BaseMetric:
+        metric = super()._resolve_eval_metric()
+        if self._blocks_ is None:
+            return metric
+        if type(metric) is not CoxDeviance:
+            raise ValueError(
+                "with time_varying a row has two scores, which only eval_metric='cox_deviance' "
+                f"(the default) can read, got {metric.name!r}"
+            )
+        return TimeVaryingDeviance(self._blocks_)
 
     def _after_boosting(self, dataset: RepLeafDataset) -> None:
         """Estimate the baseline from the training rows, with the rounds that prediction uses.
@@ -456,10 +518,13 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     def _fit_baseline(self, y: np.ndarray, scores: np.ndarray, weight: np.ndarray | None) -> None:
         used = slice(None) if weight is None else weight > 0
-        #: Log cumulative hazard, at every one of ``event_times_``, of a row with score 0.
-        self.event_times_, self.log_baseline_cumulative_hazard_ = log_baseline_hazard(
-            y, scores, weight
-        )
+        if self._blocks_ is not None:
+            self.event_times_ = self._blocks_.fit_baseline(y, scores, weight)
+        else:
+            #: Log cumulative hazard, at every one of ``event_times_``, of a row with score 0.
+            self.event_times_, self.log_baseline_cumulative_hazard_ = log_baseline_hazard(
+                y, scores, weight
+            )
         self.last_time_ = float(np.abs(y[used]).max())
 
     def _training_scores(self, dataset: RepLeafDataset) -> np.ndarray:
@@ -516,8 +581,14 @@ class RepLeafSurvival(BaseRepLeafModel):
         return np.mean([m.get_feature_importance(importance_type) for m in self.fold_models_], 0)
 
     def predict(self, X: Any) -> np.ndarray:
-        """Log relative hazard: the higher, the earlier the event is expected."""
-        return self._predict_raw(X)
+        """Log relative hazard: the higher, the earlier the event is expected.
+
+        With ``time_varying`` it is that of the row with a constant relative hazard whose survival
+        curve has the same mean over the time. For a question about one time use
+        :meth:`predict_survival_function`.
+        """
+        raw = self._predict_raw(X)
+        return raw if self._blocks_ is None else self._blocks_.single_score(raw)
 
     def predict_cumulative_hazard_function(self, X: Any, times: Any | None = None) -> np.ndarray:
         """Cumulative hazard, one row per row of X and one column per time.
@@ -529,9 +600,12 @@ class RepLeafSurvival(BaseRepLeafModel):
         times = np.atleast_1d(np.asarray(self.event_times_ if times is None else times, float))
         if times.ndim != 1 or np.isnan(times).any():
             raise ValueError("times must be a list of numbers")
-        log_base = np.r_[-np.inf, self.log_baseline_cumulative_hazard_]
-        at = log_base[np.searchsorted(self.event_times_, times * _SAME, side="right")]
-        out = np.exp(np.minimum(at[None, :] + raw[:, None], 700.0))
+        upto = np.searchsorted(self.event_times_, times * _SAME, side="right")
+        if self._blocks_ is not None:
+            out = self._blocks_.cumulative_hazard(raw, upto)
+        else:
+            at = np.r_[-np.inf, self.log_baseline_cumulative_hazard_][upto]
+            out = np.exp(np.minimum(at[None, :] + raw[:, None], 700.0))
         out[:, times > self.last_time_ * _SAME] = np.nan
         return out
 
@@ -554,6 +628,10 @@ class RepLeafSurvival(BaseRepLeafModel):
                 texts.append(f"fold_models_[{k}]: {model.summary(top_features)}")
             return "\n\n".join(texts)
         text = super().summary(top_features)
+        if self._blocks_ is not None:
+            used = self.booster_.leaf_values_[: self.booster_.best_iteration_]
+            second = sum(bool(v.bias[:, 1].any()) for v in used)
+            text += f"\n{second} of the {len(used)} trees are for effects that change over time"
         line = self.linear_start_
         if line is None or line.penalty_ is None:
             return text
@@ -608,14 +686,18 @@ class RepLeafSurvival(BaseRepLeafModel):
         config = super()._serializable_config(config)
         if config["n_folds"] is None:
             del config["n_folds"]
+        if not config["time_varying"]:
+            del config["time_varying"]
         return config
 
     def _extra_config(self) -> dict:
-        config = {
-            "event_times_": self.event_times_.tolist(),
-            "log_baseline_cumulative_hazard_": self.log_baseline_cumulative_hazard_.tolist(),
-            "last_time_": self.last_time_,
-        }
+        config = {"event_times_": self.event_times_.tolist()}
+        if self._blocks_ is None:
+            log_hazard = self.log_baseline_cumulative_hazard_.tolist()
+            config["log_baseline_cumulative_hazard_"] = log_hazard
+        else:
+            config["time_blocks_"] = self._blocks_.to_dict()
+        config["last_time_"] = self.last_time_
         if self.fold_models_ is None:
             start = self.linear_start_
             return {**config, "linear_start_": None if start is None else start.to_dict()}
@@ -623,9 +705,12 @@ class RepLeafSurvival(BaseRepLeafModel):
 
     def _restore_extra_config(self, config: dict) -> None:
         self.event_times_ = np.asarray(config["event_times_"], dtype=np.float64)
-        self.log_baseline_cumulative_hazard_ = np.asarray(
-            config["log_baseline_cumulative_hazard_"], dtype=np.float64
-        )
+        if "time_blocks_" in config:
+            self._blocks_ = TimeBlocks.from_dict(config["time_blocks_"])
+        else:
+            self.log_baseline_cumulative_hazard_ = np.asarray(
+                config["log_baseline_cumulative_hazard_"], dtype=np.float64
+            )
         self.last_time_ = config["last_time_"]
         if self.fold_models_ is None:
             start = config["linear_start_"]

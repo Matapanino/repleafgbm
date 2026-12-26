@@ -19,6 +19,10 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   On 30 public tables this was better than one split, for three to four times the training time.
   Off by default. Such models are saved as one directory per fold model (format v12); all others
   keep their format.
+- `time_varying` for `RepLeafSurvival`: a second score per row for effects that change over time, so
+  that survival curves may cross. On 30 public tables, together with `n_folds=4`, this was a little
+  better than one score, for two to five times the training time. Off by default; see
+  [docs/survival.md](docs/survival.md#effects-that-change-over-time). Such models are saved in format v6.
 
 ### Changed
 

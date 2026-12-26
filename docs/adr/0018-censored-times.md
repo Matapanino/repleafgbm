@@ -71,6 +71,13 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   fewer than 500 events none of them was shown to beat the linear model on all rows. Each row
   enters the baseline with the score of the model that did not learn from it. Such a model is a
   directory of model directories (format v12).
+- **Effects that change over time** (`time_varying`, off by default). A second score `G` enters the
+  hazard as `exp(F + a(t) G)`, with `a(t)` constant in 16 blocks of time, so that the loss is a sum of
+  Cox losses. A round keeps only the better of a tree for `F` and one for `G`; otherwise a `G` with
+  nothing to learn stops the training of `F` early. On the 30 tables, four fold models with two
+  scores each had a 0.40% lower integrated Brier score (95% interval 0.22 to 0.60) than four with
+  one. `predict` is the score of the row with a constant effect whose curve has the same mean: the
+  mean hazard ratio, tried first, ranked rows worse than one score did where hazards cross.
 - **Curves** use Breslow's baseline with the same treatment of ties, estimated from the
   training rows with the scores the trees saw, and the rounds that prediction uses. Times after
   the end of the follow-up give NaN, not a flat line.

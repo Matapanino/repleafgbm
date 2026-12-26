@@ -389,7 +389,8 @@ class Booster:
         return self
 
     def _first_scores(self, dataset: RepLeafDataset) -> np.ndarray:
-        scores = np.full(dataset.n_rows, self.init_score_, dtype=np.float64)
+        shape = (dataset.n_rows, *np.shape(self.init_score_))
+        scores = np.full(shape, self.init_score_, dtype=np.float64)
         return scores if dataset.start is None else scores + dataset.start
 
     # ------------------------------------------------------------------ #
