@@ -285,23 +285,31 @@ class Booster:
             )
 
         self.init_score_ = self.objective.init_score(y, weight=w)
-        F = np.full(y.shape[0], self.init_score_, dtype=np.float64)
+        F = self._first_scores(dataset)
 
         # Each eval set keeps an incrementally updated raw-score cache, so
         # per-round evaluation costs one tree, not the whole ensemble.
-        evals: list[tuple[str, np.ndarray, np.ndarray, np.ndarray | None, np.ndarray]] = []
+        evals: list[tuple[str, np.ndarray, tuple, np.ndarray | None, np.ndarray]] = []
         if eval_sets:
             for name, ds in eval_sets:
                 if ds.y is None:
                     raise ValueError(f"eval_set {name!r} must contain a target (y)")
                 Ze = ds.get_embeddings(encoder) if leaf_model.uses_embeddings else None
-                Fe = np.full(ds.n_rows, self.init_score_, dtype=np.float64)
-                evals.append((name, ds.get_raw_features(), ds.y, Ze, Fe))
+                Fe = self._first_scores(ds)
+                we = ds.sample_weight if eval_metric.weighted else None
+                truth = (ds.y,) if we is None else (ds.y, we)
+                evals.append((name, ds.get_raw_features(), truth, Ze, Fe))
             self.evals_result_ = {name: {eval_metric.name: []} for name, *_ in evals}
 
         leaf_idx = np.empty(y.shape[0], dtype=np.int64)
         best_score: float | None = None
         rounds_since_best = 0
+        if p.early_stopping_rounds is not None and dataset.start is not None:
+            # The start is a model of its own, so keeping no tree at all is a candidate.
+            _, _, (ye, *we), _, Fe = evals[0]
+            pred = self.objective.transform(self.target_loc_ + self.target_scale_ * Fe)
+            self.best_score_ = best_score = eval_metric(ye, pred, *we)
+            self.best_iteration_ = 0
         logger = EvalLogger(p.verbose)
         sampler = TreeSampler(
             y.shape[0],
@@ -317,8 +325,7 @@ class Booster:
             self.linear_terms_ = LinearTerms()
             eval_codes = [lines.codes(Xe) for _, Xe, *_ in evals]
         for it in range(n_rounds):
-            grad, hess = self.objective.grad_hess(y, F)
-            grad, hess = weight_grad_hess(grad, hess, w)
+            grad, hess = self.objective.weighted_grad_hess(y, F, w)
             sampled_rows = sampler.rows(it)
             sampled_features = sampler.features()
             self.sampled_row_counts_.append(sampled_rows.shape[0])
@@ -354,13 +361,13 @@ class Booster:
 
             if evals and eval_metric is not None:
                 with timed(profiler, "eval"):
-                    for name, Xe, ye, Ze, Fe in evals:
+                    for name, Xe, (ye, *we), Ze, Fe in evals:
                         Fe += p.learning_rate * leaf_values.predict(tree.apply(Xe), Ze)
                         # eval_set y is on the raw scale; un-standardize the
                         # std-space score before the metric (identity by default).
                         pred = self.objective.transform(self.target_loc_ + self.target_scale_ * Fe)
                         self.evals_result_[name][eval_metric.name].append(
-                            eval_metric(ye, pred)
+                            eval_metric(ye, pred, *we)
                         )
                 logger.log_round(it + 1, self.evals_result_)
                 if p.early_stopping_rounds is not None:
@@ -380,6 +387,10 @@ class Booster:
                             )
                             break
         return self
+
+    def _first_scores(self, dataset: RepLeafDataset) -> np.ndarray:
+        scores = np.full(dataset.n_rows, self.init_score_, dtype=np.float64)
+        return scores if dataset.start is None else scores + dataset.start
 
     # ------------------------------------------------------------------ #
     # Prediction
@@ -422,7 +433,7 @@ class Booster:
                 f"importance_type must be 'gain' or 'split', got {importance_type!r}"
             )
         importance = np.zeros(n_features, dtype=np.float64)
-        n_trees = self.best_iteration_ or self.n_trees
+        n_trees = self.n_trees if self.best_iteration_ is None else self.best_iteration_
         for tree in self.trees_[:n_trees]:
             tree.add_importance(importance, importance_type)
         return importance

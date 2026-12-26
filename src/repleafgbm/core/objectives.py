@@ -18,6 +18,8 @@ class BaseObjective(ABC):
     """Abstract objective: maps raw scores to gradients/Hessians/predictions."""
 
     name: str = "base"
+    #: The target holds signed times (minus = censored), as RepLeafSurvival makes them.
+    censored: bool = False
 
     @abstractmethod
     def init_score(self, y: np.ndarray, weight: np.ndarray | None = None) -> float:
@@ -31,6 +33,14 @@ class BaseObjective(ABC):
     @abstractmethod
     def grad_hess(self, y: np.ndarray, raw_pred: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Per-row gradient and Hessian of the loss w.r.t. raw_pred."""
+
+    def weighted_grad_hess(
+        self, y: np.ndarray, raw_pred: np.ndarray, weight: np.ndarray | None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Gradient and Hessian of the weighted loss. A loss that couples rows overrides
+        this, because there a weight does more than scale its own row."""
+        grad, hess = self.grad_hess(y, raw_pred)
+        return (grad, hess) if weight is None else (grad * weight, hess * weight)
 
     @abstractmethod
     def transform(self, raw_pred: np.ndarray) -> np.ndarray:

@@ -51,6 +51,10 @@ class RepLeafDataset:
         ...                             categorical_features=["cat1", "cat2"])
     """
 
+    #: Optional score per row that boosting starts from, on top of the objective's initial
+    #: score. Set by an estimator on its own view of the rows.
+    start: np.ndarray | None = None
+
     def __init__(
         self,
         X: Any,

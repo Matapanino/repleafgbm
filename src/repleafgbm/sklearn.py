@@ -21,7 +21,7 @@ from sklearn.utils.validation import column_or_1d
 
 from repleafgbm.core.booster import Booster, BoosterParams
 from repleafgbm.core.leaf_models import BaseLeafModel, make_leaf_model
-from repleafgbm.core.metrics import BaseMetric, get_metric, make_metric
+from repleafgbm.core.metrics import BaseMetric, check_metric_target, get_metric, make_metric
 from repleafgbm.core.objectives import BaseObjective, get_objective
 from repleafgbm.core.profiling import PhaseProfiler, profiler_from_env, timed
 from repleafgbm.core.serialization import load_model_dir, save_model_dir
@@ -459,15 +459,20 @@ class BaseRepLeafModel(BaseEstimator):
             leaf_gate=self.leaf_gate,
             leaf_fit_precision=self.leaf_fit_precision,
         )
+        if self._censored:
+            w = dataset.sample_weight
+            leaf_model.small_hessians = 1.0 if w is None else float(w.mean())
+            leaf_model.log_steps = True
         self._validate_leaf_expert_options()
-        train = self._fit_leaf_encoder(dataset, leaf_model, profiler)
-
-        eval_sets = self._prepare_eval_sets(eval_set)
-
-        if self.early_stopping_rounds is not None and not eval_sets:
+        if self.early_stopping_rounds is not None and not eval_set:
             raise ValueError(
                 "early_stopping_rounds requires eval_set; pass eval_set=[...] to fit()"
             )
+        with timed(profiler, "linear_start"):
+            dataset.start = self._fit_start(dataset)
+        train = self._fit_leaf_encoder(dataset, leaf_model, profiler)
+
+        eval_sets = self._prepare_eval_sets(eval_set)
         if self.refit_factor is not None:
             self._check_weights_for_refit(source, sample_weight, eval_sets[0][1])
         params = BoosterParams(
@@ -507,6 +512,7 @@ class BaseRepLeafModel(BaseEstimator):
         )
         self.evals_result_ = self.booster_.evals_result_
         self.linear_leaf_fraction_ = self._linear_leaf_fraction()
+        self._after_boosting(train)
         if profiler is not None:
             #: Per-phase fit wall-clock seconds (only when profiling is enabled);
             #: ``_predict_raw`` adds a "predict" entry. Internal/benchmark aid.
@@ -518,6 +524,17 @@ class BaseRepLeafModel(BaseEstimator):
             del source, dataset, train, eval_sets
             self._refit(all_rows)
         return self
+
+    def _fit_start(self, dataset: RepLeafDataset) -> np.ndarray | None:
+        """Subclass hook: one score per training row that boosting starts from."""
+        return None
+
+    def _start_scores(self, dataset: RepLeafDataset) -> np.ndarray | None:
+        """Subclass hook: what :meth:`_fit_start` learned, for rows that are not trained on."""
+        return None
+
+    def _after_boosting(self, dataset: RepLeafDataset) -> None:
+        """Subclass hook: learn what prediction needs besides the trees."""
 
     def _validate_refit_factor(self) -> None:
         factor = self.refit_factor
@@ -547,7 +564,10 @@ class BaseRepLeafModel(BaseEstimator):
 
     def _refit(self, all_rows: RepLeafDataset) -> None:
         """Replace the early-stopped model by one trained on ``all_rows``."""
-        rounds = max(1, round(self.refit_factor * self.best_iteration_))
+        # 0 rounds stay 0: the first training found that trees do not help.
+        rounds = round(self.refit_factor * self.best_iteration_)
+        if self.best_iteration_ > 0:
+            rounds = max(1, rounds)
         best_score, evals_result = self.best_score_, self.evals_result_
         final = clone(self).set_params(
             n_estimators=rounds, early_stopping_rounds=None, refit_factor=None
@@ -576,7 +596,10 @@ class BaseRepLeafModel(BaseEstimator):
 
     @property
     def best_iteration_(self) -> int | None:
-        """Best number of trees found by early stopping (None if unused/unfitted)."""
+        """Best number of trees found by early stopping (None if unused/unfitted).
+
+        0 is possible with ``linear_start``, if no tree improved on the linear model.
+        """
         booster = getattr(self, "booster_", None)
         return None if booster is None else booster.best_iteration_
 
@@ -610,8 +633,19 @@ class BaseRepLeafModel(BaseEstimator):
         if objective is None:
             return get_objective(self._objective_name)
         if isinstance(objective, BaseObjective):
-            return copy.deepcopy(objective)
-        return get_objective(objective)
+            objective = copy.deepcopy(objective)
+        else:
+            objective = get_objective(objective)
+        if objective.censored and not self._censored:
+            raise ValueError(
+                f"objective {objective.name!r} is for censored times; use RepLeafSurvival"
+            )
+        if self._censored and not objective.censored:
+            raise ValueError(
+                f"objective {objective.name!r} does not know censored rows; "
+                f"{type(self).__name__} needs one that does, such as 'cox'"
+            )
+        return objective
 
     def _resolve_sample_weight(
         self, dataset: RepLeafDataset, sample_weight: Any | None
@@ -650,15 +684,15 @@ class BaseRepLeafModel(BaseEstimator):
         """Accept a metric name, BaseMetric instance, or plain callable."""
         metric = self.eval_metric
         if metric is None:
-            return get_metric(self._eval_metric_name)
-        if isinstance(metric, BaseMetric):
-            return metric
-        if callable(metric):
-            return make_metric(metric)
-        return get_metric(metric)
+            metric = self._eval_metric_name
+        if not isinstance(metric, BaseMetric):
+            metric = make_metric(metric) if callable(metric) else get_metric(metric)
+        return check_metric_target(metric, self._censored)
 
     #: Regression supports 2-D multi-output targets; the classifier does not.
     _multi_output: bool = True
+    #: Whether the target holds signed, possibly censored times (RepLeafSurvival).
+    _censored: bool = False
 
     @staticmethod
     def _is_dataframe(X: Any) -> bool:
@@ -721,6 +755,11 @@ class BaseRepLeafModel(BaseEstimator):
         eval_sets = []
         for i, item in enumerate(eval_set or []):
             ds = self._prepare_target(self._eval_dataset(item, i), is_train=False)
+            start = self._start_scores(ds)
+            if start is not None:
+                ds.get_raw_features()  # materialize once; the view shares it
+                ds = copy.copy(ds)
+                ds.start = start
             eval_sets.append((f"valid_{i}", ds))
         return eval_sets
 
@@ -1042,8 +1081,14 @@ class BaseRepLeafModel(BaseEstimator):
         f0 = np.full(
             dataset.n_rows, objective.init_score(dataset.y, weight=sample_weight)
         )
-        grad0, _ = objective.grad_hess(dataset.y, f0)
-        return -grad0
+        if dataset.start is not None:
+            f0 = f0 + dataset.start
+        if not objective.censored or sample_weight is None:
+            return -objective.grad_hess(dataset.y, f0)[0]
+        # Here weights shape the risk sets, so they cannot be left out. Encoders weigh
+        # the rows themselves; the row's own weight is taken out again.
+        grad0, _ = objective.weighted_grad_hess(dataset.y, f0, sample_weight)
+        return -grad0 / np.where(sample_weight > 0, sample_weight, 1.0)
 
     # ------------------------------------------------------------------ #
     # Prediction
@@ -1080,10 +1125,13 @@ class BaseRepLeafModel(BaseEstimator):
         X_raw = dataset.get_raw_features()
         Z = dataset.get_embeddings(self.encoder_) if self.encoder_ is not None else None
         profiler = profiler_from_env()
-        if profiler is None:
-            return self.booster_.predict_raw(X_raw, Z)
-        with profiler.phase("predict"):
+        with timed(profiler, "predict"):
             out = self.booster_.predict_raw(X_raw, Z)
+            start = self._start_scores(dataset)
+            if start is not None:
+                out = out + start
+        if profiler is None:
+            return out
         # Merge into any fit-time phases so a profiled fit+predict reports both.
         self.phase_seconds_ = {**getattr(self, "phase_seconds_", {}), **profiler.as_dict()}
         return out
@@ -1152,13 +1200,13 @@ class BaseRepLeafModel(BaseEstimator):
         n_classes = getattr(booster, "n_classes", None)
         if n_classes is not None:  # multiclass: best_iteration_ counts rounds
             n_rounds = n_trees // n_classes
-            used_rounds = booster.best_iteration_ or n_rounds
+            used_rounds = n_rounds if booster.best_iteration_ is None else booster.best_iteration_
             used = (
                 f"trees: {n_trees} grown ({n_rounds} rounds x {n_classes} "
                 f"classes), {used_rounds * n_classes} used for prediction"
             )
         else:
-            n_used = booster.best_iteration_ or n_trees
+            n_used = n_trees if booster.best_iteration_ is None else booster.best_iteration_
             used = f"trees: {n_trees} grown, {n_used} used for prediction"
         if booster.best_iteration_ is not None:
             used += f" (early stopping, best_score={booster.best_score_:.6g})"

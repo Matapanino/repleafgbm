@@ -7,6 +7,14 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+### Added
+
+- `RepLeafSurvival` (experimental): right-censored times with Cox's partial likelihood
+  (Efron's treatment of ties, weights inside the risk sets), the metrics `cox_deviance` and
+  `concordance`, and survival curves. Boosting starts from a linear Cox model
+  (`linear_start=False` turns this off). See [docs/survival.md](docs/survival.md) and
+  [ADR 0018](docs/adr/0018-censored-times.md).
+
 ### Changed
 
 - The Rust backend now has kernels for the split search of `grow_policy="symmetric"` and

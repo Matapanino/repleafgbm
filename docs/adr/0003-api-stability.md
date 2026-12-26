@@ -58,6 +58,8 @@ at 1.0.0.
 
 ### Not covered (may change in any release)
 
+- `RepLeafSurvival`, although exported, with the objective name `cox` and the metric names
+  `cox_deviance` and `concordance` (ADR 0018).
 - The experimental `split_pairs` and `split_pair_keep` parameters (ADR 0014) and
   `grow_policy="oblivious"` (ADR 0015).
 - The experimental `level_cat_subsets` parameter (ADR 0016) and `linear_steps`

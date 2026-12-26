@@ -1,0 +1,95 @@
+# ADR 0018: Right-censored times (`RepLeafSurvival`)
+
+**Status:** Proposed (2026-12-25). Experimental: not SemVer-gated until the defaults are
+settled by the experiments named under "Open".
+
+## Context
+
+Survival data say for every row when it was last seen and whether the event happened then.
+A row that left without the event is *censored*: its time is a lower bound. Leaving such rows
+out, or treating their times as event times, biases every model. The regressor could do
+neither better, so the library needs a loss, metrics, an estimator, and a rule for the target.
+
+## Decision
+
+- **One signed number per row inside the library**: the time of an event, minus the time of a
+  censored row (the form of XGBoost and CatBoost). It fits the one-dimensional target that
+  datasets, sampling, `refit_factor`, and saving already handle. Times must be positive,
+  because zero has no sign.
+- **The estimator is strict at the door.** `RepLeafSurvival.fit` also takes a DataFrame or a
+  structured array with one bool and one numeric column. It refuses what could be read in two
+  ways: two numeric columns, flags without times, dates and durations, unsigned integers without
+  flags, a flag called "censored". Structured arrays may call it "cens" or "censor", because
+  scikit-survival does so for the event. `sample_weight` can be given by name only, because
+  `fit(X, time, event)` would otherwise drop the censored rows without a word.
+- **Loss: Cox's partial likelihood with Efron's correction for ties** (`objective="cox"`).
+  Case weights count inside the risk sets, not only as factors of the gradient. That is what
+  `BaseObjective.weighted_grad_hess` is for: other losses keep the old rule, factor times
+  gradient.
+- **The Hessian is the expected number of events of a row, `E_i`**, not the diagonal of the
+  true one as in XGBoost. The loss is not a sum over rows; with `E_i` it is bounded by one that
+  is. In a constant leaf the bound has its minimum at `log(O / E)`, observed over expected
+  events, so a leaf never raises the loss ([math](../math.md)). On 30 public tables the usual
+  Newton step was 0.14% worse in the integrated Brier score (95% interval 0.02 to 0.26).
+- **Defaults differ from the other estimators**: constant leaves, 8 of them, at least 10 rows
+  each, learning rate 0.05, 80% of the rows and columns per tree, `min_data_per_group=20`. These are
+  the settings of those runs. Linear leaves were 0.15% worse, 16 leaves 0.43% worse. 4 leaves
+  were 0.39% better, but this was measured without a linear start; see "Open". `RepLeafSurvival` has
+  a constructor of its own for this, without `objective`, `class_weight`, and `label_smoothing`.
+- **All risk sums are kept in logarithms.** Scores can be any distance apart, and rows that
+  remain after a high score has left are still compared with each other.
+- **Leaves with next to no Hessian.** Rows that leave early have a Hessian near 0. A linear leaf
+  did not shrink its level, so a leaf of such rows moved by hundreds.
+  `EmbeddedLinearLeafModel.small_hessians` shrinks the level as in a constant leaf
+  ([math](../math.md)). It is on for censored times only; other losses are unchanged bit for bit.
+- **Metrics name what they need.** `BaseMetric.censored` and `BaseMetric.weighted` say whether a
+  metric reads signed times and row weights. A built-in metric of the wrong kind is refused;
+  metrics written by users are trusted. "cox_deviance" is the default for early stopping:
+  "concordance" sees only the order and is noisy with few events.
+- **Boosting starts from a linear Cox model** (`linear_start`, on by default). On 30 public
+  tables (206 repeats of three folds) it lowered the integrated Brier score by 1.33% (95%
+  interval 0.77 to 2.01, median 0.77) and raised Harrell's C by 0.9 points against the same
+  boosting without it, and it beat the linear model alone. With fewer than 500 events in the
+  table, about 250 for training (13 tables), the gains were 2.3% and 1.6 points, but there the
+  trees added nothing to the linear model. On the other 17 tables the gain was 0.57%, which
+  missed the bar set for that group. This was measured with a prototype that has the same loss,
+  leaves and tree settings, always with early stopping; a run of this estimator on new splits is
+  under way. Design choices that have not been tested one by one:
+  - Training rows start from the score of a model that did not see them (five folds). Scores
+    fitted to the rows themselves look too good, and the trees would correct too little.
+  - The penalty is chosen by the same folds; no `eval_set` is needed.
+  - Early stopping may keep no tree at all (`best_iteration_ == 0`), because the start is a model
+    of its own.
+  - "No effect" is a candidate for the penalty; copies of a row share a fold; a few values that
+    lie absurdly far out are pulled in before a column is standardized; events set the unit of
+    the weights; tables of more than a million cells choose the penalty on a sample.
+- **Curves** use Breslow's baseline with the same treatment of ties, estimated from the
+  training rows with the scores the trees saw, and the rounds that prediction uses. Times after
+  the end of the follow-up give NaN, not a flat line.
+
+## Consequences
+
+- Times without flags are accepted with a warning, because a table without censoring is rare and a
+  forgotten flag is not.
+- A `fit` that fails leaves the earlier model as it was. New trees with the baseline of an earlier
+  fit would give wrong curves without an error.
+- The regressor refuses `objective="cox"`; `RepLeafSurvival` has no other loss.
+- XGBoost's Cox gradient depends on the order of tied rows (seen in our cross-check with ties);
+  without ties the two agree.
+- Not covered: left truncation, intervals, competing risks, rows that change over time.
+
+- Other libraries can be given such a start by hand (`base_margin` in XGBoost). The gain is that
+  of the linear part, not of better trees.
+- The linear part takes about 1 s for 10,000 rows and 30 columns, and 7 s for 100,000 and 50 (one
+  thread of a laptop).
+
+## Open
+
+- Linear leaves are refused. They did not help on the 30 tables, and in a leaf where next to no
+  events were expected their slopes have no bound (scores of 170 in a test). They may return with
+  such a bound if a run with stronger shrinkage of the slopes, already queued, speaks for them.
+- Without an `eval_set` all trees are kept, although small tables would be better off without
+  them. A gate that adds trees only if they predict rows held out by cross-fitting is planned.
+- The number of leaves together with a linear start, losses beyond Cox, and a correction of the
+  curves are being compared on the same 30 public tables; 10 more are kept back for one final
+  check.
