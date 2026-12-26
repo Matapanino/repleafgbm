@@ -188,17 +188,20 @@ The repair of the curves needs rows that the model did not learn from. After a r
 
 **What is done then, decided now.**
 
-1. *`cv_refit` beats `start` and `ridge_all`, and is as good as `start_rotate`.* The library learns the rounds by cross-fitting when no validation rows are given, and trains one model on all rows.
-   Nothing new is built if the simpler `refit` does it: it beats `start` and is as good as both `cv_refit` and `start_rotate`. Then `refit_factor=1` becomes the advice for survival.
-   If `cv_refit_mean` is as good as `cv_refit`, still the pooled rule, because it is the one that can say "no trees".
-2. *`cv_refit` beats both, but is not shown to be as good as `start_rotate`.*
-   a. `start_rotate` beats `cv_refit`, or `cv_refit_four` does: averaging is part of the gain. The library gets the mean of the fold models, or four models on all rows if `cv_refit_four` beats `start_rotate`.
-   b. Neither does: undecided, and reported so. The library gets the one model, because it is simpler and predicts four times faster.
-3. *`cv_refit` does not beat `start`.* The library gets the mean of the fold models if `start_rotate` beats `start` again. If it does not, sv2 is not confirmed and nothing is built.
-4. *`cv_two_heads` beats `cv_refit` over all tables and is not worse with 500 events or more.* The second score goes on to the library. Otherwise it is given up, also if `start_two_heads` beats `start`.
-5. *`cv_leaves4` beats `cv_refit`.* The default of the survival estimator becomes 4 leaves.
-6. *`cv_refit_placebo` passes against `cv_refit`.* They are two draws of one method, so chance is as large as what is looked for. Then everything above that is asked of `cv_refit` is asked of both draws, and an arm that must beat `cv_refit` must beat both.
-7. *`cv_refit` beats `start` but not `ridge_all`.* The trees add nothing to a linear model that uses every row. Nothing is built for the trees, and the documentation says so.
+An arm is *good* if it beats both `start` and `ridge_all`: better than today, and better than a linear model that uses every row. Nothing that is not good is built.
+
+1. *`cv_refit` is good and as good as `start_rotate`.* **One model**: the library learns the rounds by cross-fitting when no validation rows are given, and trains one model on all rows.
+2. *Both are good, but `cv_refit` is not shown to be as good.*
+   a. `cv_refit_four` beats `cv_refit` and `start_rotate`: **four models on all rows**.
+   b. Otherwise, `start_rotate` beats `cv_refit`: **the mean of the fold models**.
+   c. Neither: undecided, and reported so. **One model**, because it is simpler and predicts four times faster.
+3. *Only one of the two is good.* That one: **one model**, or **the mean of the fold models**.
+4. *Neither is good.* Nothing is built. If `start_rotate` does not even beat `start`, sv2 is not confirmed; otherwise the trees add nothing to a linear model on every row, and the documentation says so.
+5. *Where the answer is one model*: nothing new is built if the simpler `refit` is good and as good as both `cv_refit` and `start_rotate`. Then `refit_factor=1` becomes the advice for survival.
+   If `cv_refit_mean` beats `cv_refit`, the rule for the rounds is looked at again before anything is built; if it is only as good, the pooled rule stays, because it can say "no trees".
+6. *The second score*: `cv_two_heads` is good, beats `cv_refit` over all tables and is not worse with 500 events or more. It goes on to the library. Otherwise it is given up, also if `start_two_heads` beats `start`.
+7. *Smaller trees*: `cv_leaves4` is good and beats `cv_refit`. The default of the survival estimator becomes 4 leaves. 6 and 7 hold whatever 1 to 4 say, because they ask for a good arm themselves.
+8. *Chance*: `cv_refit` and `cv_refit_placebo` are two draws of one method. If either beats the other, chance is as large as what is looked for. Then everything above that is asked of `cv_refit`, or against it, is asked of both draws.
 
 **Not claimed from sv3**: anything about rivals. **What would change my mind**: a `cv_refit` that is as good as `start_rotate` on average but worse than `start` by more than 2 in dI on some table; then the way the curves are repaired after a refit is looked at first.
 
@@ -210,3 +213,9 @@ The repair of the curves needs rows that the model did not learn from. After a r
 - *Known limits*: the repeats are new, the 30 tables are not, and 4 leaves were chosen on them; only the ten tables kept back can confirm anything. About 4% of useless arms "beat" their reference, because two scores are looked at.
   After a refit the repair is a little less exact: it costs `cv_refit` about 0.07 dI against `start_rotate`, 0.19 against `ridge_all`, and `refit` 0.15 to 0.5 (made-up tables). The bias is against the refits; dC is free of it and is read beside dI.
   The placebos keep the folds of the linear model, so they show a little less than the full noise.
+
+*Changed again 2026-12-26 18:13, after a second independent review, before the run was sent; the code that runs did not change.* The numbers of the branches above are new.
+
+- "The trees add nothing" looked at `cv_refit` alone, although `start_rotate` could beat the linear model. "Averaging is part of the gain" could follow from `cv_refit_four` beating `cv_refit`, which sv2 makes almost certain beforehand (five copies beat one).
+  The mean of the fold models could be recommended although a linear model on every row was as good. All three came from asking different things of the two candidates; now both must be *good*.
+- The rule about chance looked in one direction only: a lucky `cv_refit` went unnoticed.

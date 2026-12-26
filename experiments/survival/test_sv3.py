@@ -156,37 +156,79 @@ GOOD = dict(start_rotate=GAIN, cv_refit=GAIN, cv_refit_mean=GAIN, cv_refit_place
 
 
 @pytest.mark.parametrize("change, first", [
-    ({}, "1: one model on all rows; the library"),
-    (dict(refit=GAIN), "1: one model on all rows; no new code"),
-    (dict(refit=(-0.57, 0.4), start_rotate=(-0.83, 0.4)), "1: one model on all rows; the library"),  # near its neighbour, but not near the best
-    (dict(start_rotate=(-1.5, 0.9)), "2a: averaging is part of the gain; the library gets the mean"),
-    (dict(start_rotate=(-1.2, 0.7), cv_refit_four=(-1.6, 1.0)), "2a: averaging is part of the gain; four models"),
-    (dict(cv_refit=(0, 0)), "3: the library gets the mean"),
-    (dict(cv_refit=(0, 0), start_rotate=(0, 0)), "3: sv2 is not confirmed"),
-    (dict(ridge_all=GAIN), "7: "),
+    ({}, "1: one model"),
+    (dict(start_rotate=(-1.5, 0.9)), "2b: the mean"),
+    (dict(start_rotate=(-1.2, 0.7), cv_refit_four=(-1.6, 1.0)), "2a: four models"),
+    (dict(cv_refit_four=(-1.6, 1.0)), "1: one model"),  # as good as the four fold models: the price of more copies is not paid
+    (dict(cv_refit=(0, 0), cv_refit_placebo=(0, 0)), "3: the mean"),
+    (dict(start_rotate=(-1.5, 0.9), ridge_all=GAIN), "3: the mean"),  # the trees do add something, but only the four models show it
+    (dict(start_rotate=(0, 0)), "1: one model"),
+    (dict(cv_refit=(0, 0), cv_refit_placebo=(0, 0), start_rotate=(0, 0)), "4: nothing is built: sv2"),
+    (dict(ridge_all=GAIN), "4: nothing is built: the trees"),
+    (dict(cv_refit=(0, 0), cv_refit_placebo=(0, 0), ridge_all=GAIN), "4: nothing is built: the trees"),
     (dict(cv_refit_placebo=(-1.4, 0.8)), "1: one model"),  # the better draw does not hurt
-    (dict(cv_refit=(0, 0), cv_refit_placebo=(-1.4, 0.8)), "3: "),  # the worse one counts
+    (dict(cv_refit_placebo=(0, 0)), "3: the mean"),  # a lucky first draw does not decide
+    (dict(cv_refit=(0, 0)), "3: the mean"),
 ])
 def test_the_verdict_takes_the_branch_that_was_written_down(change, first):
     said = V.decide(V.read(made_up({**GOOD, **change})))[0]
     assert said.startswith(first), said
 
 
+def test_the_simpler_refit_must_be_near_both():
+    said = lambda **k: V.decide(V.read(made_up({**GOOD, **k})))[1]  # noqa: E731
+    assert "refit_factor=1" in said(refit=GAIN) and "cross-fitting" in said()
+    assert "cross-fitting" in said(refit=(-0.57, 0.4), start_rotate=(-0.83, 0.4))  # near its neighbour, but not near the best
+    assert "look at the rule" in said(cv_refit_mean=(-1.0, 0.6)) and "look at the rule" not in said()
+
+
 def test_two_equal_methods_whose_difference_is_noisy_end_undecided_not_as_a_gain_from_averaging():
     import pandas as pd
 
-    d = made_up(GOOD)
-    r = np.random.default_rng(1)
-    noise = pd.Series(r.normal(size=30) * 0.9, index=[f"t{i}" for i in range(30)])
+    d = made_up({**GOOD, "cv_refit_four": (-0.8, 0.47)})  # copies always help a little, as in sv2
+    noise = pd.Series(np.random.default_rng(1).normal(size=30) * 0.9, index=[f"t{i}" for i in range(30)])
     noise -= noise.mean() - 0.05
     rows = d.arm.isin(["start_rotate"])
     d.loc[rows, "ibs"] *= np.exp(-d.table[rows].map(noise) / 100)
-    said = V.decide(V.read(d))[0]
-    assert said.startswith("2b: undecided"), said
+    d.loc[rows, "c"] += 0.6 * d.table[rows].map(noise) / 100
+    table = V.read(d)
+    assert table.loc[("cv_refit_four", "cv_refit", "all"), "beats"] and V.decide(table)[0] == "2c: one model on all rows (undecided)", V.decide(table)
 
 
 def test_the_other_branches():
-    said = V.decide(V.read(made_up({**GOOD, "cv_two_heads": (-1.2, 0.6), "cv_leaves4": (-1.2, 0.6)})))
-    assert "goes on" in said[1] and "4 leaves become" in said[2] and "does not pass" in said[3]
-    said = V.decide(V.read(made_up({**GOOD, "cv_refit_placebo": (-1.4, 0.8), "cv_two_heads": (-1.2, 0.6)})))
-    assert "given up" in said[1] and "8 leaves" in said[2] and "both draws" in said[3]
+    better = (-1.2, 0.6)
+    said = "\n".join(V.decide(V.read(made_up({**GOOD, "cv_two_heads": better, "cv_leaves4": better}))))
+    assert "goes on" in said and "4 leaves become" in said and "chance is small" in said
+    said = "\n".join(V.decide(V.read(made_up({**GOOD, "cv_refit_placebo": (-1.4, 0.8), "cv_two_heads": better}))))
+    assert "given up" in said and "8 leaves" in said and "both draws" in said
+    said = "\n".join(V.decide(V.read(made_up({**GOOD, "ridge_all": better, "cv_two_heads": better, "cv_leaves4": better}))))
+    assert "nothing is built" in said and "given up" in said and "8 leaves" in said  # no better than the linear model
+
+
+def test_nothing_is_recommended_that_the_rules_forbid_whatever_the_table_says():
+    import pandas as pd
+
+    index = pd.MultiIndex.from_tuples([(*pair, group) for pair in V.PAIRS for group in ("all", ">=500")])
+    r, seen = np.random.default_rng(0), {}
+    for _ in range(6000):
+        t = pd.DataFrame(r.random((len(index), 3)) < r.choice([0.3, 0.6, 0.85]), index=index, columns=["beats", "near", "worse"])
+        said = V.decide(t)
+        ask = lambda a, b, what="beats": bool(t.loc[(a, b, "all"), what])  # noqa: E731
+        good = lambda a: ask(a, "start") and ask(a, "ridge_all")  # noqa: E731
+        first, rest = said[0], "\n".join(said[1:])
+        seen[first[:2]] = seen.get(first[:2], 0) + 1
+        lucky = ask(V.DRAW, V.CV) or ask(V.CV, V.DRAW)
+        both = [V.CV, V.DRAW] if lucky else [V.CV]
+        if "one model" in first:
+            assert all(map(good, both)) and ("cross-fitting" in rest or good("refit") and ask("refit", "start_rotate", "near"))
+        if "mean of the fold" in first:
+            assert good("start_rotate") and not (all(map(good, both)) and all(ask(a, "start_rotate", "near") for a in both))
+            assert not all(map(good, both)) or all(ask("start_rotate", a) for a in both)
+        if "four models" in first:
+            assert all(ask("cv_refit_four", a) for a in [*both, "start_rotate"]) and good("start_rotate")
+        if "nothing is built" in first:
+            assert not good("start_rotate") and not all(map(good, both))
+        for arm, words in (("cv_two_heads", "goes on"), ("cv_leaves4", "4 leaves become")):
+            assert (words not in rest) or good(arm) and all(ask(arm, a) for a in both)
+        assert ("both draws" in rest) == lucky
+    assert {"1:", "2a", "2b", "2c", "3:", "4:"} <= set(seen) and min(seen.values()) > 5, seen
