@@ -1,4 +1,4 @@
-"""Read the second final comparison, once, by the rule written in LOG.md before launch: ``python3 verdict_final2.py dev3.json final2_*.jsonl``"""
+"""Read the second final comparison, once, by the rule written in LOG.md before launch: ``python3 verdict_final2.py dev3_final.json final2_*.jsonl``"""
 import json
 import sys
 
@@ -32,6 +32,9 @@ def read(tables, d):
     have = set(d[[*K, "arm"]].itertuples(index=False, name=None))
     if want != have or len(d) != len(want):
         raise ValueError(f"{len(want - have)} results missing, {len(have - want)} not planned, {len(d) - len(have)} double")
+    g = d.groupby(K).guess
+    if not np.allclose(g.max(), g.min(), rtol=1e-9):
+        raise ValueError("the two sides were not tested on the same rows")
     return info, np.log(d.assign(loss=d.test + FLOOR * d.guess).pivot(index=K, columns="arm", values="loss"))
 
 

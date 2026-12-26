@@ -1376,3 +1376,13 @@ The first comparison (50 tables, one setting of ours) showed no difference: -0.9
 It is read apart and changes nothing above. Its setting is frozen here, because CatBoost's numbers will be known by then.
 
 `arms_final2.py`, `verdict_final2.py`, `test_verdict_final2.py`.
+
+*Changed 2026-12-26 19:21: the tables exist, nothing has been fitted on them.*
+
+- The builder gave 98 tables of the planned 100 (two cells ran out of reserves), without errors, doubles, or names of earlier tables. It left out 19 because they seemed to share rows with an earlier table.
+  Some of these are surely false alarms: small whole numbers agree by chance (`sick` with `houses`). The rule was fixed before and errs on the safe side, so it stands.
+- **Eight tables are too large and leave, one reserve comes in: 91 tables** (`dev3_final.json`, by `narrow_dev3.py`). The limit is the largest table of the first comparison, 1.7 million training values (rows x columns x classes).
+  A cell that needs more than 12 hours never ends, and the verdict refuses a run with gaps. The slowest table before took 3.7 hours per million, so the limit means about 6. The choice used sizes only.
+  This narrows the claim: "up to 10000 training rows *and 1.7 million training values*". It also lowers the chances given above a little.
+- The two sides run in kernels of their own (`arms_final2_ours.py`, `arms_final2_cat.py`; they share no fit): one for ours, three for CatBoost. The verdict now also refuses to read if the two sides were not tested on the same rows.
+- One vote per table, the arms, the rule, and what follows from it are as before.

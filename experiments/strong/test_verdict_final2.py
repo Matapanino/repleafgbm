@@ -39,6 +39,13 @@ def test_the_arms_are_those_the_verdict_reads():
     assert arms[V.RIVAL]["n"] == 20 and arms[V.RIVAL]["then"] == "half refit" and arms["C_best"]["space"] == arms[V.RIVAL]["space"]
 
 
+def test_the_two_sides_together_are_all_arms():
+    import arms_final2_cat as C
+    import arms_final2_ours as O
+
+    assert sorted(a[0] for a in O.ARMS + C.ARMS) == sorted(a[0] for a in F.ARMS) and [a[0] for a in O.ARMS] == [V.OURS, "E_slow_refit"]
+
+
 @pytest.mark.parametrize("how, words", [
     (dict(gain=-0.05), ("beats", "| clearly")), (dict(gain=-0.02), ("beats", "not clearly")), (dict(gain=0.0), ("no difference shown",)), (dict(gain=0.03), ("no difference shown",)),
     (dict(gain=0.0, one=-3.0), ("no difference shown",)),  # one table does not make a win
@@ -53,6 +60,16 @@ def test_a_win_needs_every_condition(tmp_path, monkeypatch, capsys, how, words):
 def test_an_incomplete_run_is_not_read(tmp_path, monkeypatch, how):
     monkeypatch.setattr(sys, "argv", ["verdict", *records(tmp_path, -0.05, **how)])
     with pytest.raises(SystemExit, match="not read"):
+        V.main()
+
+
+def test_sides_tested_on_other_rows_are_not_read(tmp_path, monkeypatch):
+    table, rows = records(tmp_path, -0.05)
+    lines = [json.loads(x) for x in open(rows)]
+    lines[0]["guess"] = 2.001
+    open(rows, "w").write("\n".join(map(json.dumps, lines)))
+    monkeypatch.setattr(sys, "argv", ["verdict", table, rows])
+    with pytest.raises(SystemExit, match="same rows"):
         V.main()
 
 
