@@ -1308,3 +1308,16 @@ The final comparison set one setting of ours against the best of 20 of CatBoost'
 - Only described: the first four; both against the best of 20 CatBoost on splits 3 and 4. These tables flatter us (-3.0 for the recipe here, -0.9 in the final comparison), so no win is claimed from them.
 - Checks: `E_slow_refit` and `P_base` repeat u1 cell by cell. Read once, complete, by `verdict_pk1.py`.
 - *My expectation*: -1.5 to -2 in the mean, median near -0.4.
+
+## A third table set is planned, not yet built. 2026-12-26 11:22, before any fit on it
+
+For a new final comparison, if pk1 makes one worth its price. `dev3_plan.json`: 100 tables (40 regression, 40 two classes, 20 several classes; 37 with more than half of the columns categorical,
+16 of them with a column of more than 250 levels) and 24 reserves, two in each of the 12 cells. `data_dev3.py --bundle` writes the one file a private kernel needs; both earlier data kernels must be its inputs.
+
+- *Who*: written by codex (gpt-6.3-astra) under an order that forbade looking at any result; reviewed and changed here. No name, id or origin is shared with the first two sets.
+- *Rules added at the review, before any result*: at least 4 predictors; in regression at most 0.6 of the target's variance in 1% of the rows (the measured tables of the second set reach 0.59);
+  no table a company released to advertise its own data. They replaced 10 of the 100.
+- *Checked here*: all 124 tables rebuilt from the originals, no failure, every count equal to the plan; the kept and dropped columns of every table read for leaks, none found.
+- *Not checked*: rows shared with the 143 earlier tables. Those files exist only on Kaggle; the build tests it there and puts a reserve in the place of a table that fails. The test draws random numbers,
+  so a borderline pair can change with the tables around it. That is accepted: a replacement is made before any fit.
+- *Known weak points*: several tables have repeated subjects (Parkinson, mice), some targets are reconstructions (age from a questionnaire), and some hold little signal. Both sides meet the same tables.
