@@ -23,8 +23,10 @@ from repleafgbm.backends import make_split_backend
 from repleafgbm.backends.base import BaseSplitBackend
 from repleafgbm.core.booster import BoosterParams, weight_grad_hess
 from repleafgbm.core.leaf_models import BaseLeafModel, LeafValues
+from repleafgbm.core.linear_terms import check_linear_steps
 from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.objectives import MulticlassSoftmax
+from repleafgbm.core.pair_growth import with_split_pairs
 from repleafgbm.core.prediction import predict_raw_multiclass
 from repleafgbm.core.profiling import PhaseProfiler, timed
 from repleafgbm.core.sampling import TreeSampler, row_fingerprint
@@ -102,6 +104,7 @@ class MulticlassBooster:
             Z = None
 
         p = self.params
+        check_linear_steps(p.linear_steps, supported=False)
         if p.early_stopping_rounds is not None and not eval_sets:
             raise ValueError(
                 "early_stopping_rounds requires at least one eval_set to monitor"
@@ -116,6 +119,7 @@ class MulticlassBooster:
             cat_smooth=p.cat_smooth,
             min_data_per_group=p.min_data_per_group,
             max_cat_threshold=p.max_cat_threshold,
+            level_cat_subsets=p.level_cat_subsets,
             profiler=profiler,
         )
         self.split_backend_ = splitter.backend
@@ -123,11 +127,15 @@ class MulticlassBooster:
         # is a fit-local; reset before returning).
         leaf_model.fit_backend = splitter.backend
         try:
-            grower = TreeGrower(
-                splitter,
-                num_leaves=p.num_leaves,
-                max_depth=p.max_depth,
-                grow_policy=p.grow_policy,
+            grower = with_split_pairs(
+                TreeGrower(
+                    splitter,
+                    num_leaves=p.num_leaves,
+                    max_depth=p.max_depth,
+                    grow_policy=p.grow_policy,
+                ),
+                dataset,
+                p,
             )
 
             n_classes = self.n_classes
@@ -263,7 +271,5 @@ class MulticlassBooster:
         importance = np.zeros(n_features, dtype=np.float64)
         n_rounds = self.best_iteration_ or self.n_rounds
         for tree in self.trees_[: n_rounds * self.n_classes]:
-            internal = tree.feature >= 0
-            weights = tree.gain[internal] if importance_type == "gain" else 1.0
-            np.add.at(importance, tree.feature[internal], weights)
+            tree.add_importance(importance, importance_type)
         return importance
