@@ -166,7 +166,7 @@ def fit_two_heads(p, X, cat, y, ntr, nva, seed):
         if rounds:
             b.fit(train, None, leaf)
             raw = b.predict_raw(RepLeafDataset(F, metadata=train.metadata).get_raw_features(), None) + offset
-        return raw, dict(rounds=rounds, valid=np.nan, curves=lambda rows, at: two_head_curves(y[:ntr], raw[:ntr], raw[rows], model, at))
+        return raw, dict(rounds=rounds, valid=np.nan, model=model)
     score = (lambda a, r: S.grouped_nll(a, model.curves(r, times), times)) if kind == "hitting" else (lambda a, r: boosted.loss(a, r) / (a > 0).sum())
     b.fit(train, None, leaf, eval_sets=[("valid_0", valid)], eval_metric=make_metric(score, "cox2"))
     if kind == "hitting":
@@ -518,7 +518,8 @@ def pooled_rounds(paths):
 def fit_refit(p, X, cat, y, ntr, nva, seed):
     """One model on every known row. ``folds`` models tell the number of rounds: 1 = the split all models share, 4 = every known row
     is held out once. ``rule``: "pool" as in ``pooled_rounds``, or "mean" of the best rounds. ``copies`` with other random numbers are averaged.
-    A held-out row keeps the score, and the curve, of the model that did not learn from it: the repair of the curves needs such rows."""
+    A held-out row keeps the score of the model that did not learn from it: the repair of the curves needs such rows. All curves share one
+    baseline, as in ``fit_rotate``: that of a part lacks the events of its own held-out rows, so four of them would disagree in the wrong direction."""
     family, q = p["member"]
     folds, n = p.get("folds", 4), ntr + nva
     fold = quarters(y[:n], seed + p.get("split", 0), folds) if folds > 1 else np.r_[np.full(ntr, -1), np.zeros(nva, int)]
@@ -539,17 +540,9 @@ def fit_refit(p, X, cat, y, ntr, nva, seed):
         mine = np.flatnonzero(held == k)
         raw[mine] = score[place[k, mine]] - score[place[k, :n]].mean(0)
     info = dict(rounds=rounds, valid=cox_deviance(y[ntr:n], raw[ntr:n] if raw.ndim == 1 else raw[ntr:n, 0]))
-    if "curves" in finals[0][1]:
+    if "model" in finals[0][1]:
         assert len(finals) == 1, "curves are not averaged"
-
-        def curves(rows, at):
-            rows = np.asarray(rows)
-            out, part = finals[0][1]["curves"](rows, at), np.r_[held, np.full(len(y) - n, -1)][rows]
-            for k in np.unique(part[part >= 0]):
-                out[part == k] = parts[k][1]["curves"](place[k, rows[part == k]], at)
-            return out
-
-        info["curves"] = curves
+        info["curves"] = lambda rows, at: two_head_curves(y[:n], raw[:n], raw[rows], finals[0][1]["model"], at)
     return raw, info
 
 

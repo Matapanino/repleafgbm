@@ -172,7 +172,7 @@ Same 30 development tables and scores; **new repeats** (numbers 10 and up), so n
 |---|---|
 | `start`, `start_placebo` | as before: three quarters of the known rows learn, one quarter chooses the rounds; the same with other random numbers |
 | `start_rotate` | as before: the mean of four such models, each with another quarter held out |
-| `refit` | rounds from the one split of `start`, then one model on all known rows (what `refit_factor=1` does in the library) |
+| `refit` | rounds from the one split of `start`, zero trees allowed; then one model on all known rows (what `refit_factor=1` does in the library) |
 | `cv_refit` | rounds where the mean held-out loss of the four models is lowest, zero trees allowed; then one model on all known rows |
 | `cv_refit_mean` | the same with the mean of the four best rounds |
 | `cv_refit_placebo` | `cv_refit` with other random numbers |
@@ -181,7 +181,7 @@ Same 30 development tables and scores; **new repeats** (numbers 10 and up), so n
 | `start_two_heads`, `cv_two_heads` | a second score per row for effects that change with time, on one split and on top of `cv_refit` |
 | `ridge`, `ridge_rotate`, `ridge_all` | the linear model on one split, rotated, and trained on all known rows with its penalty from cross-fitting (= `cv_refit` with zero trees) |
 
-The repair of the curves needs rows that the model did not learn from. After a refit there are none, so the known rows count with the score of the model that did not see them.
+The repair of the curves needs rows that the model did not learn from. After a refit there are none, so the known rows count with the score of the model that did not see them, under one common baseline.
 
 **Beats**: the rule of sv1 (one score better with p < 0.025, the other not worse; p < 0.005 inside one of the two groups of tables).
 **As good as**: the 95% bootstrap interval of the mean over the tables ends below +0.2 for dI and begins above -0.15 for dC. Both numbers are set by hand: about a third of what `start_rotate` gained in sv2.
@@ -189,11 +189,24 @@ The repair of the curves needs rows that the model did not learn from. After a r
 **What is done then, decided now.**
 
 1. *`cv_refit` beats `start` and `ridge_all`, and is as good as `start_rotate`.* The library learns the rounds by cross-fitting when no validation rows are given, and trains one model on all rows.
-   If `refit` is as good as `cv_refit`, nothing new is built: `refit_factor=1` becomes the advice for survival. If `cv_refit_mean` is as good as `cv_refit`, still the pooled rule, because it is the one that can say "no trees".
-2. *`cv_refit` beats `start` but is not as good as `start_rotate`.* Averaging is part of the gain. The library gets the mean of the fold models, unless `cv_refit_four` beats `start_rotate`.
-3. *`cv_refit` does not beat `start`.* The library gets the mean of the fold models if `start_rotate` beats `start` again on these new repeats. If it does not, sv2 is not confirmed and nothing is built.
+   Nothing new is built if the simpler `refit` does it: it beats `start` and is as good as both `cv_refit` and `start_rotate`. Then `refit_factor=1` becomes the advice for survival.
+   If `cv_refit_mean` is as good as `cv_refit`, still the pooled rule, because it is the one that can say "no trees".
+2. *`cv_refit` beats both, but is not shown to be as good as `start_rotate`.*
+   a. `start_rotate` beats `cv_refit`, or `cv_refit_four` does: averaging is part of the gain. The library gets the mean of the fold models, or four models on all rows if `cv_refit_four` beats `start_rotate`.
+   b. Neither does: undecided, and reported so. The library gets the one model, because it is simpler and predicts four times faster.
+3. *`cv_refit` does not beat `start`.* The library gets the mean of the fold models if `start_rotate` beats `start` again. If it does not, sv2 is not confirmed and nothing is built.
 4. *`cv_two_heads` beats `cv_refit` over all tables and is not worse with 500 events or more.* The second score goes on to the library. Otherwise it is given up, also if `start_two_heads` beats `start`.
 5. *`cv_leaves4` beats `cv_refit`.* The default of the survival estimator becomes 4 leaves.
-6. *`cv_refit_placebo` passes against `cv_refit`.* Then no arm is accepted that does not also beat the placebo.
+6. *`cv_refit_placebo` passes against `cv_refit`.* They are two draws of one method, so chance is as large as what is looked for. Then everything above that is asked of `cv_refit` is asked of both draws, and an arm that must beat `cv_refit` must beat both.
+7. *`cv_refit` beats `start` but not `ridge_all`.* The trees add nothing to a linear model that uses every row. Nothing is built for the trees, and the documentation says so.
 
 **Not claimed from sv3**: anything about rivals. **What would change my mind**: a `cv_refit` that is as good as `start_rotate` on average but worse than `start` by more than 2 in dI on some table; then the way the curves are repaired after a refit is looked at first.
+
+*Changed 2026-12-26 18:00, before the run was sent and before any result, after an independent review:*
+
+- `cv_two_heads` took the curve of a known row from the model of its own quarter, so the repair met four baselines. On made-up tables that cost up to 3.8 points of dI and would have decided branch 4. Now there is one baseline.
+- Branch 2 took "not shown to be as good" for "averaging is part of the gain". With two arms that are truly equal that happened in 21 of 60 simulated runs. It now needs a comparison that says so, and 2b names what is done otherwise.
+- `refit` had to be as good as `cv_refit` only; two small steps could add up to a real loss against `start_rotate`. Branch 7 had no rule. Rule 6 was not applied to branches 1 and 2.
+- *Known limits*: the repeats are new, the 30 tables are not, and 4 leaves were chosen on them; only the ten tables kept back can confirm anything. About 4% of useless arms "beat" their reference, because two scores are looked at.
+  After a refit the repair is a little less exact: it costs `cv_refit` about 0.07 dI against `start_rotate`, 0.19 against `ridge_all`, and `refit` 0.15 to 0.5 (made-up tables). The bias is against the refits; dC is free of it and is read beside dI.
+  The placebos keep the folds of the linear model, so they show a little less than the full noise.

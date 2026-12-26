@@ -6,7 +6,7 @@ ARMS = [
     ("start", "repleaf", START),
     ("start_placebo", "repleaf", OTHER),
     ("start_rotate", "rotate", dict(member=["repleaf", START])),
-    ("refit", "refit", dict(member=["repleaf", START], folds=1, rule="mean")),
+    ("refit", "refit", dict(member=["repleaf", START], folds=1)),
     ("cv_refit", "refit", dict(member=["repleaf", START])),
     ("cv_refit_mean", "refit", dict(member=["repleaf", START], rule="mean")),
     ("cv_refit_placebo", "refit", dict(member=["repleaf", OTHER], split=1000)),

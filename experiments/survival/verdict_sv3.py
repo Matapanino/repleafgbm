@@ -4,11 +4,13 @@ import sys
 import pandas as pd
 from verdict_sv1 import compare, load, passes, summary
 
+CV, DRAW = "cv_refit", "cv_refit_placebo"  # two draws of one method
 PAIRS = [  # (arm, reference)
-    ("start_placebo", "start"), ("start_rotate", "start"), ("start_rotate", "ridge_rotate"), ("refit", "start"), ("cv_refit", "start"), ("cv_refit", "ridge_all"), ("cv_refit", "start_rotate"),
-    ("refit", "cv_refit"), ("cv_refit", "refit"), ("cv_refit_mean", "cv_refit"), ("cv_refit", "cv_refit_mean"), ("cv_refit_placebo", "cv_refit"), ("cv_refit_four", "start_rotate"),
-    ("cv_refit_four", "cv_refit"), ("cv_leaves4", "cv_refit"), ("cv_leaves4", "cv_refit_placebo"), ("start_two_heads", "start"), ("cv_two_heads", "cv_refit"), ("cv_two_heads", "cv_refit_placebo"),
-    ("ridge_all", "ridge"), ("ridge_all", "ridge_rotate"), ("start", "ridge"),
+    ("start_placebo", "start"), ("start_rotate", "start"), ("start_rotate", "ridge_rotate"), ("start", "ridge"), ("ridge_all", "ridge"), ("ridge_all", "ridge_rotate"),
+    (CV, "start"), (CV, "ridge_all"), (CV, "start_rotate"), (DRAW, CV), (DRAW, "start"), (DRAW, "ridge_all"), (DRAW, "start_rotate"), ("start_rotate", CV), ("start_rotate", DRAW),
+    ("refit", "start"), ("refit", CV), ("refit", DRAW), ("refit", "start_rotate"), (CV, "refit"), ("cv_refit_mean", CV), (CV, "cv_refit_mean"),
+    ("cv_refit_four", CV), ("cv_refit_four", DRAW), ("cv_refit_four", "start_rotate"), ("cv_leaves4", CV), ("cv_leaves4", DRAW),
+    ("start_two_heads", "start"), ("cv_two_heads", CV), ("cv_two_heads", DRAW),
 ]
 NEAR_I, NEAR_C = 0.2, -0.15  # set by hand before the run
 
@@ -37,26 +39,30 @@ def read(d):
 
 def decide(t):
     """The branches of LOG.md, from the table of ``read``."""
-    def beats(a, b, g="all"):
-        return bool(t.loc[(a, b, g), "beats"])
+    placebo = bool(t.loc[(DRAW, CV, "all"), "beats"])
+    draws = [CV, DRAW] if placebo else [CV]
 
-    def near(a, b):
-        return bool(t.loc[(a, b, "all"), "near"])
+    def ask(what, arm, base):
+        """Whether it holds; for both draws of the method if chance is large."""
+        pairs = [(a, b) for a in (draws if arm == CV else [arm]) for b in (draws if base == CV else [base])]
+        return all(bool(t.loc[(a, b, "all"), what]) for a, b in pairs)
 
-    out, placebo = [], beats("cv_refit_placebo", "cv_refit")
-    if beats("cv_refit", "start") and beats("cv_refit", "ridge_all") and near("cv_refit", "start_rotate"):
-        out.append("1: one model on all rows; " + ("no new code, refit_factor=1 is the advice" if near("refit", "cv_refit") else "the library learns the rounds by cross-fitting"))
-    elif beats("cv_refit", "start") and not near("cv_refit", "start_rotate"):
-        out.append("2: averaging is part of the gain; " + ("one model on all rows, four times" if beats("cv_refit_four", "start_rotate") else "the library gets the mean of the fold models"))
-    elif not beats("cv_refit", "start"):
-        out.append("3: " + ("the library gets the mean of the fold models" if beats("start_rotate", "start") else "sv2 is not confirmed, nothing is built"))
+    out = []
+    if not ask("beats", CV, "start"):
+        out.append("3: " + ("the library gets the mean of the fold models" if ask("beats", "start_rotate", "start") else "sv2 is not confirmed, nothing is built"))
+    elif not ask("beats", CV, "ridge_all"):
+        out.append("7: the trees add nothing to a linear model on every row, nothing is built for them")
+    elif ask("near", CV, "start_rotate"):
+        simple = ask("beats", "refit", "start") and ask("near", "refit", CV) and ask("near", "refit", "start_rotate")
+        out.append("1: one model on all rows; " + ("no new code, refit_factor=1 is the advice" if simple else "the library learns the rounds by cross-fitting"))
+    elif ask("beats", "start_rotate", CV) or ask("beats", "cv_refit_four", CV):
+        out.append("2a: averaging is part of the gain; " + ("four models on all rows" if ask("beats", "cv_refit_four", "start_rotate") else "the library gets the mean of the fold models"))
     else:
-        out.append("cv_refit is no better than the linear model on all rows: nothing is built for the trees")
-    two = beats("cv_two_heads", "cv_refit") and not t.loc[("cv_two_heads", "cv_refit", ">=500"), "worse"] and (not placebo or beats("cv_two_heads", "cv_refit_placebo"))
+        out.append("2b: undecided whether averaging matters; one model on all rows, because it is simpler")
+    two = ask("beats", "cv_two_heads", CV) and not t.loc[("cv_two_heads", CV, ">=500"), "worse"]
     out.append("4: the second score " + ("goes on to the library" if two else "is given up"))
-    four = beats("cv_leaves4", "cv_refit") and (not placebo or beats("cv_leaves4", "cv_refit_placebo"))
-    out.append("5: " + ("4 leaves become the default" if four else "8 leaves stay"))
-    out.append("6: the placebo " + ("passes: every accepted arm has to beat it too" if placebo else "does not pass"))
+    out.append("5: " + ("4 leaves become the default" if ask("beats", "cv_leaves4", CV) else "8 leaves stay"))
+    out.append("6: the placebo " + ("passes: everything was asked of both draws" if placebo else "does not pass"))
     return out
 
 

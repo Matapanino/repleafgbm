@@ -105,31 +105,27 @@ def test_test_rows_do_not_change_the_fit():
         np.testing.assert_allclose(a[0][:n], b[0][:n], atol=1e-12)
 
 
-def test_the_curves_of_known_rows_come_from_the_model_that_did_not_see_them():
+def test_all_curves_of_the_two_scores_share_one_baseline():
     X, cat, y = table(8, 460)
-    n, made = ntr + nva, []
-    fit = M.fit_two_heads
+    n, at = ntr + nva, np.quantile(np.abs(y), [0.2, 0.5, 0.8])
+    raw, info = M.fit_refit(dict(member=["two_heads", TWO], rule="mean"), X, cat, y, ntr, nva, 1)
+    assert info["rounds"] > 0 and np.ptp(raw[:, 1]) > 0
+    clock = M.TwoHeads(0.5)
+    clock.init_score(y[:n])
+    np.testing.assert_allclose(info["curves"](np.arange(len(y)), at), M.two_head_curves(y[:n], raw[:n], raw, clock, at))
 
-    def kept(p, X, cat, y, a, b, seed):
-        made.append((X, a, fit(p, X, cat, y, a, b, seed)))
-        return made[-1][2]
 
-    M.MODELS["two_heads"] = kept
-    try:
-        raw, info = M.fit_refit(dict(member=["two_heads", TWO], rule="mean"), X, cat, y, ntr, nva, 1)
-    finally:
-        M.MODELS["two_heads"] = fit
-    at = np.quantile(np.abs(y), [0.2, 0.5, 0.8])
-    curves = info["curves"](np.arange(len(y)), at)
-    np.testing.assert_allclose(curves[n:], made[-1][2][1]["curves"](np.arange(n, len(y)), at))
-    row_of = {tuple(np.nan_to_num(v, nan=-99)): i for i, v in enumerate(X)}
-    seen = np.zeros(n, int)
-    for Z, a, (_, one) in made[:-1]:
-        held = np.arange(a, n)
-        rows = np.array([row_of[tuple(np.nan_to_num(Z[i], nan=-99))] for i in held])
-        np.testing.assert_allclose(curves[rows], one["curves"](held, at))
-        seen[rows] += 1
-    assert (seen == 1).all()
+def test_the_repair_of_two_scores_is_no_worse_than_that_of_one_when_nothing_changes_with_time():
+    """As first written, every quarter had a baseline of its own and the slope of the repair fell to 0.6."""
+    slopes = []
+    for seed in range(6):
+        r = np.random.default_rng(seed)
+        X = r.normal(size=(500, 8))
+        f = X @ np.array([0.5, -0.4, 0.3, 0.2, 0, 0, 0, 0])
+        t, c = (r.exponential(1, 500) * np.exp(-f)) ** (1 / 1.2) * 10, r.exponential(20, 500)
+        y = np.where(t <= c, np.maximum(t, 1e-3), -np.maximum(c, 1e-3))
+        slopes.append(M.run("refit", dict(member=["two_heads", TWO]), X, [0] * 8, y, 225, 75, seed)["slope"])
+    assert np.mean(slopes) > 0.85, slopes
 
 
 def test_every_arm_runs_and_every_comparison_of_the_verdict_exists():
@@ -148,31 +144,49 @@ def made_up(effect, tables=30, seed=0):
 
     r, rows = np.random.default_rng(seed), []
     for t in range(tables):
-        for arm in {n for pair in V.PAIRS for n in pair}:
+        for arm in sorted({n for pair in V.PAIRS for n in pair}):  # always in the same order, or the noise differs from run to run
             i, c = effect.get(arm, (0, 0))
             rows.append(dict(table=f"t{t}", seed=10, arm=arm, fold=0, failed=False, events=100 if t < 13 else 1000, ibs=0.15 * np.exp((i + 0.1 * r.normal()) / 100), ibs_km=0.2,
                              c=0.7 + (c + 0.05 * r.normal()) / 100, nll=1.0, uno=0.7))
     return pd.DataFrame(rows)
 
 
-GOOD = dict(start_rotate=(-0.7, 0.4), cv_refit=(-0.7, 0.4), cv_refit_mean=(-0.7, 0.4), cv_refit_placebo=(-0.7, 0.4), cv_refit_four=(-0.7, 0.4), refit=(-0.3, 0.2), cv_leaves4=(-0.7, 0.4), cv_two_heads=(-0.7, 0.4))
+GAIN = (-0.7, 0.4)
+GOOD = dict(start_rotate=GAIN, cv_refit=GAIN, cv_refit_mean=GAIN, cv_refit_placebo=GAIN, cv_refit_four=GAIN, refit=(-0.3, 0.2), cv_leaves4=GAIN, cv_two_heads=GAIN)
 
 
 @pytest.mark.parametrize("change, first", [
     ({}, "1: one model on all rows; the library"),
-    (dict(refit=(-0.7, 0.4)), "1: one model on all rows; no new code"),
-    (dict(start_rotate=(-1.5, 0.9)), "2: averaging is part of the gain; the library gets the mean"),
-    (dict(start_rotate=(-1.2, 0.7), cv_refit_four=(-1.6, 1.0)), "2: averaging is part of the gain; one model on all rows, four times"),
+    (dict(refit=GAIN), "1: one model on all rows; no new code"),
+    (dict(refit=(-0.57, 0.4), start_rotate=(-0.83, 0.4)), "1: one model on all rows; the library"),  # near its neighbour, but not near the best
+    (dict(start_rotate=(-1.5, 0.9)), "2a: averaging is part of the gain; the library gets the mean"),
+    (dict(start_rotate=(-1.2, 0.7), cv_refit_four=(-1.6, 1.0)), "2a: averaging is part of the gain; four models"),
     (dict(cv_refit=(0, 0)), "3: the library gets the mean"),
     (dict(cv_refit=(0, 0), start_rotate=(0, 0)), "3: sv2 is not confirmed"),
-    (dict(ridge_all=(-0.7, 0.4)), "cv_refit is no better than the linear model"),
+    (dict(ridge_all=GAIN), "7: "),
+    (dict(cv_refit_placebo=(-1.4, 0.8)), "1: one model"),  # the better draw does not hurt
+    (dict(cv_refit=(0, 0), cv_refit_placebo=(-1.4, 0.8)), "3: "),  # the worse one counts
 ])
 def test_the_verdict_takes_the_branch_that_was_written_down(change, first):
-    assert V.decide(V.read(made_up({**GOOD, **change})))[0].startswith(first)
+    said = V.decide(V.read(made_up({**GOOD, **change})))[0]
+    assert said.startswith(first), said
+
+
+def test_two_equal_methods_whose_difference_is_noisy_end_undecided_not_as_a_gain_from_averaging():
+    import pandas as pd
+
+    d = made_up(GOOD)
+    r = np.random.default_rng(1)
+    noise = pd.Series(r.normal(size=30) * 0.9, index=[f"t{i}" for i in range(30)])
+    noise -= noise.mean() - 0.05
+    rows = d.arm.isin(["start_rotate"])
+    d.loc[rows, "ibs"] *= np.exp(-d.table[rows].map(noise) / 100)
+    said = V.decide(V.read(d))[0]
+    assert said.startswith("2b: undecided"), said
 
 
 def test_the_other_branches():
     said = V.decide(V.read(made_up({**GOOD, "cv_two_heads": (-1.2, 0.6), "cv_leaves4": (-1.2, 0.6)})))
     assert "goes on" in said[1] and "4 leaves become" in said[2] and "does not pass" in said[3]
     said = V.decide(V.read(made_up({**GOOD, "cv_refit_placebo": (-1.4, 0.8), "cv_two_heads": (-1.2, 0.6)})))
-    assert "given up" in said[1] and "8 leaves" in said[2] and "passes" in said[3]
+    assert "given up" in said[1] and "8 leaves" in said[2] and "both draws" in said[3]
