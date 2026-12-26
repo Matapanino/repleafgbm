@@ -546,23 +546,30 @@ def fit_refit(p, X, cat, y, ntr, nva, seed):
     return raw, info
 
 
-def fit_rotate(p, X, cat, y, ntr, nva, seed, folds=4):
-    """One model per quarter of the known rows held out, so that every event helps to learn and to choose the number of rounds.
-    A known row gets the score of the model that did not learn from it, all other rows the mean of the models."""
+def fit_rotate(p, X, cat, y, ntr, nva, seed):
+    """One model per part of the known rows held out, so that every event helps to learn and to choose the number of rounds.
+    A known row gets the score of the model that did not learn from it, all other rows the mean of the models. ``split``: other parts, for a placebo.
+    With a second score both are averaged; the curves take one clock and one baseline from all known rows, as in ``fit_refit``."""
     family, q = p["member"]
-    n = ntr + nva
-    fold = quarters(y[:n], seed, folds)
-    raw, rounds = np.zeros(len(y)), []
+    folds, n = p.get("folds", 4), ntr + nva
+    fold = quarters(y[:n], seed + p.get("split", 0), folds)
+    raw, rounds = None, []
     for k in range(folds):
         order = np.concatenate([np.flatnonzero(fold != k), np.flatnonzero(fold == k), np.arange(n, len(y))])
         score, info = MODELS[family](dict(q), X[order], cat, y[order], int((fold != k).sum()), int((fold == k).sum()), seed)
-        assert "curves" not in info, "only scores of proportional hazards can be averaged"
-        one = np.empty(len(y))
-        one[order] = score - score[:n].mean()
+        assert "curves" not in info or family == "two_heads" and "loss" not in q, "only log hazards can be averaged"
+        one = np.empty_like(score)
+        one[order] = score - score[:n].mean(0)
+        raw = np.zeros_like(score) if raw is None else raw
         raw[:n][fold == k] = one[:n][fold == k]
         raw[n:] += one[n:] / folds
         rounds.append(info["rounds"])
-    return raw, dict(rounds=float(np.mean(rounds)), valid=cox_deviance(y[ntr:n], raw[ntr:n]))
+    out = dict(rounds=float(np.mean(rounds)), valid=cox_deviance(y[ntr:n], raw[ntr:n] if raw.ndim == 1 else raw[ntr:n, 0]))
+    if raw.ndim > 1:
+        clock = TwoHeads(q.get("s", 0.5))
+        clock.init_score(y[:n])
+        out["curves"] = lambda rows, at: two_head_curves(y[:n], raw[:n], raw[rows], clock, at)
+    return raw, out
 
 
 def fit_mixture(p, X, cat, y, ntr, nva, seed):

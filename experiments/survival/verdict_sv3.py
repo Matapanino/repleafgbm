@@ -22,9 +22,9 @@ def interval(x, seed=0, n=4000):
     return np.percentile(v[np.random.default_rng(seed).integers(0, len(v), (n, len(v)))].mean(1), [2.5, 97.5])
 
 
-def read(d):
+def read(d, pairs=PAIRS):
     events, rows = d.groupby("table").events.first(), []
-    for arm, base in PAIRS:
+    for arm, base in pairs:
         x = compare(d[d.arm.isin([arm, base])], base)
         few = x.index.get_level_values(1).map(events) < 500
         for name, part, level in (("all", x, 0.025), ("<500", x[few], 0.005), (">=500", x[~few], 0.005)):

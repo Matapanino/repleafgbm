@@ -249,3 +249,28 @@ An arm is *good* if it beats both `start` and `ridge_all`: better than today, an
 - These are the development tables, used three times now. The numbers choose between our own arms; they are no claim against other libraries.
 
 **Next**: build the mean of the fold models. Before the second score becomes part of it, sv4 asks whether both together beat each alone, on repeats 20 and up.
+
+## sv4: do the fold models and the second score add up? (rules written 2026-12-26 22:47, before any result)
+
+**Question.** sv3 chose both, but never fitted them together. The mean of the fold models is built in any case; sv4 decides about the second score, and how many fold models are the default.
+Same 30 development tables and scores; **new repeats 20 to 29**. `arms_sv4.py`, `verdict_sv4.py`, `test_sv4.py`.
+
+| arm | what it is |
+|---|---|
+| `start`, `start_rotate`, `cv_two_heads`, `ridge_all` | as in sv3 |
+| `rotate_placebo` | `start_rotate` with other random numbers and other quarters |
+| `rotate_eight` | eight fold models: each learns from 7/8 of the known rows instead of 3/4, for twice the time |
+| `rotate_two_heads` | the four fold models with both scores each; both are averaged. The curves take one clock and one baseline from all known rows |
+
+*Beats* and *worse* as in sv3 (one-sided signed rank over the tables, 0.025; 0.005 within a group). *Good*: beats `start` and `ridge_all`. *Harm*: worse than `start_rotate` in either group of tables.
+
+1. `rotate_two_heads` is good, beats `start_rotate`, and does no harm: **the second score becomes an option of the library**, on the mean of the fold models; on one model of all rows if `cv_two_heads` beats `rotate_two_heads`.
+2. Otherwise, the same three hold for `cv_two_heads`: an option of one model on all rows.
+3. Otherwise: no second score in the library.
+4. *Eight fold models become the default* if `rotate_eight` is good, beats `start_rotate` by at least 0.1 in dI (set by hand: twice the time has to be worth it), and does no harm. Otherwise four.
+5. If `start_rotate` or its placebo is not good, sv3 is not confirmed. That is reported before anything in the library changes.
+6. *Chance*: if one of the two draws of `start_rotate` beats the other, 1, 2 and 4 are asked against both.
+
+The second score stays an **option** even if it wins: with it, two rows can change places over time, so there is no single hazard ratio, and `predict` has to return a summary. Users expect one number by default.
+sv3's extra look (`cv_two_heads` a little ahead of `start_rotate`, median -0.12) makes 1 or 2 likely beforehand. Which of the two, and 4, are open.
+Time: about 1.5 hours.
