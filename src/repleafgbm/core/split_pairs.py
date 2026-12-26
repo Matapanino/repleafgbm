@@ -66,7 +66,8 @@ class SplitPairs:
                     col = self.weights[k, 0] * a + self.weights[k, 1] * b
                 else:
                     col = np.where(np.abs(b) > _MIN_DENOMINATOR, a / b, np.nan)
-                out[:, k] = np.where(np.isfinite(col), col, np.nan)
+                # Adding 0.0 turns -0.0 into 0.0: sorting leaves their order open.
+                out[:, k] = np.where(np.isfinite(col), col, np.nan) + 0.0
         return out
 
     def take(self, index: Sequence[int]) -> SplitPairs:

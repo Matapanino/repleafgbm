@@ -54,9 +54,9 @@ def test_quick_matrix_writes_valid_jsonl(tmp_path):
         assert r["predict_seconds"] > 0.0
         assert r["leaf_eval_seconds"] >= 0.0
         assert isinstance(r["overhead_seconds"], float)
-        # routing is a subset of predict, so the share is ~<= 1; allow slack
-        # because best-of-repeats timing is noisy at the sub-ms quick scale.
-        assert 0.0 < r["routing_share"] < 2.0
+        # Routing is a subset of predict, but no upper bound on the share: the two
+        # are timed apart for a few ms each, and a busy machine once made it 4.6.
+        assert r["routing_share"] == pytest.approx(r["routing_seconds"] / r["predict_seconds"])
         # The decomposition reconstructs the real booster.predict_raw output.
         assert r["parity_max_abs_diff"] < 1e-6
         assert all(isinstance(v, float) for v in r["quality"].values())

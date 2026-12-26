@@ -106,6 +106,28 @@ class BaseSplitBackend(ABC):
         LightGBM-style categorical guards.
         """
 
+    bin_order = "C"
+
+    def bin_extra_columns(
+        self, raw: np.ndarray, columns: np.ndarray, max_bins: int
+    ) -> tuple[list[np.ndarray], np.ndarray]:
+        """Return extra thresholds and the joined matrix of raw and extra bins."""
+        from repleafgbm.core.histogram import bin_features, compute_bin_thresholds
+
+        extra = compute_bin_thresholds(columns, max_bins=max_bins)
+        return extra, np.hstack([raw, bin_features(columns, extra)])
+
+    def find_best_level_split(
+        self, hists: list[np.ndarray], n_bins_per_feature: np.ndarray,
+        min_samples_leaf: int, l2: float, require_all: bool = True, **kwargs,
+    ) -> tuple[int, int | np.ndarray] | None:
+        """Choose a shared split across host histograms."""
+        from repleafgbm.backends.numpy_backend import find_best_level_split
+
+        return find_best_level_split(
+            hists, n_bins_per_feature, min_samples_leaf, l2, require_all, **kwargs
+        )
+
     def release(self) -> None:
         """Drop host copies of the last binned matrix; the next call makes them again."""
 

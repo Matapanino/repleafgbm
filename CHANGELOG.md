@@ -15,6 +15,21 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   (`linear_start=False` turns this off). See [docs/survival.md](docs/survival.md) and
   [ADR 0018](docs/adr/0018-censored-times.md).
 
+### Changed
+
+- The Rust backend now has kernels for the split search of `grow_policy="symmetric"` and
+  `"oblivious"` and for binning the columns of `split_pairs`. On made-up tables of 6,000 to
+  10,000 rows, a round with all four experimental growth options takes 45% of the time it
+  took on one thread, and 27% to 37% on four. Thresholds, trees, and predictions are bit for
+  bit the same. Needs `repleafgbm-native` 0.5.0; with an older one the NumPy code runs as
+  before.
+
+### Fixed
+
+- Pair columns no longer hold -0.0. Next to 0.0 it made the sign of a threshold at zero
+  random, so two equal fits could save files that differ in that sign. Predictions were and
+  are the same.
+
 ## [1.15.0] - 2026-12-26
 
 Adds training on all rows after early stopping, four experimental ways to grow stronger

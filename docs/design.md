@@ -250,20 +250,21 @@ effect and says so in a warning.
 
 **Time.** The costs multiply. Over the 72 tables the median fit took 43 seconds,
 against 4 seconds with the defaults, both with four fits side by side on one Kaggle CPU
-machine. One made-up table with 10,000 training rows, 40 numerical
-features and a categorical one, with constant leaves, `subsample=0.8`, and early stopping
-after 30 rounds, took on a laptop with the Rust backend:
+machine. That was before the Rust backend had kernels for the level scan and for binning
+the pair columns (`repleafgbm-native` 0.5.0), which cut the time per round to less than
+half (`benchmarks/level_growth_bench.py`). With them, one made-up table with 10,000
+training rows, 40 numerical features and a categorical one, with constant leaves,
+`subsample=0.8`, and early stopping after 30 rounds, took on a laptop with four threads:
 
-| Settings | Seconds | Rounds |
+| Settings | Seconds | Best round |
 |---|---|---|
-| leaf-wise trees, `learning_rate=0.1` | 0.9 | 188 |
-| oblivious trees, category sets, lines | 2.6 | 272 |
-| the same and pairs | 15 | 160 |
-| the same and `learning_rate=0.05` | 23 | 293 |
-| the same and `refit_factor=1.2` | 63 | 293 + 316 |
+| leaf-wise trees, `learning_rate=0.1` | 1.2 | 325 |
+| oblivious trees, category sets, lines | 1.6 | 222 |
+| the same and pairs | 3.0 | 190 |
+| the same and `learning_rate=0.05` | 5.9 | 415 |
+| the same and `refit_factor=1.2` | 13.5 | 415, then 498 |
 
-Most of it is spent on the quantiles of the pair columns, which every tree computes anew
-over all rows.
+Every tree computes the quantiles of its pair columns anew over all rows.
 
 **Memory.** Pairs set the peak (the sum is in [ADR 0014](adr/0014-split-pairs.md)); lines
 add 2 bytes per row and numerical feature. With `refit_factor` the second fit works on a
