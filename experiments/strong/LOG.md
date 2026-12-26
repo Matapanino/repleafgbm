@@ -1407,3 +1407,23 @@ The goal "clearly better than CatBoost" is not reached. The third set of tables 
 - *After the fact*, so no evidence of its own: our one setting met the same rival in both final comparisons, on 141 different tables: -1.21 [-2.46, -0.23], median -0.18, better on 83, p 0.022. The honest summary is "about level, perhaps 1% ahead in the mean, not in the typical table".
 
 **What follows by the rule**: the eight settings are not ported. The user decides what comes next.
+
+### The library against CatBoost on the same tables: read once by its rule, 2026-12-27 08:00. No difference shown, and a defect found
+
+182 of 182 cells, no failed fit. `results_final2_lib_s0.jsonl`, `verdict_final2_lib.txt`.
+
+**The verdict of the rule**: the library with every part on, against the best of 20 CatBoost settings: mean +4.09%, median 0.00, p 0.26, better on 45 of 91, splits +5.65 and +2.55. No difference shown. This stands as read; nothing below changes it.
+
+**Why the mean is so bad: the library threw whole columns away.** Our tables reach it as pandas categoricals with integer categories. When a row is missing, pandas hands such a column over as floats, the values read "0.0" and "1.0", the categories learnt were "0" and "1", nothing matches, and every row counts as missing. One warning says so, and `bench.py` runs with warnings off. Reproduced on made-up columns, in this branch and in 1.15.0 from PyPI: loss over the loss of guessing 1.000 with integer categories and 10% missing, 0.768 with the same categories as strings. The line is from the first version of the library.
+
+*After the fact*, split by whether the defect could act:
+
+| tables | against CatBoost's best of 20 | against the prototype |
+|---|---|---|
+| categories and missing values (35) | +13.8, median +1.7, better on 10 | +14.3, median +0.3, better on 12 |
+| all others (56) | -1.6 [-3.8, +0.1], median -0.1, better on 35 | +0.4 [-0.1, +0.9], median -0.0, better on 30 |
+
+- Where the defect cannot act, the port does what the prototype does. That the defect explains the 35 tables is likely, not shown: it takes a run with the repaired library.
+- **Every earlier measurement of the library on tables with categories and missing values is too bad**: b1, m1, p1, q1, r1, u1's and z1's library arms, w1, w2, o1, o2. Comparisons between two arms of the library lost those columns on both sides, so they are blurred, not turned; comparisons of the library with others are unfair to the library. The prototype and the rivals take another path and are not touched, so both final comparisons stand.
+- x1 and x2 (library arms only) are held until the repair is in. o2 was already running.
+- A check to keep: no categorical column of a run may be entirely missing after encoding when it was not before.

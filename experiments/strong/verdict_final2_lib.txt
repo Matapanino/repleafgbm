@@ -1,0 +1,8 @@
+N_full_slow_refit against C_half_refit n 91 mean +4.09 [-1.15, +9.61] median +0.00 p 0.25599 better 45 worse 46 splits [5.65, 2.55]
+RESULT: no difference shown 
+== only descriptive
+N_full_slow_refit against E_slow_refit n 91 mean +5.53 [+0.53, +10.78] median +0.06 p 0.00609 better 42 worse 49 splits [6.8, 4.28]
+N_full_slow_refit against P8_slow_refit n 91 mean +5.81 [+0.68, +11.19] median +0.13 p 0.00208 better 38 worse 53 splits [7.3, 4.33]
+N_full_slow_refit against C_best     n 91 mean +1.50 [-3.23, +6.46] median -0.62 p 0.00773 better 64 worse 27 splits [2.8, 0.22]
+  by task {'binary': (39, 4.53, -0.05, 20), 'multiclass': (17, 3.27, -0.03, 9), 'regression': (35, 4.0, 0.49, 16)}
+  by stratum {'cat_major': (20, 17.19, 0.69, 5), 'cat_major_high': (17, 5.21, 0.97, 7), 'other': (54, -0.72, -0.14, 33)}
