@@ -274,3 +274,28 @@ Same 30 development tables and scores; **new repeats 20 to 29**. `arms_sv4.py`, 
 The second score stays an **option** even if it wins: with it, two rows can change places over time, so there is no single hazard ratio, and `predict` has to return a summary. Users expect one number by default.
 sv3's extra look (`cv_two_heads` a little ahead of `start_rotate`, median -0.12) makes 1 or 2 likely beforehand. Which of the two, and 4, are open.
 Time: about 1.5 hours.
+
+### sv4: result, read once, 2026-12-27 06:03
+
+206 of 206 units, 4326 fits, none failed. `results_sv4.jsonl`, all pairs in `verdict_sv4.txt`. 30 tables, repeats 20 to 29.
+
+| against `start` | dI | dC | tables better (dI) |
+|---|---|---|---|
+| `start_rotate`, mean of four fold models | -0.85 [-1.12, -0.61] | +0.52 | 30 of 30 |
+| `rotate_placebo`, the same with other random numbers | -0.84 [-1.18, -0.57] | +0.52 | 29 |
+| `rotate_eight`, eight fold models | -0.81 [-1.08, -0.58] | +0.44 | 30 |
+| `cv_two_heads`, one model on all rows, two scores | -1.08 [-1.42, -0.79] | +0.53 | 29 |
+| `rotate_two_heads`, four fold models, two scores each | **-1.25 [-1.65, -0.90]** | +0.60 | 29 |
+
+**The branches**
+
+- **1: the second score becomes an option of the mean of the fold models.** `rotate_two_heads` beats `start_rotate` (dI -0.40 [-0.60, -0.22], dC +0.09, 26 of 30 tables; also in both groups of tables, and against the placebo).
+  It also beats `cv_two_heads` (-0.16), which does not beat it.
+- **4: four fold models are the default.** Eight are no better over all tables (dI +0.04); a little better with 500 events or more (-0.06), a little worse below (+0.16).
+- **5: the fold models are confirmed**, by both draws and for the third time (-0.68, -0.73, -0.85).
+- **6: chance is small** (0.00 between the draws).
+
+**Limits**
+
+- With under 500 events the linear model on every row is still not beaten: -0.61 [-1.43, -0.03] for `rotate_two_heads`, p 0.055 where 0.005 was asked. Over all tables it is (-1.02 [-1.58, -0.54]).
+- The same 30 development tables for the fourth time. The ten tables that were kept back have not been touched; they are for one final check against other libraries.
