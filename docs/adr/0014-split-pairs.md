@@ -64,8 +64,9 @@ Memory peaks while the pair columns of a tree are binned. Per row that is 8 byte
 every pair value, 2 for every raw bin, 2 for every pair bin, and 2 for every column of the
 joined matrix. For 1M rows, 400 numerical features and the 400-pair cap this makes
 3.2 + 0.8 + 0.8 + 1.6 = 6.4 GB, on top of the 3.2 GB of the raw features themselves. While
-the tree grows, 4.0 GB remain with the Rust backend: the raw bins, the joined matrix, and
-its transposed copy.
+the tree grows, 2.4 GB remain: the raw bins and the joined matrix. From
+`repleafgbm-native` 0.5.0 on, the pair bins are written straight into the joined matrix, so
+the peak is 5.6 GB plus one column of sort space per thread.
 
 The CUDA backend keeps one resident
 matrix per fit, so it rejects `split_pairs`. Importances credit half of a pair
