@@ -1427,3 +1427,46 @@ The goal "clearly better than CatBoost" is not reached. The third set of tables 
 - **Every earlier measurement of the library on tables with categories and missing values is too bad**: b1, m1, p1, q1, r1, u1's and z1's library arms, w1, w2, o1, o2. Comparisons between two arms of the library lost those columns on both sides, so they are blurred, not turned; comparisons of the library with others are unfair to the library. The prototype and the rivals take another path and are not touched, so both final comparisons stand.
 - x1 and x2 (library arms only) are held until the repair is in. o2 was already running.
 - A check to keep: no categorical column of a run may be entirely missing after encoding when it was not before.
+
+## Five independent advisers (gpt-6.3-astra), and what they found in our own records. 2026-12-27 10:04
+
+The user chose to go on with accuracy and to ask several astra runs. Five areas: categories, loss, formulation, an audit of the code, other models. Orders and answers: `notes/consult-1227/` of the main checkout (not in git). None saw another's answer. Checked by me against the code and the records before use:
+
+**Corrections to this log**
+
+1. **Category codes carry the order of the rows.** `data_dev2.py:97` numbers the categories by first appearance in the whole table, before the split. `lab.cpp` uses category sets only up to 250 levels and cuts longer columns at a threshold of that number. So on tables sorted by date, place or price the prototype gets a hint that CatBoost, which receives strings, does not. 25 of the 91 tables of the second final comparison have such a column; our one setting stands at -1.84 there and at -1.19 on the other 66. The three largest wins after flchain (-45.7) are among the 25: EaseMyTrip -24.6, sf_police -17.5, Pantheon -14.2. Both comparisons said "no difference shown", and that stands; the size of the lead named beside it may be too good.
+2. **The refit did not always give the rounds it was asked for.** `bench.py:306` assumes that the loss of rows that are in the training set falls until the end. It need not. CatBoost came back with at least 1% fewer rounds in 11 of 182 fits (Cricket: 615 of 4,682), our one setting in 1. Whom this hurt is not known.
+3. **The straight lines are not an opening.** Up to 20 steps are taken before EVERY tree, not in the first 20 rounds; 10% of them enters the prediction and all of it leaves the gradient. My summary for the advisers had this wrong.
+4. **y1, CatBoost without its statistics.** "-5.6 in the mean" compares one-hot with statistics without crosses. Against CatBoost's defaults it is about -1.4 (+4.47 and -5.58 one after the other). The verdict of y1 does not hang on it. y1 also had none of the tables on which we now lose: no regression with mostly categorical columns had one of more than 250 levels.
+5. **"1.8 hours for our one setting" is too low**: 34 of its 182 fits were taken over from the search among eight. The 5.5 hours for all eight are right.
+
+**What they agree on.** If every table we lose became a tie, the mean would move by 0.9%. So no repair of a weakness reaches the 1.5% that this round asks for; only something that also helps where we already win can. No adviser gives his best idea more than 10%.
+
+### o1 and o2 will not be read as they are
+
+Both are finished and unread. They use the library with the defect of the previous section, which removes columns on some of their tables in all arms. They are run again with the repaired library (o1b, o2b; same arms, tables, splits) and only those are read, by the rules of 2026-12-25. x1 and x2 are packed again for the same reason.
+
+### as1 and as2: the last ideas, all at once. Rules, 2026-12-27 10:04, before any code exists
+
+Tables: the 91 of the second final comparison (as1) and the 50 of the first (as2); splits 2 and 3, on which nothing was fitted. Our one setting (`E_slow`: half rate, at most 20,000 rounds, early stopping, no refit). **In every arm but the first the category codes are relabelled at random**, by one relabelling per table and split that all arms share.
+
+| arm | what |
+|---|---|
+| `order` | the recipe with the codes as they were |
+| `base` | the recipe with relabelled codes; everything below is this plus one part |
+| `miss` | a category split may separate the missing rows alone, and may send them to either side |
+| `all` | columns of 250 levels or more take part with sets of all their levels, never as a number; a set enters only if it also gains on the rows the tree did not draw |
+| `dir` | at each level of a tree one split candidate more: the pair of numbers and the direction that explain most of what is left, over all nodes together |
+| `dir0` | its control: a random direction in the same place |
+| `sum` | one split candidate more per tree: the sum of the straight lines just taken, if at least three columns are in it |
+| `sum0` | its control: the same columns with random signs |
+| `four` | miss, all, dir and sum together |
+
+Log ratio of (test loss + 1% of the loss of guessing), averaged over the two splits of a table, then over the 141 tables. Read once, when every cell of both runs is there.
+
+1. **Enough**: an arm of `miss`, `all`, `dir`, `sum`, `four` with a mean of -1.5% or less against `base`, a median not above 0, and a mean below 0 on both splits and without its best table. `dir` and `sum` must also beat their controls in the mean with signed-rank p < 0.05. Then the search for accuracy goes on from that arm.
+2. **Real but small**: mean below 0, median not above 0, both splits below 0, signed-rank p < 0.01 (five arms), and the same condition on the controls. Noted as a part for the recipe, not a reason to go on.
+3. **If no arm is enough, the search for accuracy ends here**, as agreed with the user on 2026-12-27, and the work turns to the same accuracy in a fraction of the time: defaults, speed, release.
+4. `order` against `base`, on the tables with a column of 250 levels or more: only described. It says how much the order of the rows was worth. If its mean is -0.5% or less, both final comparisons get a sentence with the lead without it, from a run of the relabelled recipe on their own splits.
+
+My guess before the run: `four` between -0.3 and -0.8, no arm enough.
