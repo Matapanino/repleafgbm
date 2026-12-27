@@ -1471,6 +1471,17 @@ Log ratio of (test loss + 1% of the loss of guessing), averaged over the two spl
 
 My guess before the run: `four` between -0.3 and -0.8, no arm enough.
 
+*The code, 2026-12-27, before launch.* Written by codex (gpt-6.3-astra), reviewed here. `arms_as1.py`, `verdict_as1.py`, `test_as1.py`, `test_verdict_as1.py`; the parts are in `lab.cpp`, `lab.py` and `bench.py`, all off by default. What the rules left open:
+
+- `all`: a set enters if it gains more than the best ordinary split on the drawn rows, and on the rows not drawn gains more than that split and more than nothing. Those rows are not fully fresh: the straight lines before the tree were accepted on them too. Columns whose largest code is 249 already count as wide.
+- `dir`: the direction is found on the drawn rows of all nodes of the level; the control takes a random pair of the pool and a random angle.
+- `sum`: the full, unshrunk lines of this round; a rank column or a pair counts by the numeric columns it is made of. The control flips the sign of each line at random.
+- New random numbers come from a stream of their own, so an arm that adds a part draws the same rows and pairs as `base` in the first tree. Later its pairs follow its own importance, as they would in use. (A first version replayed the pairs of `base` in every arm; removed, since nobody would run it that way.)
+- All signed-rank tests are two-sided.
+- `keep_last` repairs the refit that returned fewer rounds than asked (see the corrections above). No arm of this experiment refits.
+
+Checks: training without the new parts is bit-identical to commit cc204f5 (24 of 24 fits by codex, 12 of 12 others by me); other labels on the validation and test rows leave every tree the same (54 of 54). Time per round against `base`: `all` 1.21, `dir` 1.17, `four` 1.40 on a made-up table. as1 and as2 run as one kernel each, 10 hours at most, no internet.
+
 ### libfix, o1b, o2b, x1b, x2b: the library runs again with the repair. 2026-12-27 10:06, before launch
 
 The library of commit cc204f5; it differs from the one of the second final comparison in `data/preprocessing.py` only.
