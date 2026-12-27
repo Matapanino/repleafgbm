@@ -1544,3 +1544,25 @@ The library of commit cc204f5; it differs from the one of the second final compa
 **The order of the rows was worth more than I thought.** `order` against `base`: -2.36 on those 30 tables (sf_police -18.2, Pantheon -11.3, Traffic_violations -6.3), -0.02 on the others, -0.52 over all 141. By point 4 of the rules both final comparisons now get the lead without that hint, from runs on their own splits:
 
 - **rl1, rl2** (`arms_relabel.py`, before launch): `E_slow_refit` with relabelled codes, on the tables with categories of the first (rl1) and the second (rl2) final comparison, splits 0 and 1, and on 4 and 3 tables without categories, which must repeat the old losses exactly. The tables without categories keep their old values. Then `E_slow_refit_relabelled` against `C_half_refit` over all 50 and all 91 tables. A description: the verdicts "no difference shown" stand. My guess: the lead shrinks from 1.2 to about 0.7.
+
+## Speed. The first question: how long does the same accuracy take? Rules, 2026-12-27 18:55, before any timing
+
+All times so far are rough: four fits ran side by side, a search among settings reused fits, and the library's Rust part was not held to one thread. They cannot carry a claim.
+
+**tm1**: 12 tables of the second final comparison, every eighth in order of rows times columns from the third on, the largest included (`time_tables.json`), split 0. Every fit alone on the machine, once with one thread and once with four. The library of 1.15.1 with `repleafgbm-native` 0.5.0.
+
+| arm | what |
+|---|---|
+| `R_default` | the library's defaults, rate 0.05, early stopping |
+| `R_full` | every part on, rate 0.05, early stopping |
+| `R_best` | every part on, half the rate, refit on all labelled rows: the one setting that stands level with CatBoost's best of 20 |
+| `C_default` | CatBoost's defaults, rate 0.05, early stopping |
+| `C_best20` | the best of 20 settings, half its rate, refit: the rival of both final comparisons |
+| `L_default`, `X_default` | LightGBM and XGBoost, the same way |
+
+- **What is read**: per table the ratio of wall times, then the geometric mean over the 12 tables; for `R_best` against `C_best20`, for `R_best` and `R_full` against `C_default`, at one and at four threads. Time includes everything between the raw table and the predictions.
+- Every arm but `C_best20` runs twice, in an order drawn per table; the smaller time counts. If the two differ by more than 25% on more than a quarter of the pairs, the machine was not quiet and nothing is read.
+- The losses are written down, but 12 tables cannot say anything about accuracy.
+- **A profile** of `R_best` with one thread on the smallest, the middle and the largest table says which part to make faster next.
+- What may be claimed afterwards: "one setting of RepLeafGBM is level with CatBoost tuned over 20 settings and takes x% of the time". Not "as fast as CatBoost", unless `R_best` against `C_default` is at most 1.
+- My guess: `R_best` takes a tenth of `C_best20` with one thread, and three times `C_default`; four threads help CatBoost more than us.
