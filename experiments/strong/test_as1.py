@@ -158,6 +158,21 @@ def test_arms(dll, monkeypatch):
     assert all(solo[k] == rows[-1][k] for k in ("valid", "test", "rounds", "split_counts"))
 
 
+def test_relabelled_for_every_arm(monkeypatch):
+    x = np.c_[np.arange(400) % 300, np.arange(400.0)]
+    cat = np.array([True, False])
+    monkeypatch.setattr(bench, "load", lambda _: (x, x[:, 1], cat))
+    seen = []
+    monkeypatch.setitem(bench.RIVALS, "spy", lambda X, y, cat, ntr, nva, *_: (seen.append(X.copy()), (y[ntr:, None], 1))[1])
+    arms = [("a", "spy", {}), ("b", "spy", {"@relabel": True}), ("c", "spy", {})]
+    assert not any("error" in r for r in bench.cell(("toy", "regression", 2, arms)))
+    bench.cell(("toy", "regression", 2, arms[:1]))
+    np.testing.assert_array_equal(seen[0], seen[1])
+    np.testing.assert_array_equal(seen[0], seen[2])
+    np.testing.assert_array_equal(seen[0], lab.shuffle_codes(seen[3], cat, 2))
+    assert (seen[0][:, 0] != seen[3][:, 0]).any() and (seen[0][:, 1] == seen[3][:, 1]).all()
+
+
 def test_many_without_base(dll, monkeypatch):
     x = np.arange(500.0)[:, None]
     monkeypatch.setattr(bench, "_DLL", dll)

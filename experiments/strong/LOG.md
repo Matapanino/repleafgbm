@@ -1643,3 +1643,20 @@ The second round of speed work (PR #93: linear steps in Rust, pair columns binne
 - **First check**: every loss of the library's arms must equal df1a's. This is also the first comparison of the new kernels on real tables and on x86. If one differs by more than 1e-9 in log loss, nothing is read and the cause is looked for.
 - **Then the same rule, the same script**: `python3 verdict_df1.py a` on the two new files, once. What it names goes to df1b, whatever it is; there is no third measurement of times before df1b.
 - My guess: `full` at 1.0, too close to call; if not `full`, then `obl_pairs`.
+
+### rl1 and rl2 read, 2026-12-28 08:24: without the hint in the category codes the lead over CatBoost is 0.6%, not 1.4%
+
+200 cells, no failure: `results_rl1_s0.jsonl`, `results_rl2_s0.jsonl`, `verdict_relabel.txt` (`verdict_relabel.py`, written and tried on made-up results before the last run was in); the numbers were recomputed without it. The 14 cells of tables without categories repeat the old losses exactly. `E_slow_refit`, our one setting, against `C_half_refit`, the best of 20 CatBoost settings with the same refit:
+
+| comparison | as it was | codes relabelled at random |
+|---|---|---|
+| first, 50 tables | -0.92 [-2.04, +0.21], 31 won | -0.91 [-2.04, +0.23], 31 won |
+| second, 91 tables | -1.37 [-2.99, +0.28], 52 won | **-0.58 [-2.13, +1.00], 45 won**, median +0.02 |
+| second, the 70 tables with categories | -1.34 | -0.31 |
+
+- The first comparison is untouched. In the second a few tables sorted by place or date gave the lead: sf_police_incidents (+23% without the hint), Pantheon (+18%), three more near +7%.
+- **The verdicts stand: no difference shown.** What changes is the description: level with a tuned CatBoost, with a mean lead of 0.6 to 0.9%, not 1 to 1.4%.
+- **The library's own numbers carry the same hint** (libfix, w1, w2, df1a): `bench.py` hands it a categorical whose declared order is that of first appearance, and above `max_bins` levels the library cuts at that order. libfix's -1.12% is therefore too good by an amount not measured. Users who pass strings get alphabetical codes, so for them there is usually no hint.
+- My guess was a shrinking from 1.2 to about 0.7: right for the second comparison, wrong for the first.
+
+**Change of df1b, before its launch**: all arms get the same relabelled codes, one relabelling per table and split (`"@relabel"` in `bench.py`, tested). Its comparison of the candidate with `shipped` and with `C_default` is then free of the hint. df1t keeps the old codes, because its first check needs losses equal to df1a's.

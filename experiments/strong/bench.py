@@ -444,6 +444,10 @@ def cell(job):
         tr, va, te = split(len(y), y, task, seed)
         ix = np.concatenate([tr, va, te])
         X, y = X[ix], y[ix]
+        if any(p.get("@relabel") for _, _, p in arms):  # codes in the order of the rows are a hint; no arm gets it
+            import lab
+
+            X = lab.shuffle_codes(X, cat, seed)
         _FITS.clear()
         k = int(y.max()) + 1 if task == "multiclass" else 1
         ntr, nva = len(tr), len(va)
