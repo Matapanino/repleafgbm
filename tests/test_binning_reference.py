@@ -83,3 +83,12 @@ def test_extreme_values_give_the_reference_thresholds(case):
         t = compute_bin_thresholds(x[:, None])[0]
         np.testing.assert_array_equal(t, _reference_thresholds(x, 256))
         np.testing.assert_array_equal(bin_features(x[:, None], [t])[:, 0], _reference_bins(x, t))
+
+
+@pytest.mark.parametrize("max_bins", [256, 9])  # midpoints of the values, quantiles
+def test_thresholds_hold_no_negative_zero(max_bins):
+    """-0.0 and 0.0 tie in the sort, so a saved threshold at zero had a random sign."""
+    x = np.random.default_rng(0).choice([-1.0, -0.0, 0.0, 1.0], size=(4000, 20))
+    x[:, ::2] *= np.arange(1, 4001)[:, None] % 40
+    for t in compute_bin_thresholds(np.c_[x, -np.abs(x)], max_bins=max_bins):
+        assert not np.signbit(t[t == 0]).any()
