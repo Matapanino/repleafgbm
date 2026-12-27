@@ -1470,3 +1470,10 @@ Log ratio of (test loss + 1% of the loss of guessing), averaged over the two spl
 4. `order` against `base`, on the tables with a column of 250 levels or more: only described. It says how much the order of the rows was worth. If its mean is -0.5% or less, both final comparisons get a sentence with the lead without it, from a run of the relabelled recipe on their own splits.
 
 My guess before the run: `four` between -0.3 and -0.8, no arm enough.
+
+### libfix, o1b, o2b, x1b, x2b: the library runs again with the repair. 2026-12-27 10:06, before launch
+
+The library of commit cc204f5; it differs from the one of the second final comparison in `data/preprocessing.py` only.
+
+- **libfix**: the arm `N_full_slow_refit` on the 35 tables where the defect could act and on 7 where it could not, splits 0 and 1. The seven must repeat their losses exactly; if not, the comparison of old and new says nothing. Then the 35 replace their old values and the 91 tables are read once more against CatBoost's best of 20. This is a description after the fact: the verdict of the rule stays "no difference shown".
+- **o1b, o2b, x1b, x2b**: arms, tables, splits and rules of o1, o2, x1 and x2, unchanged. o1 and o2 stay unread.
