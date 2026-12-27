@@ -184,8 +184,8 @@ def concordance_index(
     pairs = float(we @ total[e])
     if not pairs > 0:
         raise ValueError(
-            "the concordance index needs at least one comparable pair of rows; to stop training by "
-            "so few events use eval_metric='cox_deviance'"
+            "the concordance index needs at least one comparable pair of rows. "
+            "For early stopping only, try eval_metric='cox_deviance' if there is an event"
         )
     return float(we @ (below[e] + 0.5 * equal[e]) / pairs)
 

@@ -95,7 +95,7 @@ class TimeBlocks:
             h = np.cumsum(np.exp(np.minimum(base + score, 700.0)), axis=1)
             first = h[:, 0]
             rest = np.exp(h[:, :1] - h)
-            with np.errstate(divide="ignore"):
+            with np.errstate(divide="ignore", invalid="ignore"):  # slope is 0/0 if h underflows
                 hazard = np.where(
                     first < 1.0,
                     -np.log1p(np.expm1(-h).mean(axis=1)),

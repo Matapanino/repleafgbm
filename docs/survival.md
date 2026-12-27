@@ -177,7 +177,8 @@ How to use it:
   effects do not change.
 - `eval_metric` must be `"cox_deviance"`, the default.
 - There is no `log_baseline_cumulative_hazard_`, because no baseline could be added to `predict`.
-- Keep `l2_leaf` at 0.1 or more. Without it, small leaves can drive the second score to huge values.
+- Keep `l2_leaf` at 0.1 or more and `learning_rate` at 0.3 or less. For higher learning rates,
+  raise `l2_leaf` to 1 to keep small leaves from driving the second score to huge values.
 
 ## Settings
 

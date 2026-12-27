@@ -679,14 +679,38 @@ class RepLeafSurvival(BaseRepLeafModel):
         path = Path(path)
         file = path / "model_config.json"
         saved = _load_json(file) if file.exists() else {}
-        if saved.get("format_version") != FOLDS_FORMAT_VERSION:
+        folded = saved.get("format_version") == FOLDS_FORMAT_VERSION
+        if not folded and saved.get("model_class") != cls.__name__:
             return super().load_model(path)
-        _require_keys(saved, ("config",), file.name)
+        _require_keys(saved, ("config",), str(file))
         config = saved["config"]
-        blocks = "time_blocks_" in config
+        needed = ("n_fold_models", "fold_level") if folded else ("linear_start_",)
+        _require_keys(config, (*needed, "event_times_", "last_time_"), str(file))
+        # The fitted scores determine the baseline, even after set_params(time_varying=...).
+        blocks = (
+            isinstance(config["fold_level"], list)
+            if folded else saved.get("objective") == TimeVaryingCox.name
+        )
         baseline = "time_blocks_" if blocks else "log_baseline_cumulative_hazard_"
-        needed = ("n_fold_models", "fold_level", "event_times_", baseline, "last_time_")
-        _require_keys(config, needed, file.name)
+        _require_keys(config, (baseline,), str(file))
+        if blocks:
+            state = config[baseline] if isinstance(config[baseline], dict) else {}
+            _require_keys(state, ("start", "value", "log_hazard"), f"{file} time_blocks_")
+            starts, values, hazards = state["start"], state["value"], state["log_hazard"]
+            times = config["event_times_"]
+            error = f"{file} has inconsistent time_blocks_ lengths for event_times_"
+            if not all(isinstance(v, list) for v in (starts, values, hazards, times)):
+                raise ValueError(error)
+            lengths = [len(h) if isinstance(h, list) else 0 for h in hazards]
+            if not (
+                len(starts) == len(values) == len(hazards) > 0
+                and all(lengths)
+                and sum(lengths) == len(times)
+                and starts == [times[i] for i in np.cumsum([0, *lengths[:-1]])]
+            ):
+                raise ValueError(error)
+        if not folded:
+            return super().load_model(path)
         model = cls(**{k: config[k] for k in cls._get_param_names() if k in config})
         folds = [cls.load_model(path / f"fold_{k}") for k in range(config["n_fold_models"])]
         model._keep_folds(folds, config["fold_level"])

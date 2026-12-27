@@ -497,6 +497,39 @@ def test_too_few_events_for_the_concordance_index_name_the_way_out():
         _model(n_folds=2, early_stopping_rounds=5, eval_metric="concordance").fit(X, y)
 
 
+def test_score_limits_metric_advice_to_early_stopping():
+    X, event, time = _table(80)
+    model = _model(n_estimators=2).fit(X, _structured(event, time))
+    with pytest.raises(ValueError, match="comparable pair.*[Ee]arly stopping.*eval_metric"):
+        model.score(X[:3], [-1.0, -2.0, 3.0])
+
+
+@pytest.mark.parametrize("n_folds", [None, 2])
+def test_saving_a_generator_names_the_parameter_and_an_alternative(tmp_path, n_folds):
+    X, event, time = _table(80)
+    model = _model(
+        random_state=np.random.default_rng(3),
+        n_folds=n_folds,
+        early_stopping_rounds=n_folds and 5,
+        n_estimators=2,
+    ).fit(X, _structured(event, time))
+    with pytest.raises(TypeError, match="random_state.*integer"):
+        model.save_model(tmp_path / "m")
+    assert not (tmp_path / "m").exists()
+
+
+def test_missing_follow_up_in_a_fold_names_the_file(tmp_path):
+    X, event, time = _table(80)
+    model = _folds(n_folds=2, n_estimators=2).fit(X, _structured(event, time))
+    model.save_model(tmp_path / "m")
+    file = tmp_path / "m" / "fold_0" / "model_config.json"
+    saved = json.loads(file.read_text())
+    del saved["config"]["last_time_"]
+    file.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match="fold_0.*model_config.json.*last_time_"):
+        RepLeafSurvival.load_model(tmp_path / "m")
+
+
 @pytest.mark.parametrize("key", ["config", "n_fold_models", "fold_level", "event_times_"])
 def test_a_damaged_directory_of_fold_models_names_the_file(tmp_path, key):
     X, event, time = _table(120)

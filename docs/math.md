@@ -166,6 +166,8 @@ mean_b exp( -H_0(t_b) exp(c) ) = mean_b S(t_b | x)
 ```
 
 So `predict` is `F` where `G = 0`.
+With `n_folds`, each fold model sets its own block boundaries, while the combined model uses
+boundaries from all training rows for the mean above, the survival curves and `predict`.
 
 ## Embedded linear leaf model
 

@@ -406,8 +406,15 @@ def _validate_leaf_values(booster: Booster | MulticlassBooster | MultiOutputBoos
 
 
 def _dump_json(path: Path, obj: dict) -> None:
-    # NumPy scalars become plain numbers; anything else unknown still raises TypeError.
-    path.write_text(json.dumps(obj, indent=2, default=np.generic.item))
+    def numpy_value(value):
+        if isinstance(value, np.random.Generator):
+            raise TypeError(
+                "save_model cannot store a NumPy Generator as random_state. "
+                "Use an integer seed or None when fitting the model"
+            )
+        return np.generic.item(value)
+
+    path.write_text(json.dumps(obj, indent=2, default=numpy_value))
 
 
 def _load_json(path: Path) -> dict:

@@ -252,6 +252,15 @@ def test_the_single_score_has_the_same_mean_curve(level):
         np.testing.assert_allclose(np.expm1(-constant).mean(1), np.expm1(-own).mean(1), rtol=1e-9)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_single_score_stays_finite_and_ordered_when_hazards_underflow():
+    y, raw, _ = _rows(4)
+    blocks = TimeBlocks(y, None)
+    blocks.fit_baseline(y, raw, None)
+    scores = blocks.single_score(np.array([[-2000.0, 10.0], [-1000.0, 10.0], [-700.0, 10.0]]))
+    assert np.isfinite(scores).all() and (np.diff(scores) > 0).all()
+
+
 def test_rows_are_ranked_by_their_mean_curves():
     X, y, _ = _reversing(1200, seed=3)
     model = _folds(n_estimators=400, early_stopping_rounds=30).fit(X[:800], y[:800])
@@ -431,6 +440,32 @@ def test_saved_models_are_the_same_model(n_folds, tmp_path):
         assert other.summary() == model.summary() and other.score(X, y) == model.score(X, y)
         assert other.best_iteration_ == model.best_iteration_
         assert other.best_score_ == model.best_score_
+
+
+@pytest.mark.parametrize("n_folds", [None, 2])
+@pytest.mark.parametrize(
+    ("damage", "key"),
+    [
+        (lambda c: c.pop("time_blocks_"), "time_blocks_"),
+        (lambda c: c.update(time_blocks_=None), "time_blocks_"),
+        (lambda c: c["time_blocks_"].clear(), "start.*value.*log_hazard"),
+        (lambda c: c["time_blocks_"]["start"].pop(), "time_blocks_"),
+        (lambda c: c["time_blocks_"]["value"].pop(), "time_blocks_"),
+        (lambda c: c["time_blocks_"]["log_hazard"].pop(), "time_blocks_"),
+        (lambda c: c["time_blocks_"]["log_hazard"][0].pop(), "time_blocks_"),
+        (lambda c: c["time_blocks_"]["log_hazard"][0].clear(), "time_blocks_"),
+    ],
+)
+def test_damaged_time_blocks_are_refused_at_load(tmp_path, n_folds, damage, key):
+    X, y, _ = _reversing(120)
+    model = _model(n_folds=n_folds, early_stopping_rounds=n_folds and 5, n_estimators=2)
+    model.fit(X, y).save_model(tmp_path / "m")
+    file = tmp_path / "m" / "model_config.json"
+    saved = json.loads(file.read_text())
+    damage(saved["config"])
+    file.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match=f"model_config.json.*{key}"):
+        RepLeafSurvival.load_model(tmp_path / "m")
 
 
 def test_a_model_with_one_score_is_saved_as_before(tmp_path):

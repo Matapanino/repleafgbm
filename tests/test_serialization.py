@@ -46,6 +46,18 @@ def test_regressor_roundtrip(tmp_path, regression_data, leaf_model, encoder):
     assert loaded.get_params()["n_estimators"] == 10
 
 
+def test_generator_in_encoder_config_names_random_state(tmp_path, regression_data):
+    X, y, _, _ = regression_data
+    model = RepLeafRegressor(
+        n_estimators=2,
+        leaf_model="embedded_linear",
+        encoder="periodic",
+        encoder_params={"random_state": np.random.default_rng(3)},
+    ).fit(X, y)
+    with pytest.raises(TypeError, match="random_state.*integer"):
+        model.save_model(tmp_path / "model")
+
+
 def test_overwrite_embedded_with_constant_clears_stale_encoder(
     tmp_path, regression_data
 ):
