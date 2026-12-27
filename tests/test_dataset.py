@@ -82,6 +82,71 @@ def test_pandas_categorical_declared_order_preserved():
     assert ds_new.get_raw_features()[0, ds.feature_names.index("cat1")] == 2.0
 
 
+@pytest.mark.parametrize("categories", [
+    np.arange(3),
+    pd.Index([2, 1, 0], dtype="Int64"),
+    pd.date_range("2020-01-01", periods=3),
+    pd.IntervalIndex.from_breaks([0, 1, 2, 3]),
+])
+def test_missing_categorical_training_rows_keep_declared_labels(categories):
+    codes = [1, -1, 0, 1]  # The last category is declared but never observed.
+    labels = [str(c) for c in categories]
+    X = pd.DataFrame({"c": pd.Categorical.from_codes(codes, categories)})
+    text = pd.DataFrame({"c": pd.Categorical.from_codes(codes, labels)})
+    train = RepLeafDataset(X)
+    assert train.metadata.category_maps["c"] == labels
+    np.testing.assert_array_equal(train.get_raw_features(), RepLeafDataset(text).get_raw_features())
+    np.testing.assert_array_equal(train.get_raw_features()[:, 0], [1, np.nan, 0, 1])
+
+
+def test_missing_categorical_validation_rows():
+    y = np.tile([0, 1], 120)
+    X = pd.DataFrame({"c": pd.Categorical(y)})
+    valid = pd.DataFrame({"c": pd.Categorical([1, 0, None])})
+    text = pd.DataFrame({"c": ["1", "0", None]})
+    target = [1, 0, 0]
+    model = RepLeafRegressor(n_estimators=3, leaf_model="constant").fit(
+        X, y, eval_set=[(valid, target), (text, target)]
+    )
+    assert np.ptp(model.predict(X)) > 0
+    assert model.evals_result_["valid_0"] == model.evals_result_["valid_1"]
+
+
+def test_missing_categorical_predict_rows(tmp_path):
+    y = np.tile([0, 1], 120)
+    X = pd.DataFrame({"c": pd.Categorical(y, categories=[0, 1, 2])})
+    model = RepLeafRegressor(n_estimators=3, leaf_model="constant").fit(X, y)
+    # Order differs, 2 was declared but unused, and 3 is unseen.
+    later = pd.DataFrame({"c": pd.Categorical([1, 0, 2, 3, None], categories=[3, 2, 1, 0])})
+    encoded = RepLeafDataset(later, metadata=model.metadata_).get_raw_features()
+    np.testing.assert_array_equal(encoded[:, 0], [1, 0, 2, np.nan, np.nan])
+    expected = model.predict(pd.DataFrame({"c": ["1", "0", "2", "3", None]}))
+    assert expected[0] != expected[1]
+    np.testing.assert_array_equal(model.predict(later), expected)
+    model.save_model(tmp_path / "model")
+    loaded = RepLeafRegressor.load_model(tmp_path / "model")
+    np.testing.assert_array_equal(loaded.predict(later), expected)
+
+
+def test_missing_categorical_frequency_keys():
+    X = pd.DataFrame({"c": pd.Categorical([1, 1, 0, None])})
+    train = RepLeafDataset(X, frequency_encoded_features=["c"])
+    assert train.metadata.frequency_maps["c"] == {"1": 0.5, "0": 0.25}
+    np.testing.assert_array_equal(train.get_raw_features()[:, 0], [0.5, 0.5, 0.25, np.nan])
+    later = pd.DataFrame({"c": pd.Categorical([0, 1, 2])})
+    encoded = RepLeafDataset(later, metadata=train.metadata).get_raw_features()
+    np.testing.assert_array_equal(encoded[:, 0], [0.25, 0.5, 0.0])
+
+
+def test_frequency_keys_of_an_older_model_warn():
+    # 1.15.0 stored "1.0" for the integer label 1 when a row was missing.
+    X = pd.DataFrame({"c": pd.Categorical([1, 1, 0, None])})
+    metadata = RepLeafDataset(X, frequency_encoded_features=["c"]).metadata
+    metadata.frequency_maps["c"] = {"1.0": 0.5, "0.0": 0.25}
+    with pytest.warns(UserWarning, match="same number spelled differently"):
+        RepLeafDataset(X, metadata=metadata)
+
+
 def test_frequency_encoding():
     df = pd.DataFrame(
         {
