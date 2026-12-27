@@ -13,10 +13,15 @@ model) holds within a backend.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from repleafgbm.backends import numpy_backend as _nb
 from repleafgbm.backends.base import BaseSplitBackend, SplitCandidate
+
+if TYPE_CHECKING:
+    from repleafgbm.core.splitter import Splitter
 
 
 class RustSplitBackend(BaseSplitBackend):
@@ -59,6 +64,60 @@ class RustSplitBackend(BaseSplitBackend):
                 return extra, joined.T
             del joined
         return super().bin_extra_columns(raw, columns, max_bins)
+
+    def _linear_steps(
+        self, codes, scores, groups, grad, hess, rows, inside, g_sum, h_sum, noise,
+        l2, rate, steps, max_live, straight_share, n_groups,
+    ) -> list[tuple[int, float, float]] | None:
+        native = getattr(self._native, "linear_steps", None)
+        if (
+            native is None or type(self) is not RustSplitBackend
+            or scores.shape[1] > min(np.getbufsize(), 65536)
+            or grad.dtype != np.float64 or hess.dtype != np.float64
+            or rows.dtype != np.int64 or rows.ndim != 1 or (rows < 0).any()
+            or type(l2) not in (int, float, np.float64) or not l2 >= 0
+            or type(rate) not in (int, float, np.float64)
+            or not 0 < steps <= np.iinfo(np.intp).max
+        ):
+            return None
+        return native(
+            codes, scores, groups, np.ascontiguousarray(grad), np.ascontiguousarray(hess),
+            np.ascontiguousarray(rows), inside, g_sum, h_sum, noise, l2, rate, steps,
+            max_live, straight_share, n_groups,
+        )
+
+    def _grow_symmetric(
+        self, splitter: Splitter, rows: np.ndarray, grad: np.ndarray, hess: np.ndarray,
+        depth: int, strict: bool,
+    ) -> tuple[list, list] | None:
+        native = getattr(self._native, "grow_symmetric", None)
+        # Larger reductions can be chunked by NumPy's iterator.
+        buffer = np.getbufsize()
+        if (
+            native is None or type(self) is not RustSplitBackend
+            or grad.dtype != np.float64 or hess.dtype != np.float64 or hess.ndim != 1
+            or rows.dtype != np.int64 or splitter.n_bins_max > min(buffer, 65536)
+            or type(splitter.l2) not in (int, float, np.float64)
+            or np.result_type(np.float64, splitter.cat_smooth) != np.float64
+            or not isinstance(depth, (int, np.integer))
+            or not isinstance(splitter.max_cat_threshold, (int, np.integer))
+        ):
+            return None
+        features = splitter.active_features
+        # The loop skips histogram selection and remapping for a full list,
+        # even if a caller passed all the columns in a different order.
+        if splitter._all_features_active() and not np.array_equal(
+            features, np.arange(len(features))
+        ):
+            return None
+        subsets = splitter.is_categorical[features] & bool(splitter.level_cat_subsets)
+        return native(
+            self._feature_major(splitter.binned), grad, hess, np.ascontiguousarray(rows),
+            np.ascontiguousarray(features), splitter.n_bins_per_feature[features], subsets,
+            splitter.n_bins_max, splitter.min_samples_leaf, splitter.l2, splitter.cat_smooth,
+            max(1, splitter.min_data_per_group), max(0, splitter.max_cat_threshold),
+            strict, depth, buffer,
+        )
 
     def find_best_level_split(
         self, hists: list[np.ndarray], n_bins_per_feature: np.ndarray,
