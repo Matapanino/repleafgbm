@@ -1591,3 +1591,21 @@ The parts that stand level with CatBoost are opt-in, and the released defaults l
 - My guess: `obl` or `plain_parts` is chosen, 4 to 6% better than `shipped`, and level with `C_default` or a little better.
 - **From df1 on every kernel also sets `RAYON_NUM_THREADS=1`.** Before, the library's Rust part could use idle processors while the rivals had one thread each, so our old times against CatBoost were too good. It changes no loss (tm1's dry run: the same losses with one and four threads).
 - df1a runs as two kernels, df1a1 (37 development tables) and df1a2 (35 of the second set). The verdict is read after both.
+
+### tm1 read by its rules, once, 2026-12-28 00:22: a seventh of the time of the tuned CatBoost, and nothing gained from more threads
+
+315 fits, each alone on a Kaggle CPU machine, no failure; 5 of 144 pairs differ by more than 25%, so the machine was quiet. `results_tm1_s0.jsonl`, `verdict_tm1.txt`; ratios recomputed without the verdict code. Geometric means over 12 tables, 95% interval over tables.
+
+| wall time | one thread | four threads |
+|---|---|---|
+| `R_best` / `C_best20` | **0.145 [0.10, 0.20]** | **0.145 [0.11, 0.18]** |
+| `R_best` / `C_default` | 7.5 [3.9, 13.1] | 8.4 [5.0, 13.5] |
+| `R_full` / `C_default` | 2.1 [1.1, 3.6] | 2.4 [1.4, 3.7] |
+| `R_default` / `C_default` | 0.42 | 0.47 |
+| `L_default`, `X_default` / `C_default` | 0.13, 0.24 | 0.19, 0.27 |
+
+- **What may be claimed**: one setting of RepLeafGBM is level with CatBoost tuned over 20 settings (91 tables, no difference shown) and takes about 15% of its time (12 tables). Not "as fast as CatBoost": against CatBoost's defaults the same setting takes 7 to 8 times as long.
+- **Four threads do not help the library**: 1.03 times faster, 1.0 to 1.6 processors in use. They hardly help CatBoost either on tables this small (1.16; 2.2 on the largest).
+- **Where the time goes** (`R_best`, one thread, the smallest, the middle and the largest table): the Rust part does 4 to 30% of the work. The rest is Python and NumPy on small arrays, once per level of every tree: choosing among category sets (`_best_level_set`, 6 to 22%), sums (8 to 14%), stacking the children's statistics (3 to 9%), committing splits.
+- So the next step is not more threads but **growing a whole oblivious tree inside Rust**, with the same result bit for bit. If the Python around the Rust calls disappeared, two to three times less time is possible. `R_full` would then be as fast as `C_default`, and the rule of df1 would admit it as the default.
+- My guesses: a tenth of `C_best20` (it is a seventh), three times `C_default` (it is seven and a half), four threads help CatBoost more (true, but little).
