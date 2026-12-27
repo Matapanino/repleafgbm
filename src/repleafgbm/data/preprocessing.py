@@ -142,7 +142,7 @@ def infer_metadata(
     frequency_maps: dict[str, dict[str, float]] = {}
     n_rows = len(X)
     for feat in frequency_encoded_features:
-        col = _get_column(X, labels, feat)
+        col = _category_values(_get_column(X, labels, feat))
         counts: dict[str, int] = {}
         for v in col:
             if not _is_missing(v):
@@ -188,6 +188,8 @@ def encode_features(X: Any, metadata: FeatureMetadata) -> np.ndarray:
     freq_set = set(metadata.frequency_maps)
     for j, name in enumerate(metadata.feature_names):
         col = _get_column(X, labels, name)
+        if name in cat_set or name in freq_set:
+            col = _category_values(col)
         if name in cat_set:
             mapping = {c: float(i) for i, c in enumerate(metadata.category_maps[name])}
             out[:, j] = [
@@ -200,6 +202,7 @@ def encode_features(X: Any, metadata: FeatureMetadata) -> np.ndarray:
             out[:, j] = [
                 np.nan if _is_missing(v) else freq.get(str(v), 0.0) for v in col
             ]
+            _warn_if_respelled(name, col[out[:, j] == 0.0], freq)
         else:
             try:
                 out[:, j] = np.asarray(col, dtype=np.float64)
@@ -241,7 +244,7 @@ def _warn_if_respelled(name: str, unseen: Any, mapping: dict[str, float]) -> Non
         if number in known:
             warnings.warn(
                 f"Categorical feature {name!r} contains {text!r}, which was not seen "
-                f"in training and is treated as missing, but {known[number]!r} was: "
+                f"in training and matches no category, but {known[number]!r} was: "
                 "the same number spelled differently. Convert the column to the "
                 "type it had in training.",
                 UserWarning,
@@ -273,11 +276,26 @@ def _column_labels(X: Any, feature_names: list[str]) -> dict[str, Any]:
 
 def _get_column(X: Any, labels: dict[str, Any], name: str):
     if _is_dataframe(X):
-        return X[labels[name]].to_numpy()
+        import pandas as pd
+
+        col = X[labels[name]]
+        if isinstance(col.dtype, pd.CategoricalDtype):
+            return col.array
+        return col.to_numpy()
     arr = np.asarray(X)
     if arr.ndim == 1:
         arr = arr.reshape(-1, 1)
     return arr[:, labels[name]]
+
+
+def _category_values(col: Any) -> np.ndarray:
+    if isinstance(col, np.ndarray):
+        return col
+    # Use the same text as _declared_categories. Converting to NumPy first
+    # can turn integer labels into floats when even one row is missing.
+    # Pandas uses code -1 for missing rows, so reserve the last slot for them.
+    labels = np.array([*map(str, col.categories), None], dtype=object)
+    return labels[col.codes]
 
 
 def _is_missing(v: Any) -> bool:
