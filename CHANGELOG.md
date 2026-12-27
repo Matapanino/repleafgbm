@@ -18,6 +18,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ### Fixed
 
+- A missing row in a pandas categorical column with integer labels no longer makes
+  every row count as missing, in training, validation, and prediction; nor does one in a
+  column of dates. Retrain models that were fitted on such a column: they did not see it.
+  A saved model that used it in `frequency_encoded_features` holds labels like `"1.0"` for
+  `1`; these no longer match, and a warning now says so.
 - Pair columns no longer hold -0.0. Next to 0.0 it made the sign of a threshold at zero
   random, so two equal fits could save files that differ in that sign. Predictions were and
   are the same.
