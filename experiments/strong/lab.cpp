@@ -31,7 +31,7 @@ struct Rng {
   double normal() { double a = u(), b = u(); if (a < 1e-300) a = 1e-300; return std::sqrt(-2 * std::log(a)) * std::cos(6.283185307179586 * b); }
 };
 struct Cell { double g, h, n; };
-struct Split { double gain = -1; int f = -1, bin = -1; bool nan_left = true, cat = false, exact = false; double thr = 0; uint64_t mask[4] = {0, 0, 0, 0}; int sk = -1; double sb[2] = {0, 0}, sm[2] = {0, 0}; };
+struct Split { double gain = -1; int f = -1, bin = -1; bool nan_left = true, cat = false, exact = false; double thr = 0; uint64_t mask[4] = {0, 0, 0, 0}; int wide = -1, sk = -1; double sb[2] = {0, 0}, sm[2] = {0, 0}; };
 struct Node { int l = -1, r = -1, start = 0, len = 0, ostart = 0, olen = 0, depth = 0, parent = -1, hist = -1, leaf = -1; double G = 0, H = 0, v = 0, o = 0; Split s; };
 
 // Inverse normal CDF (Acklam's rational approximation).
@@ -70,7 +70,10 @@ static void chol_solve(const vector<double>& L, int d, const double* r, double* 
 
 struct Lab {
   const double* p; int N, ntr, nva, nte, d, K, task;
-  Rng rng; Lab(uint64_t s) : rng(s) {}
+  Rng rng, extra; Lab(uint64_t s) : rng(s), extra(s ^ 0xd1b54a32d192ed03ULL) {}
+  int sum_f = -1, dir_f = -1; double counts[6] = {};
+  vector<int> wide_cols, sizes; vector<vector<int>> codes;
+  vector<vector<u8>> sets;  // one variable-length membership table per selected level
   int M = 0, MC = 0, D = 0;                       // projections, total columns
   vector<u8> bins;                        // (D, N) column-major
   vector<int> nb; vector<char> iscat;     // bins per column
@@ -120,7 +123,9 @@ struct Lab {
   void release(Node& nd) { if (nd.hist >= 0) { freeh.push_back(nd.hist); nd.hist = -1; } }
   const double* Xr = nullptr;             // raw feature values, row-major
   double val(int f, int r) const { return f < d ? Xr[(size_t)r * d + f] : (double)Pj[(size_t)(f - d) * N + r]; }
-  bool left(const Split& s, int r) const { u8 b = bins[(size_t)s.f * N + r]; return s.exact && b != MISS ? val(s.f, r) <= s.thr : go_left(s, b); }
+  bool left(const Split& s, int r) const {
+    if (s.wide >= 0) return sets[s.wide][codes[s.f][r]];
+    u8 b = bins[(size_t)s.f * N + r]; return s.exact && b != MISS ? val(s.f, r) <= s.thr : go_left(s, b); }
   // Put a numeric cut inside the empty gap between the training rows of the given nodes (one node, or a
   // whole symmetric level), optionally after searching the two bins around it for the best exact cut.
   void refine(const vector<int>& Q, Split& s) {
@@ -202,8 +207,13 @@ struct Lab {
   // Second-order loss decrease of a split on the training rows the tree did not sample, per unit of step;
   // ``honest`` is the step at which the leaf values are judged (1 = as if applied in full).
   double oob_gain(const Node& nd, const Split& s) const {
-    size_t c = std::find(cols.begin(), cols.end(), s.f) - cols.begin(); const Cell* q = &pool[nd.hist][c * NB]; double gl = 0, hl = 0, l2 = P(L2);
-    for (int b = 0; b < NB; b++) if (go_left(s, (u8)b)) { gl += q[b].g; hl += q[b].h; }
+    double gl = 0, hl = 0, l2 = P(L2);
+    if (s.wide >= 0) {
+      for (int j = 0; j < nd.len; j++) { int r = idx[nd.start + j]; if (left(s, r)) { gl += g[r]; hl += h[r]; } }
+    } else {
+      size_t c = std::find(cols.begin(), cols.end(), s.f) - cols.begin(); const Cell* q = &pool[nd.hist][c * NB];
+      for (int b = 0; b < NB; b++) if (go_left(s, (u8)b)) { gl += q[b].g; hl += q[b].h; }
+    }
     auto w = [&](double G, double H) { return H > 1e-9 ? -G / (H + l2) : 0.0; }; const double w0 = w(nd.G, nd.H), wl = w(gl, hl), wr = w(nd.G - gl, nd.H - hl); double out = 0;
     const double at = P(HONEST) > 0 ? P(HONEST) : 1.0; for (int j = 0; j < nd.olen; j++) { int r = oidx[nd.ostart + j]; double v = left(s, r) ? wl : wr; out += g[r] * (w0 - v) + 0.5 * at * h[r] * (w0 * w0 - v * v); }
     return out;
@@ -227,16 +237,17 @@ struct Lab {
   void find_cat(Node& nd, const Cell* q, int f, int k, double base, double noise, double& best) {
     int pr[NB], m = 0; double mg = min_group(f), cs = P(CAT_SMOOTH), l2 = P(L2) + P(CAT_L2);
     for (int b = 0; b < k; b++) if (q[b].n >= mg) pr[m++] = b;
-    if (m < 2) return;
+    bool both = P(MISS_ALONE) > 0 && q[MISS].n > 0;
+    if (m < 2 && !both) return;
     std::stable_sort(pr, pr + m, [&](int a, int b) { return q[a].g / (q[a].h + cs) < q[b].g / (q[b].h + cs); });
     const Cell& ms = q[MISS]; double msl = P(MIN_DATA), mh = P(MIN_HESS);
-    for (int dir = 0; dir < 2; dir++) {
-      int lim = std::min(m - 1, (int)P(CAT_MAX)); double cg = ms.g, ch = ms.h, ct = ms.n; uint64_t mk[4] = {0, 0, 0, 0};
-      for (int c = 0; c < lim; c++) {
-        int b = dir ? pr[m - 1 - c] : pr[c]; cg += q[b].g; ch += q[b].h; ct += q[b].n; mk[b >> 6] |= 1ULL << (b & 63);
+    for (int md = 0; md <= both; md++) for (int dir = 0; dir < 2; dir++) {
+      int lim = std::min(both ? m : m - 1, (int)P(CAT_MAX)); double cg = md ? 0 : ms.g, ch = md ? 0 : ms.h, ct = md ? 0 : ms.n; uint64_t mk[4] = {};
+      for (int c = both && !md && !dir ? -1 : 0; c < lim; c++) {
+        if (c >= 0) { int b = dir ? pr[m - 1 - c] : pr[c]; cg += q[b].g; ch += q[b].h; ct += q[b].n; mk[b >> 6] |= 1ULL << (b & 63); }
         double rn = nd.len - ct, rh = nd.H - ch; if (ct < msl || rn < msl || ch < mh || rh < mh) continue;
         double rg = nd.G - cg, gain = cg * cg / (ch + l2) + rg * rg / (rh + l2) - base + noise;
-        if (gain > best) { best = gain; Split s; s.gain = gain; s.f = f; s.cat = true; s.nan_left = true; std::memcpy(s.mask, mk, sizeof mk); nd.s = s; }
+        if (gain > best) { best = gain; Split s; s.gain = gain; s.f = f; s.cat = true; s.nan_left = !md; std::memcpy(s.mask, mk, sizeof mk); nd.s = s; }
       }
     }
   }
@@ -353,7 +364,7 @@ struct Lab {
       lines[i].push_back(a); nline++; imp[a.f] += best;
       if (flat || (exact && P(GLM_EXACT) > 1)) { take_out(nd, a); continue; }
       nd.G = 0; for (int j = 0; j < nd.len; j++) { const int r = idx[nd.start + j]; g[r] += h[r] * line_x(a, r); nd.G += g[r]; } release(nd); build(nd);
-      if (P(OB_HONEST) > 0) for (int j = 0; j < nd.olen; j++) { const int r = oidx[nd.ostart + j]; g[r] += h[r] * line_x(a, r); }  // the held-out rows judge what the line leaves
+      if (P(OB_HONEST) > 0 || !wide_cols.empty()) for (int j = 0; j < nd.olen; j++) { const int r = oidx[nd.ostart + j]; g[r] += h[r] * line_x(a, r); }  // the held-out rows judge what the line leaves
     }
   }
   void add_lines(vector<double>& out, const vector<int>& leaf_of, double rate) {
@@ -361,9 +372,9 @@ struct Lab {
     const double w = P(LINE_STEP) > 0 ? P(LINE_STEP) / rate : 1.0; for (int i = 0; i < N; i++) for (const Line& a : path[leaf_of[i]]) out[i] += (a.step ? w : 1.0) * line_x(a, i);
   }
   void grow(int m) {
-    lines.clear(); act.clear(); xh.clear(); xt.clear(); drawn_x = -2;
+    sets.clear(); lines.clear(); act.clear(); xh.clear(); xt.clear(); drawn_x = -2;
     T.clear(); T.reserve(2 * (int)P(NUM_LEAVES) + 600); Node R; R.len = m; for (int j = 0; j < m; j++) { R.G += g[idx[j]]; R.H += h[idx[j]]; }
-    if (P(HONEST) > 0 || P(OB_HONEST) > 0) R.olen = (int)oidx.size();
+    if (P(HONEST) > 0 || P(OB_HONEST) > 0 || !wide_cols.empty()) R.olen = (int)oidx.size();
     T.push_back(R); build(T[0]);
     if (P(SYMMETRIC) > 0 && !warm) { grow_sym(); return; }
     take_lines(0); find(T[0]); int leaves = 1; int cap = warm ? 1 : (int)P(NUM_LEAVES); vector<int> live(1, 0);
@@ -383,14 +394,16 @@ struct Lab {
   void sym_find_cat(const vector<int>& lev, size_t c, int f, int k, double base, double noise, double& best, Split& bs) {
     Cell t[NB]; std::memset((void*)t, 0, sizeof t); for (int i : lev) { const Cell* q = &pool[T[i].hist][c * NB]; for (int b = 0; b < k; b++) { t[b].g += q[b].g; t[b].h += q[b].h; t[b].n += q[b].n; } }
     int pr[NB], m = 0; double mg = min_group(f), cs = P(CAT_SMOOTH), l2 = P(L2) + P(CAT_L2); for (int b = 0; b < k; b++) if (t[b].n >= mg) pr[m++] = b;
-    if (m < 1) return;
+    // The empty mask separates missing alone, then try each nonempty mask in both directions.
+    bool both = false; if (P(MISS_ALONE) > 0) for (int i : lev) both |= pool[T[i].hist][c * NB + MISS].n > 0;
+    if (m < 1 && !both) return;
     std::stable_sort(pr, pr + m, [&](int a, int b) { return t[a].g / (t[a].h + cs) < t[b].g / (t[b].h + cs); });
     double lb = -INF; Split ls;
-    auto scan = [&]() { for (int dir = 0; dir < 2; dir++) {
-      int lim = std::min(m, (int)P(CAT_MAX)); double ac[NB] = {0};
-      for (size_t a = 0; a < lev.size(); a++) { const int i = lev[a]; const double wn = lw[a]; const Cell* q = &pool[T[i].hist][c * NB]; double cg = q[MISS].g, ch = q[MISS].h;
-        for (int j = 0; j < lim; j++) { int b = dir ? pr[m - 1 - j] : pr[j]; cg += q[b].g; ch += q[b].h; const double t_ = part(cg, ch, l2) + part(T[i].G - cg, T[i].H - ch, l2); if (P(SYM_NORM) > 0) ac[j] += wn * t_; else ac[j] += t_; } }
-      for (int j = 0; j < lim; j++) { double gain = ac[j] - base + noise; if (gain > lb) { lb = gain; ls = Split(); ls.gain = gain; ls.f = f; ls.cat = true; ls.nan_left = true; for (int a = 0; a <= j; a++) { int b = dir ? pr[m - 1 - a] : pr[a]; ls.mask[b >> 6] |= 1ULL << (b & 63); } } }
+    auto scan = [&]() { for (int md = 0; md <= both; md++) for (int dir = 0; dir < 2; dir++) {
+      int lim = std::min(m, (int)P(CAT_MAX)), start = both && !md && !dir ? -1 : 0; double buf[NB + 1] = {}, *ac = buf + 1;
+      for (size_t a = 0; a < lev.size(); a++) { const int i = lev[a]; const double wn = lw[a]; const Cell* q = &pool[T[i].hist][c * NB]; double cg = md ? 0 : q[MISS].g, ch = md ? 0 : q[MISS].h;
+        for (int j = start; j < lim; j++) { if (j >= 0) { int b = dir ? pr[m - 1 - j] : pr[j]; cg += q[b].g; ch += q[b].h; } const double t_ = part(cg, ch, l2) + part(T[i].G - cg, T[i].H - ch, l2); if (P(SYM_NORM) > 0) ac[j] += wn * t_; else ac[j] += t_; } }
+      for (int j = start; j < lim; j++) { double gain = ac[j] - base + noise; if (gain > lb) { lb = gain; ls = Split(); ls.gain = gain; ls.f = f; ls.cat = true; ls.nan_left = !md; for (int a = 0; a <= j; a++) { int b = dir ? pr[m - 1 - a] : pr[a]; ls.mask[b >> 6] |= 1ULL << (b & 63); } } }
     } };
     scan();
     if (P(SYM_CAT) > 1 && m > 3 && lev.size() > 1) {
@@ -399,7 +412,7 @@ struct Lab {
       auto order = [&]() { double w = 0; for (double x : u) w += x * x; w /= A; if (!(w > 0)) return false;
         for (int j = 0; j < m; j++) { const int b = pr[j]; double x = 0, v = cs * w; for (size_t a = 0; a < A; a++) if (u[a] != 0) { const Cell& q = cell(a, b); x += u[a] * (q.g - q.h * mean(a)); v += u[a] * u[a] * q.h; } key[b] = v > 0 ? x / v : 0; }
         std::stable_sort(pr, pr + m, [&](int a, int b) { return key[a] < key[b]; }); return true; };
-      auto contrast = [&]() { for (size_t a = 0; a < A; a++) { const Node& nd = T[lev[a]]; const Cell& q = cell(a, MISS); double G_ = q.g, H_ = q.h; for (int b = 0; b < k; b++) if (ls.mask[b >> 6] >> (b & 63) & 1) { G_ += cell(a, b).g; H_ += cell(a, b).h; }
+      auto contrast = [&]() { for (size_t a = 0; a < A; a++) { const Node& nd = T[lev[a]]; const Cell& q = cell(a, MISS); double G_ = ls.nan_left ? q.g : 0, H_ = ls.nan_left ? q.h : 0; for (int b = 0; b < k; b++) if (ls.mask[b >> 6] >> (b & 63) & 1) { G_ += cell(a, b).g; H_ += cell(a, b).h; }
           u[a] = H_ > 1e-9 && nd.H - H_ > 1e-9 ? G_ / (H_ + l2) - (nd.G - G_) / (nd.H - H_ + l2) : 0; } };
       if (ls.f >= 0) { contrast(); if (order()) scan(); }
       size_t at = 0; double most = -1; for (size_t a = 0; a < A; a++) { double v = 0; for (int j = 0; j < m; j++) { const Cell& q = cell(a, pr[j]); const double x = q.g - q.h * mean(a); v += x * x / (q.h + cs); } if (v > most) { most = v; at = a; } }
@@ -426,11 +439,88 @@ struct Lab {
     double price = P(DEV_PRICE) * noise * std::max(claim(C, nd.len) - 1, 0.0) * (1 - std::pow((double)K_, -0.7));
     if (nd.s.gain - sh > price) { refine(vector<int>(1, i), nd.s); use = nd.s; nown++; }
   }
+  // Sweep whole levels in pooled residual order. Update only the nodes touched by each level.
+  void wide_split(const vector<int>& lev, double base, Split& bs) {
+    const Split ordinary = bs; double threshold = -1;
+    for (int f : wide_cols) {
+      const int k = sizes[f]; vector<Cell> total(k), prefix(lev.size());
+      vector<int> first(k, -1), next(T[0].len), node(T[0].len), order;
+      for (int j = 0; j < (int)lev.size(); j++) { const Node& nd = T[lev[j]];
+        for (int a = nd.start; a < nd.start + nd.len; a++) {
+          int r = idx[a], b = codes[f][r]; node[a] = j; next[a] = first[b]; first[b] = a;
+          total[b].g += g[r]; total[b].h += h[r]; total[b].n++;
+        }
+      }
+      vector<double> key(k);
+      for (int b = 0; b < k; b++) if (first[b] >= 0) { order.push_back(b); key[b] = -total[b].g / (total[b].h + P(CAT_SMOOTH)); }
+      std::sort(order.begin(), order.end(), [&](int a, int b) { return key[a] != key[b] ? key[a] < key[b] : a < b; });
+      double l2 = P(L2) + P(CAT_L2), gain = -base; vector<double> score(lev.size());
+      for (size_t j = 0; j < lev.size(); j++) { const Node& nd = T[lev[j]]; gain += score[j] = lw[j] * part(nd.G, nd.H, l2); }
+      double best = std::max(1e-12, bs.gain); int cut = 0, rows = 0, chosen = 0;
+      for (int t = 0; t + 1 < (int)order.size(); t++) {
+        for (int a = first[order[t]]; a >= 0; a = next[a]) {
+          int j = node[a], r = idx[a]; const Node& nd = T[lev[j]]; Cell& z = prefix[j]; z.g += g[r]; z.h += h[r]; rows++;
+          double v = lw[j] * (part(z.g, z.h, l2) + part(nd.G - z.g, nd.H - z.h, l2));
+          gain += v - score[j]; score[j] = v;
+        }
+        if (gain > best) { best = gain; cut = t + 1; chosen = rows; }
+      }
+      if (!cut) continue;
+      if (threshold < 0) { threshold = 0; if (ordinary.f >= 0) for (int i : lev) threshold += oob_gain(T[i], ordinary); threshold = std::max(0.0, threshold); }
+      Split s; s.f = f; s.cat = true; s.gain = best; s.wide = (int)sets.size();
+      sets.emplace_back(k, 2 * chosen >= T[0].len);
+      for (int t = 0; t < (int)order.size(); t++) sets.back()[order[t]] = t < cut;
+      double o = 0; for (int i : lev) o += oob_gain(T[i], s);
+      if (o > threshold) bs = s; else sets.pop_back();
+    }
+  }
+
+  // Whiten by the Cholesky factor of sum A + I, solve the symmetric 2x2 problem, then map back.
+  void direction(const vector<int>& lev, int f) {
+    cols.back() = f; nb[f] = 0; vector<int> pairs;
+    for (int m = 0; m < M; m++) if (pjf[m].size() == 2 && !iscat[pjf[m][1]]) pairs.push_back(m);
+    if (pairs.empty()) return;
+    const bool control = P(DIR_LEARN) == 2;
+    if (control) pairs = {pairs[extra.below((int)pairs.size())]};
+    double best = -1, wx = 0, wy = 0; const float *x = nullptr, *y = nullptr;
+    auto column = [&](int a) { return &S[(std::lower_bound(num.begin(), num.end(), a) - num.begin()) * N]; };
+    for (int m : pairs) {
+      const float *u = column(pjf[m][0]), *v = column(pjf[m][1]);
+      double a = 1, b = 0, c = 1, p = 0, q = 0, t = 0;
+      if (!control) for (int i : lev) {
+        const Node& nd = T[i]; if (!(nd.H > 0)) continue;
+        double sx = 0, sy = 0, rx = 0, ry = 0;
+        for (int j = nd.start; j < nd.start + nd.len; j++) {
+          int r = idx[j]; double X = u[r], Y = v[r], hx = h[r] * X, hy = h[r] * Y;
+          sx += hx; sy += hy; rx += g[r] * X; ry += g[r] * Y;
+          a += hx * X; b += hx * Y; c += hy * Y;
+        }
+        double mx = sx / nd.H, my = sy / nd.H; a -= sx * mx; b -= sx * my; c -= sy * my;
+        rx -= mx * nd.G; ry -= my * nd.G; double w = 1 / (nd.H + 1);
+        p += w * rx * rx; q += w * rx * ry; t += w * ry * ry;
+      }
+      double l = std::sqrt(a), z = b / a, h2 = std::sqrt(c - z * b);
+      double A = p / a, B = (q - z * p) / (l * h2), C = (t - 2 * z * q + z * z * p) / (h2 * h2);
+      double ratio = 0.5 * (A + C + std::hypot(A - C, 2 * B));
+      if (ratio > best) {
+        double angle = control ? 6.283185307179586 * extra.u() : 0.5 * std::atan2(2 * B, A - C);
+        best = ratio; wy = std::sin(angle) / h2; wx = std::cos(angle) / l - z * wy;
+        x = u; y = v; pjf[f - d] = pjf[m];
+      }
+    }
+    if (!x) return;
+    vector<float> v(N); for (int r = 0; r < N; r++) v[r] = wx * x[r] + wy * y[r];
+    bin_projection(f - d, v.data(), T[0].len);
+    // Reuse one histogram slot, keeping earlier levels' bins intact for prediction.
+    for (int i : lev) { Node& nd = T[i]; Cell* dest = &pool[nd.hist][(cols.size() - 1) * NB]; std::fill(dest, dest + NB, Cell{});
+      for (int j = nd.start; j < nd.start + nd.len; j++) { int r = idx[j]; Cell& cell = dest[bins[(size_t)f * N + r]]; cell.g += g[r]; cell.h += h[r]; cell.n++; } }
+  }
   void grow_sym() {
     vector<int> lev(1, 0); int dep = (int)P(MAX_DEPTH); double l2 = P(L2);
     vector<double> acc(NB), own_(NB, 0.0), sacc(NB, 0.0); const bool norm = P(SYM_NORM) > 0, scat = P(SYM_CAT) > 0, own = P(DEV_PRICE) >= 0;
     for (int L = 0; L < dep; L++) {
       for (int i : lev) take_lines(i);
+      if (dir_f >= 0) direction(lev, dir_f + L);
       int nact = 0; double sfee = 0; if (P(SLOPE_SPLIT) > 0 && P(NODE_LINE) > 0 && !warm) { if (xh.size() < T.size()) { xh.resize(T.size()); xt.resize(T.size()); } if (act.size() < T.size()) act.resize(T.size(), -1); double rows = 0;
         for (int i : lev) { if (T[i].len < 2 * P(SLOPE_MIN) || !(T[i].H > 0)) continue; const int t_ = pick_trend(i); if (t_ >= 0) act[i] = t_; if (act[i] < 0 && P(SLOPE_DRAW) > (task == 0 ? 1 : 0)) { if (drawn_x == -2) drawn_x = draw_x(); act[i] = drawn_x; } if (act[i] < 0) continue; build_x(i); nact++; sfee += pooled_noise(T[i]) * T[i].len; rows += T[i].len; }
         sfee *= P(SLOPE_FEE) / std::max(rows, 1.0); }
@@ -463,8 +553,16 @@ struct Lab {
       // sample compare the best split of either kind: for this level (1), or by a running sum over levels and rounds (2).
       if (P(OB_HONEST) > 0 && bs.f >= d && plain.f >= 0) { double o = 0; for (int i : lev) o += oob_gain(T[i], bs) - oob_gain(T[i], plain); pairs_ahead = 0.99 * pairs_ahead + o;
         nask++; if (!((P(OB_HONEST) > 1 ? pairs_ahead : o) > 0)) { nrefused++; bs = plain; } }
+      if (!wide_cols.empty() && T[0].olen) wide_split(lev, base, bs);
       if (bs.f < 0) break;
       if (P(HONEST) > 0 && !(P(HONEST_PRUNE) > 0)) { double o = 0; for (int i : lev) o += oob_gain(T[i], bs); nask++; if (!(o > 0)) { nrefused++; break; } }
+      counts[0]++;
+      if (bs.wide >= 0) counts[3]++;
+      else if (bs.cat && P(MISS_ALONE) > 0) {
+        if (!(bs.mask[0] | bs.mask[1] | bs.mask[2] | bs.mask[3])) counts[1]++;
+        else if (!bs.nan_left) counts[2]++;
+      } else if (dir_f >= 0 && bs.f >= dir_f) counts[4]++;
+      else if (bs.f == sum_f) counts[5]++;
       const bool slopes = bs.sk > 0; bs.sk = -1; refine(lev, bs); vector<Split> use(lev.size(), bs); for (auto& s : use) s.gain = bs.gain / lev.size();
       if (slopes) { nssplit++; const size_t c = std::find(cols.begin(), cols.end(), bs.f) - cols.begin(); for (size_t j = 0; j < lev.size(); j++) if (lev[j] < (int)xh.size() && !xh[lev[j]].empty()) slope_children(lev[j], c, use[j]); }
       if (own && lev.size() > 1) for (size_t j = 0; j < lev.size(); j++) own_split(lev[j], (int)lev.size(), scanned, bs, use[j]);
@@ -477,24 +575,27 @@ struct Lab {
   }
 
   // Approximate quantile bins through a fine uniform grid over the central 99% range (train rows only).
-  void bin_projection(int m, float* v) {
-    static const int GC = 2048; const int B = std::min(254, (int)P(MAX_BINS)); vector<float> q; int step = std::max(1, ntr / 1024);
-    for (int i = rng.below(step); i < ntr; i += step) q.push_back(v[i]);
+  void bin_projection(int m, float* v, int drawn = 0) {
+    static const int GC = 2048; const int B = std::min(254, (int)P(MAX_BINS)); vector<float> q; const int rows = drawn ? drawn : ntr;
+    int step = std::max(1, rows / 1024);
+    for (int i = (drawn ? extra : rng).below(step); i < rows; i += step) q.push_back(v[drawn ? idx[i] : i]);
     std::sort(q.begin(), q.end()); float lo = q[(size_t)(0.005 * (q.size() - 1))], hi = q[(size_t)(0.995 * (q.size() - 1))];
     u8* b = &bins[(size_t)(d + m) * N]; if (!(hi > lo) || !std::isfinite(hi - lo)) { lo = q.front(); hi = q.back(); }
     if (!(hi > lo) || !std::isfinite(hi - lo)) { std::fill(b, b + N, (u8)0); nb[d + m] = 0; std::fill(v, v + N, 0.f); return; }
     float sc_ = (GC - 1) / (hi - lo); vector<int> cell(N), cnt(GC, 0);
     for (int i = 0; i < N; i++) { float c = (v[i] - lo) * sc_; cell[i] = c > 0 ? (c < GC - 1 ? (int)c : GC - 1) : 0; }
-    for (int i = 0; i < ntr; i++) cnt[cell[i]]++;
-    vector<u8> lut(GC); double per = (double)ntr / B, acc = 0; int cur = 0; for (int c = 0; c < GC; c++) { lut[c] = (u8)cur; acc += cnt[c]; if (acc >= (cur + 1) * per && cur < B - 1 && cnt[c]) cur = std::min(B - 1, std::max(cur + 1, (int)(acc / per))); }
+    for (int i = 0; i < rows; i++) cnt[cell[drawn ? idx[i] : i]]++;
+    vector<u8> lut(GC); double per = (double)rows / B, acc = 0; int cur = 0; for (int c = 0; c < GC; c++) { lut[c] = (u8)cur; acc += cnt[c]; if (acc >= (cur + 1) * per && cur < B - 1 && cnt[c]) cur = std::min(B - 1, std::max(cur + 1, (int)(acc / per))); }
     if (P(OB_EDGES) > 0 && *std::max_element(cnt.begin(), cnt.end()) > 4 * per) {  // too many rows in one cell of the equal-width grid
       vector<float> t; for (int c = 1; c < B; c++) t.push_back(q[(size_t)((double)c / B * (q.size() - 1))]); t.erase(std::unique(t.begin(), t.end()), t.end());
-      std::fill(cnt.begin(), cnt.end(), 0); for (int i = 0; i < N; i++) { cell[i] = (int)(std::lower_bound(t.begin(), t.end(), v[i]) - t.begin()); if (i < ntr) cnt[cell[i]]++; }
+      std::fill(cnt.begin(), cnt.end(), 0); for (int i = 0; i < N; i++) { cell[i] = (int)(std::lower_bound(t.begin(), t.end(), v[i]) - t.begin()); if (!drawn && i < ntr) cnt[cell[i]]++; }
+      if (drawn) for (int i = 0; i < drawn; i++) cnt[cell[idx[i]]]++;
       int id = 0; for (int c = 0; c < GC; c++) { if (c > 0 && cnt[c] > 0) id++; lut[c] = (u8)std::min(id, B - 1); }
     }
     // Compact the codes so that every bin id below nb is reachable.
     int used = -1, last = -1; for (int c = 0; c < GC; c++) { if (lut[c] != last) { last = lut[c]; used++; } lut[c] = (u8)used; }
     nb[d + m] = used + 1; for (int i = 0; i < N; i++) b[i] = lut[cell[i]];
+    if (drawn) return;
     // Standardise and clip the values that linear leaves may read.
     double mu = 0, sd = 0; for (int i = 0; i < ntr; i++) mu += std::min(std::max(v[i], lo), hi); mu /= ntr; for (int i = 0; i < ntr; i++) { double t = std::min(std::max(v[i], lo), hi) - mu; sd += t * t; } sd = std::sqrt(sd / ntr); if (!(sd > 0)) sd = 1;
     for (int i = 0; i < N; i++) v[i] = (float)((std::min(std::max(v[i], lo), hi) - mu) / sd);
@@ -700,6 +801,7 @@ struct Lab {
       for (int i = 0; i < N; i++) if (B[i] != MISS) { Zb[(size_t)j * N + i] = (float)std::min(std::max(ctr[f][B[i]], -5.0), 5.0); if (two > 1) Zb[(size_t)(dn + j) * N + i] = (float)r[B[i]]; } }
   }
   void glm_round(vector<double>& Fk, int cnt, const vector<int>& other, double rate) {
+    vector<double> sum(sum_f >= 0 ? N : 0); vector<int> sources;
     const int base = (int)(Zb.size() / N), cand = base + (P(GLM_PAIRS) > 0 ? M : 0); const double l2 = P(L2); double H = 0; for (int i = 0; i < cnt; i++) H += h[idx[i]];
     vector<double> mu(cand), A(cand); vector<char> out(cand, 0); auto col = [&](int c) { return c < base ? &Zb[(size_t)c * N] : &Pj[(size_t)(c - base) * N]; }; auto cut = [](float x) { return std::min(std::max((double)x, -5.0), 5.0); };
     for (int c = 0; c < cand; c++) { const float* z = col(c); double a = 0, q = 0; for (int i = 0; i < cnt; i++) { const double x = cut(z[idx[i]]), w = h[idx[i]]; a += w * x; q += w * x * x; } mu[c] = a / H; A[c] = q - a * a / H; if (!(A[c] > 1e-6 * H)) out[c] = 1; }
@@ -713,10 +815,22 @@ struct Lab {
         for (int i = 0; i < cnt; i++) { const u8 b = B[idx[i]]; const int q = b == MISS ? 8 : b * w / k; gg[q] += g[idx[i]]; hh[q] += h[idx[i]]; } for (int q = 0; q < 9; q++) if (hh[q] > 1e-9) { all += gg[q] * gg[q] / hh[q]; on++; }
         if (best - s2 < P(GLM_PURE) * (all - (on - 1) * s2)) { out[pick] = 1; continue; } }
       double t = 0, tv = 0; for (int q : other) { if (q >= ntr) break; const double e = slope * (cut(z[q]) - mu[pick]), u = g[q] * e + 0.5 * h[q] * e * e; t += u; tv += u * u; } if (!(t < 0)) { out[pick] = 1; continue; }
+      // Accumulate accepted unshrunk lines, counting rank and pair inputs by original column.
+      if (sum_f >= 0) {
+        if (pick < base) sources.push_back(num[pick % dn]);
+        else for (int f : pjf[pick - base]) if (std::binary_search(num.begin(), num.end(), f)) sources.push_back(f);
+        double b = P(LINE_SUM) == 2 && extra.u() < 0.5 ? -slope : slope;
+        for (int i = 0; i < N; i++) sum[i] += b * (cut(z[i]) - mu[pick]);
+      }
       if (pick >= base) pline[pick - base] -= t, lvar[pick - base] += tv;  // gain of the full line on the rows outside the sample
       if (P(GLM_IMP) > 0) { if (pick < base) imp[num[pick % dn]] += best; else for (int q : pjf[pick - base]) imp[q] += best / pjf[pick - base].size(); }
       if (exact) { const double u = P(GLM_FULL) > 0 ? slope : rate * slope; for (int i = 0; i < ntr; i++) shf[i] += u * (cut(z[i]) - mu[pick]); }
       aglm++; for (int i = 0; i < N; i++) { const double e = rate * slope * (cut(z[i]) - mu[pick]); Fk[i] += e; if (i < ntr) g[i] += h[i] * (P(GLM_FULL) > 0 ? e / rate : e); } }
+    if (sum_f >= 0) {
+      std::sort(sources.begin(), sources.end()); sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
+      if (sources.size() >= 3) { vector<float> v(sum.begin(), sum.end()); pjf[sum_f - d] = sources;
+        bin_projection(sum_f - d, v.data(), cnt); if (nb[sum_f]) cols.push_back(sum_f); }
+    }
     if (exact) for (int i = 0; i < ntr; i++) exact_row(i);
   }
   // One-column curves and category levels in the linear rounds. Same loop as glm_round, but a column offers besides its line
@@ -824,10 +938,24 @@ struct Lab {
     for (int f = 0; f < d; f++) if (!cat[f]) num.push_back(f);
     dn = (int)num.size(); if (M < 0) M = (int)std::ceil(-P(OB_NUM) * dn); M = dn >= 2 ? std::min(M, 400) : 0;
     for (int f = 0; f < d; f++) { if (cat[f] && cat[f] < 4) cats.push_back(f); nperm = std::max(nperm, (int)cat[f] - 3); } MC = cats.size() >= 2 ? (int)P(OB_CATS) : 0; D = d + M + MC;
-    bins.assign((size_t)D * N, 0); nb.assign(D, 0); iscat.assign(D, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(M + MC, {}); pgain.assign(M + MC, -1.0); pline.assign(M + MC, 0.0); lvar.assign(M + MC, 0.0); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
+    int slots = D;
+    if (P(LINE_SUM) > 0 && dn >= 3) sum_f = slots++;
+    if (P(DIR_LEARN) > 0 && M && P(MAX_DEPTH) > 0) { dir_f = slots; slots += (int)P(MAX_DEPTH); }
+    if (P(CAT_ALL) > 0) { codes.resize(d); sizes.resize(d); }
+    bins.assign((size_t)slots * N, 0); nb.assign(slots, 0); iscat.assign(slots, 0); imp.assign(d, 0.0); ctr.assign(d, {}); pjf.assign(slots - d, {}); pgain.assign(slots - d, -1.0); pline.assign(M + MC, 0.0); lvar.assign(M + MC, 0.0); S.assign((size_t)dn * N, 0.f); Rw.assign(M ? (size_t)dn * N : 0, 0.f); Pj.assign((size_t)M * N, 0.f);
     vector<double> v; 
     for (int f = 0; f < d; f++) {
-      if (cat[f] && cat[f] < 4) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); } if (mx + 1 <= 250) { iscat[f] = (char)cat[f]; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }
+      if (cat[f] && cat[f] < 4) { double mx = -1; for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) mx = std::max(mx, x); }
+        // Keep every original code, with a separate missing id and an unseen id.
+        if (P(CAT_ALL) > 0 && mx >= 249) {
+          wide_cols.push_back(f); iscat[f] = 1; codes[f].resize(N);
+          vector<double> keys; for (int r = 0; r < ntr; r++) { double x = X[(size_t)r * d + f]; if (x == x) keys.push_back(x); }
+          std::sort(keys.begin(), keys.end()); keys.erase(std::unique(keys.begin(), keys.end()), keys.end()); sizes[f] = (int)keys.size() + 2;
+          for (int r = 0; r < N; r++) { double x = X[(size_t)r * d + f]; if (x != x) continue;
+            auto it = std::lower_bound(keys.begin(), keys.end(), x); codes[f][r] = it != keys.end() && *it == x ? 2 + int(it - keys.begin()) : 1; }
+          continue;
+        }
+        if (mx + 1 <= 250) { iscat[f] = (char)cat[f]; nb[f] = (int)mx + 1; for (int i = 0; i < N; i++) { double x = X[(size_t)i * d + f]; bins[(size_t)f * N + i] = (x == x && x <= mx) ? (u8)x : MISS; } continue; } }
       v.clear(); for (int i = 0; i < ntr; i++) { double x = X[(size_t)i * d + f]; if (x == x) v.push_back(x); }
       std::sort(v.begin(), v.end()); vector<double> u(v); u.erase(std::unique(u.begin(), u.end()), u.end()); vector<double> t;
       if ((int)u.size() <= B) for (size_t i = 0; i + 1 < u.size(); i++) t.push_back((u[i] + u[i + 1]) / 2);
@@ -889,10 +1017,10 @@ struct Lab {
           for (int i = 0; i < ntr; i++) { p0[i] = std::min(std::max(task == 1 ? 1 / (1 + std::exp(-F[0][i])) : pr[k][i], 1e-12), 1 - 1e-12); yk[i] = task == 1 ? y[i] : (double)((int)y[i] == k); } }
         if (it % ref == 0 && shape == 1) { if (M) make_projections(); if (MC) make_cat_crosses(); }
         auto mine = [&](int f) { return cat[f] < 4 || ntrees % nperm == cat[f] - 4; };
-        cols.clear(); double ct = P(COLSAMPLE_TREE); for (int f = 0; f < d; f++) if (nb[f] >= 1 && mine(f) && (ct >= 1 || rng.u() < ct)) cols.push_back(f); while (cols.empty()) { const int f = rng.below(d); if (mine(f)) cols.push_back(f); } if (shape == 1) for (int f = d; f < D; f++) if (nb[f] > 0) cols.push_back(f);
+        cols.clear(); double ct = P(COLSAMPLE_TREE); for (int f = 0; f < d; f++) if (nb[f] >= 1 && mine(f) && (ct >= 1 || rng.u() < ct)) cols.push_back(f); if (cols.empty() && !wide_cols.empty()) cols.push_back(wide_cols.front()); while (cols.empty()) { const int f = rng.below(d); if (mine(f)) cols.push_back(f); } if (shape == 1) for (int f = d; f < D; f++) if (nb[f] > 0) cols.push_back(f);
         int cnt = 0; if (P(SUBSAMPLE) < 1 && !(P(BAG_TEMP) > 0)) { for (int i = 0; i < ntr; i++) if (wt[i] > 0) idx[cnt++] = i; } else for (int i = 0; i < ntr; i++) idx[cnt++] = i;
         const double wo = P(LEAF_OOB); std::fill(inbag.begin(), inbag.end(), 0); for (int i = 0; i < cnt; i++) inbag[idx[i]] = 1; other.clear(); for (int i = 0; i < N; i++) if (!inbag[i]) other.push_back(i);
-        if (P(HONEST) > 0 || P(OB_HONEST) > 0) { oidx.clear(); for (int q : other) { if (q >= ntr) break; oidx.push_back(q); } otmp.resize(oidx.size()); }
+        if (P(HONEST) > 0 || P(OB_HONEST) > 0 || !wide_cols.empty()) { oidx.clear(); for (int q : other) { if (q >= ntr) break; oidx.push_back(q); } otmp.resize(oidx.size()); }
         if (P(GLM) > 0 && !warm && (P(GLM_HINGE) > 0 || P(GLM_CAT) > 0)) curve_round(F[k], cnt, other, rate * P(GLM_RATE), k);
         else if (P(GLM) > 0 && !warm && dn > 0) { if (Zb.empty()) glm_basis(); glm_round(F[k], cnt, other, rate * P(GLM_RATE)); }
         if (P(GLM_JOINT) > 0 && !warm && dn > 0) { if (Zb.empty()) glm_basis(); joint_round(F[k], cnt, other, rate * P(GLM_RATE)); }
@@ -900,6 +1028,7 @@ struct Lab {
         const double l2_all = pv[L2], smooth_all = pv[CAT_SMOOTH]; if (P(L2_ROWS) > 0 && task > 0) { double t = 0; for (int i = 0; i < ntr; i++) t += h[i]; if (it == 0) hstart[k] = P(L2_ROWS) > 1 ? 0.25 * ntr : t; const double q = std::min(std::max(t / hstart[k], 1.0 / 64), 1.0); pv[L2] *= q; pv[CAT_SMOOTH] *= q; }
         vector<double> gs; if (P(TREND) > 0 && dn) { gs = g; detrend(cnt); } else if (P(CLIP) > 0 && task == 0 && !warm) { gs = g; clip_gradients(cnt); }
         if (P(FLAT_HESS) > 0 && task > 0 && !warm) { double m_ = 0; for (int i = 0; i < cnt; i++) m_ += h[idx[i]]; ht = h; flat = true; std::fill(h.begin(), h.end(), m_ / std::max(cnt, 1)); }
+        if (dir_f >= 0 && !warm) cols.push_back(dir_f);
         grow(cnt); prune();
         if (flat) { h.swap(ht); flat = false; for (auto& nd : T) { nd.H = 0; for (int i = 0; i < nd.len; i++) nd.H += h[idx[nd.start + i]]; } }
         if (!gs.empty()) { g = gs; for (auto& nd : T) { nd.G = 0; for (int i = 0; i < nd.len; i++) nd.G += g[idx[nd.start + i]]; } }
@@ -950,10 +1079,11 @@ struct Lab {
         if (task == 0) { double e = F[0][i] * ysd + ymu - y[i]; s += e * e; } else if (task == 1) { double z = F[0][i]; s += std::log1p(std::exp(-std::fabs(z))) + (z > 0 ? (1 - y[i]) * z : -y[i] * z); }
         else { double mx = -INF, t = 0; for (int k = 0; k < KK; k++) mx = std::max(mx, F[k][i]); for (int k = 0; k < KK; k++) t += std::exp(F[k][i] - mx); s -= F[(int)y[i]][i] - mx - std::log(t); } }
       s /= nva; if (task == 0) s = std::sqrt(s); curve[it] = s;
-      if (s < best) { best = s; bestr = it + 1; since = 0; for (int k = 0; k < KK; k++) for (int i = ntr; i < N; i++) best_out[(size_t)k * (nva + nte) + i - ntr] = task == 0 ? F[k][i] * ysd + ymu : F[k][i]; if (P(ANNEAL) > 0) Fb = F; }
+      if (P(KEEP_LAST) > 0 || s < best) { best = s; bestr = it + 1; since = 0; for (int k = 0; k < KK; k++) for (int i = ntr; i < N; i++) best_out[(size_t)k * (nva + nte) + i - ntr] = task == 0 ? F[k][i] * ysd + ymu : F[k][i]; if (P(ANNEAL) > 0) Fb = F; }
       else if (++since >= P(PATIENCE)) { if (!(P(ANNEAL) > 0) || stalls >= (int)P(ANNEAL_TIMES)) break; F = Fb; rate *= P(ANNEAL); stalls++; since = 0; }
       if (avg > 0) Fa.swap(F);
     }
+    std::copy(counts, counts + 6, info + 22);
     info[0] = best; info[1] = bestr; info[2] = rounds; info[3] = nleaves / (rounds * KK); info[4] = nsp > 0 ? nob / nsp : 0; for (int s = 0; s < 3; s++) info[5 + s] = (double)drawn[s] / rounds; info[8] = nlev > 0 ? nown / nlev : 0; info[9] = nlin; info[10] = nask > 0 ? nrefused / nask : 0; info[11] = stalls; info[12] = ntree > 0 ? nsoft / ntree : 0; info[13] = nbend > 0 ? nsharp / nbend : 0; info[14] = nbend > 0 ? ngone / nbend : 0; info[15] = nglm > 0 ? aglm / nglm : 0; info[16] = nline / (rounds * KK); info[17] = nslope / (rounds * KK); info[18] = nssplit / (rounds * KK); info[19] = aglm > 0 ? ncur / aglm : 0; info[20] = aglm > 0 ? ncat / aglm : 0; info[21] = nsm / (rounds * KK); for (int f = 0; f < d; f++) imp_out[f] = imp[f]; return 0;
   }
   // Remove the global ridge trend from the gradients used for growth only.
