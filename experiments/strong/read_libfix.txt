@@ -1,0 +1,17 @@
+cells 84 | identical where the defect could not act: 14 of 14 | identical where it could: 16 of 70
+== before
+N_full_slow_refit against C_half_refit n 91 mean +4.09 [-1.15, +9.61] median +0.00 p 0.25599 better 45 worse 46 splits [5.65, 2.55]
+   {'could act': (35, 13.83, 1.69, 10), 'could not': (56, -1.57, -0.14, 35)}
+N_full_slow_refit against E_slow_refit n 91 mean +5.53 [+0.53, +10.78] median +0.06 p 0.00609 better 42 worse 49 splits [6.8, 4.28]
+   {'could act': (35, 14.32, 0.29, 12), 'could not': (56, 0.38, -0.02, 30)}
+N_full_slow_refit against P8_slow_refit n 91 mean +5.81 [+0.68, +11.19] median +0.13 p 0.00208 better 38 worse 53 splits [7.3, 4.33]
+N_full_slow_refit against C_best     n 91 mean +1.50 [-3.23, +6.46] median -0.62 p 0.00773 better 64 worse 27 splits [2.8, 0.22]
+   worst against C_half_refit {'soybean': 602.3, 'GermanHousePrices': 156.7, 'regensburg_pediatric_appendicitis': 89.0, 'Mammographic_Mass_Data_Set': 27.8, 'mercari_price_suggestion100K': 22.6, 'NewspaperChurn': 21.4}
+== after the repair
+N_full_slow_refit against C_half_refit n 91 mean -1.12 [-2.63, +0.42] median -0.11 p 0.46163 better 54 worse 37 splits [-0.81, -1.43]
+   {'could act': (35, -0.39, -0.01, 19), 'could not': (56, -1.57, -0.14, 35)}
+N_full_slow_refit against E_slow_refit n 91 mean +0.25 [-0.12, +0.63] median -0.02 p 0.97790 better 51 worse 40 splits [0.28, 0.23]
+   {'could act': (35, 0.04, -0.02, 21), 'could not': (56, 0.38, -0.02, 30)}
+N_full_slow_refit against P8_slow_refit n 91 mean +0.51 [+0.03, +1.01] median +0.04 p 0.22585 better 44 worse 47 splits [0.75, 0.28]
+N_full_slow_refit against C_best     n 91 mean -3.57 [-5.36, -1.76] median -0.83 p 0.00000 better 71 worse 20 splits [-3.48, -3.67]
+   worst against C_half_refit {'GermanHousePrices': 11.2, 'Motorcycle_Dataset': 9.6, 'Dubai_Properties_Apartments': 7.5, 'profb': 6.5, 'employee_salaries': 5.8, 'Perth_House_Prices': 5.6}

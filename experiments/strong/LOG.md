@@ -1488,3 +1488,22 @@ The library of commit cc204f5; it differs from the one of the second final compa
 
 - **libfix**: the arm `N_full_slow_refit` on the 35 tables where the defect could act and on 7 where it could not, splits 0 and 1. The seven must repeat their losses exactly; if not, the comparison of old and new says nothing. Then the 35 replace their old values and the 91 tables are read once more against CatBoost's best of 20. This is a description after the fact: the verdict of the rule stays "no difference shown".
 - **o1b, o2b, x1b, x2b**: arms, tables, splits and rules of o1, o2, x1 and x2, unchanged. o1 and o2 stay unread.
+
+### libfix: the defect explains the whole deficit of the library. 2026-12-27 11:07, a description after the fact
+
+84 of 84 cells, no failed fit. `results_libfix_s0.jsonl`; `python3 read_libfix.py` gives `read_libfix.txt`; the means and the counts of wins were recomputed without the verdict code.
+
+**The controls hold**: on the 7 tables where the defect could not act, all 14 fits repeat loss and rounds exactly. Of the 70 fits where it could, 54 changed.
+
+| 91 tables, one setting of the library with every part on | before | after the repair |
+|---|---|---|
+| against CatBoost's best of 20 | +4.09, median 0.00, better on 45 | -1.12 [-2.63, +0.42], median -0.11, better on 54, p 0.46 |
+| the same, the 35 tables | +13.8, better on 10 | -0.39, better on 19 |
+| against the prototype's one setting | +5.53, better on 42 | +0.25 [-0.12, +0.63], better on 51 |
+| against the prototype, the 35 tables | +14.3 | +0.04 |
+
+- The verdict read by the rule stays "no difference shown", and the repaired library would not have passed it either (p 0.46).
+- What it does show: the port is as good as the prototype wherever we can look, and the library with one setting stands level with 20 tried settings of CatBoost.
+- The largest gains: soybean -85, GermanHousePrices -57, regensburg appendicitis -45, Mammographic -22 (percent of the floored loss). No table lost more than 0.8.
+- **The hint in the category numbers reaches the library too**: it cuts columns with more levels than `max_bins` (256) at a threshold of the declared order, and `bench._frame` declares the numbers of `data_dev2.py`. Against CatBoost: -1.82 on the 25 tables with a column of more than 250 levels, -0.85 on the other 66. Take the lead as about 1% or less.
+- Worst now: GermanHousePrices +11, Motorcycle +10, Dubai apartments +7.5, profb +6.5, employee_salaries +5.8, Perth +5.6. All but profb are regression.
