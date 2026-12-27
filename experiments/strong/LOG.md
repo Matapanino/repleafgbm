@@ -1575,3 +1575,17 @@ All times so far are rough: four fits ran side by side, a search among settings 
 - **`shipped_level` against `shipped`: -0.14 [-0.53, +0.25], median +0.15, p 0.56, better on 14 of 39. The default stays.** A leaf can take a wild step when the classes are nearly certain, but that is not what costs accuracy on these tables.
 - *Descriptive*: constant leaves are better than the default linear leaves on classification, -1.08 [-1.79, -0.36], better on 28 of 39, in 0.85 of the time; the gate (`adaptive`) gives -0.89 in 1.5 times the time and is no better than constant leaves (+0.19). `docs/roadmap.md` calls constant leaves "equal and cheaper" for classification; here they are a little better.
 - So the leaf is a matter for a review of all defaults together, on tables that did not suggest it.
+
+## df1: which settings should be the defaults? Rules, 2026-12-27 20:11, before launch
+
+The parts that stand level with CatBoost are opt-in, and the released defaults lose to CatBoost's. From the records of w1 and w2 (with the defect for integer categories, and with the slower Rust part 0.4.0): leaf-wise trees with constant leaves, pairs and lines are 5.4% better than the defaults at 3.3 times their time; CatBoost's tuned defaults 3.5% better at 2.7 times.
+
+**df1a**: the 72 tables of w1 and w2, splits 21 and 22, which nothing has used. The library of 1.15.1 with `repleafgbm-native` 0.5.0. `arms_df1.py`, 11 arms: the released defaults (`shipped`); leaf-wise trees with constant leaves, sampled rows and columns and a guard of 10 rows (`plain`), the same with pairs and lines (`plain_parts`); oblivious trees with category sets (`obl`), with lines, with pairs, with both (`full`); the defaults of the three rivals and CatBoost's tuned defaults.
+
+- **Choice, by rule**: a candidate may take no more time than `C_default` in the same run (geometric mean over tables of the ratio of times, one thread each, four fits side by side). Among those allowed the lowest mean loss is taken, but a faster candidate within 0.5% of it goes first. Loss as always: log of the floored test loss, mean of both splits, against `shipped`.
+- **df1b, the confirmation**: the chosen candidate, `shipped` and `C_default` on the 91 tables of the second final comparison, splits 2 and 3. It becomes the proposal if mean and median against `shipped` are below zero, p < 0.05 (signed-rank over tables), both splits are below zero, and no kind of task has a mean above zero. These tables have shown how the full recipe does, not how these candidates compare.
+- **What is proposed then is the user's to decide**: new defaults change every model trained without explicit settings. The other way is a named preset next to the old defaults.
+- If the speed work makes a slower candidate as fast as `C_default`, only its time is measured again; the losses stay.
+- Not asked here: the number of trees (100) and the rate (0.1) that a call without any setting uses. No rival can be compared there without choosing its number of trees too.
+- `two_column` (o1b, o2b) is a rule for the guard of 100 rows. If the guard goes to 10 it matters less; it is decided together with this.
+- My guess: `obl` or `plain_parts` is chosen, 4 to 6% better than `shipped`, and level with `C_default` or a little better.
