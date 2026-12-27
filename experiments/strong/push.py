@@ -64,9 +64,9 @@ def library_zip(wheel) -> bytes:
         z = zipfile.ZipFile(wheel)
         files |= {n: z.read(n) for n in z.namelist() if n.startswith("repleafgbm_native/") or n.endswith(".so")}
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(out, "w") as z:
         for name in sorted(files):
-            z.writestr(zipfile.ZipInfo(name), files[name], zipfile.ZIP_DEFLATED, 9)
+            z.writestr(zipfile.ZipInfo(name), files[name], zipfile.ZIP_LZMA)  # Kaggle takes at most 1 MB of source
     return out.getvalue()
 
 

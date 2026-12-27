@@ -1634,3 +1634,12 @@ The parts that stand level with CatBoost are opt-in, and the released defaults l
 - `full` misses the limit of time by a factor of 1.75. This was measured with `repleafgbm-native` 0.5.0. Growing whole trees in Rust (PR #92) makes a round with all parts 1.05 to 4.2 times faster on made-up tables, and lines and the binning of pairs are next.
 - **df1b waits for that speed work**, decided now, after this reading: the rule lets a slower candidate in once its time is measured again, and losses do not change because models are the same bit for bit. So the tables of df1b are used once, for the candidate that the rule names then. If the next round of speed work does not bring `full` below 1, df1b runs with `obl`.
 - My guess before was `obl` or `plain_parts`, 4 to 6% better than `shipped`: `obl`, 6.6%.
+
+### df1t: the times of df1a again with the faster Rust part. Rules, 2026-12-28 08:20, before launch
+
+The second round of speed work (PR #93: linear steps in Rust, pair columns binned with one sort; it contains PR #92) takes 0.53 of the time of 1.15.1 with all parts on, as a geometric mean over five made-up shapes, one thread. If that held on df1a's tables, `full` would stand at 0.92 of `C_default` and be admitted.
+
+- **df1t1, df1t2**: df1a1 and df1a2 once more, the same 11 arms, tables, splits and runner; only the library differs (this branch with `repleafgbm-native` 0.6.0). All arms run again, so that every ratio of times comes from one run on one machine.
+- **First check**: every loss of the library's arms must equal df1a's. This is also the first comparison of the new kernels on real tables and on x86. If one differs by more than 1e-9 in log loss, nothing is read and the cause is looked for.
+- **Then the same rule, the same script**: `python3 verdict_df1.py a` on the two new files, once. What it names goes to df1b, whatever it is; there is no third measurement of times before df1b.
+- My guess: `full` at 1.0, too close to call; if not `full`, then `obl_pairs`.
