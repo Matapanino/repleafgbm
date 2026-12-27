@@ -119,7 +119,8 @@ def fit_catboost(X, y, cat, ntr, nva, task, k, seed, p):
     m = cb.CatBoost(par)
     m.fit(cb.Pool(df.iloc[:ntr], y[:ntr], cat_features=c), eval_set=cb.Pool(df.iloc[ntr:ntr + nva], y[ntr:ntr + nva], cat_features=c))
     raw = np.asarray(m.predict(cb.Pool(df.iloc[ntr:], cat_features=c), prediction_type="RawFormulaVal"))
-    return raw.reshape(len(X) - ntr, -1), m.get_best_iteration() + 1
+    it = m.get_best_iteration() + 1 if par["use_best_model"] else m.tree_count_
+    return raw.reshape(len(X) - ntr, -1), it
 
 
 @contextlib.contextmanager
@@ -158,7 +159,8 @@ def fit_repleaf(X, y, cat, ntr, nva, task, k, seed, p):
     yy = y if task == "regression" else y.astype(np.int64)
     with rule():
         m.fit(df.iloc[:ntr], yy[:ntr], eval_set=[(df.iloc[ntr:ntr + nva], yy[ntr:ntr + nva])])
-    return np.asarray(m._predict_raw(df.iloc[ntr:])).reshape(len(X) - ntr, -1), m.best_iteration_
+    it = m.best_iteration_ if m.best_iteration_ is not None else m.n_estimators
+    return np.asarray(m._predict_raw(df.iloc[ntr:])).reshape(len(X) - ntr, -1), it
 
 
 RIVALS = {"lightgbm": fit_lightgbm, "xgboost": fit_xgboost, "catboost": fit_catboost, "repleaf": fit_repleaf}
@@ -196,11 +198,13 @@ def fit_lab(X, y, cat, ntr, nva, task, k, seed, p):
     if p.get("static_top"):
         X, cat = static_pairs(X, y, cat, ntr, nva, task, k, seed, q, int(p["static_top"]), p.get("static_ops", "dp"))
     for b in range(bags):
-        r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, seed=seed + 100 * b, **{"rounds": ROUNDS, "patience": PATIENCE, **q})
+        r = lab.fit(_DLL, X, y, cat, ntr, nva, task, n_classes=k, seed=seed + 100 * b,
+                    **{"rounds": ROUNDS, "patience": PATIENCE, **q})
         raws.append(r["raw"])
         its.append(r["best_round"])
     curve = r["curve"][: r["rounds"]]
     extra = dict(curve=[round(float(c), 6) for c in curve[24::25]], leaves=round(r["leaves"], 1), pair_share=round(r["oblique_share"], 3))
+    extra["split_counts"] = r["split_counts"]
     if q.get("cat_trust", 0) > 0:
         extra["cat_state"], extra["crosses"] = r["cat_state"], [list(map(int, m)) for m in r["crosses"]]
     if q.get("node_line", 0) > 0 or q.get("ob_honest", 0):
@@ -303,7 +307,10 @@ def fit_refit(X, y, cat, ntr, nva, task, k, seed, p):
     rounds = max(int(round(p["stretch"] * it)), 1)
     names = {"catboost": ("iterations", "od_wait"), "repleaf": ("n_estimators", "early_stopping_rounds")}.get(family, ("rounds", "patience"))
     stop = dict(zip(names, (rounds, rounds + 1)))
-    # The rows to stop on are copies of training rows: their loss falls until the end, so the last round is kept.
+    # Even copies of training rows can prefer an earlier round. Only override the refit.
+    if p.get("keep_last"):
+        stop.update({"lab": dict(keep_last=1), "catboost": dict(use_best_model=False),
+                     "repleaf": dict(early_stopping_rounds=None)}[family])
     ix = np.concatenate([np.arange(ntr + nva), np.arange(ntr, len(y))])
     raw, last = member_fit(X[ix], y[ix], cat, ntr + nva, nva, task, k, seed, [family, {**params, **stop}], "refit")
     return np.vstack([first[:nva], raw[nva:]]), last, dict(asked=rounds)
@@ -428,8 +435,12 @@ def touches(params, task, X, cat, ntr):
 def cell(job):
     name, task, seed, arms = job
     out = []
+    shuffled = any(p.get("cat_shuffle") for _, _, p in arms)
     try:
         X, y, cat = load(name)
+        if shuffled:
+            # Original level count, before split caps and relabelling.
+            many = any(np.unique(c[~np.isnan(c)]).size >= 250 for c in X[:, cat.astype(bool)].T)
         tr, va, te = split(len(y), y, task, seed)
         ix = np.concatenate([tr, va, te])
         X, y = X[ix], y[ix]
@@ -442,6 +453,8 @@ def cell(job):
     for arm, family, params in arms:
         t, params = time.time(), of_cell(params, f"{name}/{seed}")
         rec = dict(dataset=name, task=task, seed=seed, arm=arm, n=ntr, d=X.shape[1])
+        if shuffled:
+            rec["many"] = many
         if out and "test" in out[0] and not touches(params, task, X, cat, ntr):  # the same model as the first arm: copy its numbers
             out.append({**out[0], "arm": arm, "sec": 0.0, "copied": True})
             continue

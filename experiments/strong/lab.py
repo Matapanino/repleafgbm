@@ -171,6 +171,8 @@ PARAMS: dict[str, float] = {
     # with classes: the ridge of trees and level sets shrinks with the mean second derivative (by 64 times at most), so that it keeps
     # its worth in rows: 1 = what it is worth in the first round, 2 = what it would be worth with two classes of equal size
     "l2_rows": 0,
+    "cat_shuffle": 0, "miss_alone": 0, "cat_all": 0, "dir_learn": 0, "line_sum": 0,
+    "keep_last": 0,
 }
 GEN_FOLDS = 5
 
@@ -730,6 +732,18 @@ def prepare_categories(X, y, cat, n_train, task, n_classes, cfg):
     return np.ascontiguousarray(np.column_stack([X, *add])), np.r_[state, np.array(kind, np.uint8)], members
 
 
+def shuffle_codes(X, cat, seed):
+    """One relabelling per split and column, including codes seen only outside training."""
+    X = X.copy()
+    for j in np.flatnonzero(cat):
+        keep = ~np.isnan(X[:, j])
+        if keep.any():
+            codes = X[keep, j].astype(int)
+            order = np.random.default_rng([seed, int(j)]).permutation(codes.max() + 1)
+            X[keep, j] = order[codes]
+    return X
+
+
 def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     """Fit on the first ``n_train`` rows, stop on the next ``n_valid``.
 
@@ -759,6 +773,12 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
     X = np.ascontiguousarray(X, dtype=np.float64)
     y = np.ascontiguousarray(y, dtype=np.float64)
     cat = np.ascontiguousarray(cat, dtype=np.uint8)
+    if cfg["cat_shuffle"]:
+        X = shuffle_codes(X, cat, int(cfg["seed"]))
+    if cfg["cat_all"] and (cfg["cat_many"] or cfg["cat_two"] or cfg["dev_price"] >= 0):
+        raise ValueError("cat_all needs original codes and shared splits")
+    if (cfg["cat_all"] or cfg["dir_learn"] or cfg["line_sum"]) and not cfg["symmetric"]:
+        raise ValueError("cat_all, dir_learn and line_sum need symmetric trees")
     n, d = X.shape
     k = n_classes if task == "multiclass" else 1
     if cfg["mc_step"] and cfg["recycle"]:
@@ -835,14 +855,20 @@ def fit(dll, X, y, cat, n_train, n_valid, task, n_classes=1, **params) -> dict:
                 init = None
     out = np.zeros((k, n - n_train))
     curve = np.full(int(cfg["rounds"]), np.nan)
-    info = np.zeros(22)
+    info = np.zeros(28)
     imp = np.zeros(d)
     t = time.time()
     dbl = ctypes.c_double
     code = {"regression": 0, "binary": 1, "multiclass": 2}[task]
-    dll.lab_fit(_ptr(X, dbl), _ptr(y, dbl), _ptr(cat, ctypes.c_uint8), n_train, n_valid, n - n_train - n_valid,
-                d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl), _ptr(info, dbl), _ptr(imp, dbl), None if init is None else _ptr(init, dbl))
+    dll.lab_fit(
+        _ptr(X, dbl), _ptr(y, dbl), _ptr(cat, ctypes.c_uint8), n_train, n_valid,
+        n - n_train - n_valid, d, k, code, _ptr(p, dbl), _ptr(out, dbl), _ptr(curve, dbl),
+        _ptr(info, dbl), _ptr(imp, dbl), None if init is None else _ptr(init, dbl),
+    )
+    counts = ("levels", "miss_only", "miss_right", "all", "dir", "sum")
     if copies > 1:
         out = np.concatenate([a.reshape(k, copies, m).mean(axis=1) for a, m in zip(np.split(out, [n_valid], axis=1), shape)], axis=1)
-    return {"raw": out.T, "valid": info[0], "best_round": int(info[1]), "rounds": int(info[2]),
+    return {"split_counts": dict(zip(counts, map(int, info[22:28]))),
+            "raw": out.T, "valid": info[0],
+            "best_round": int(info[1]), "rounds": int(info[2]),
             "leaves": info[3], "oblique_share": info[4], "shapes": info[5:8].tolist(), "own_share": info[8], "linear_rounds": info[9], "refused": info[10], "stalls": int(info[11]), "bent": info[12], "sharp": info[13], "gone": info[14], "glm_kept": info[15], "node_lines": info[16], "slope_lines": info[17], "slope_splits": info[18], "curve_share": info[19], "level_share": info[20], "sm_trust": trust, "sm_rounds": info[21], "crosses": crosses, "cat_state": state[:given].tolist(), "gen_scale": float(scale), "gen_leaves": float(gen_leaves), "importance": imp, "curve": curve, "time": time.time() - t}
