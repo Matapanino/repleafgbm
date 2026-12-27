@@ -24,6 +24,13 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   better than one score, for two to five times the training time. Off by default; see
   [docs/survival.md](docs/survival.md#effects-that-change-over-time). Such models are saved in format v6.
 
+## [1.15.1] - 2026-12-27
+
+Fixes categorical columns that were silently ignored, and makes the experimental growth
+options faster together with `repleafgbm-native` 0.5.0. If you train on pandas categoricals
+with integer or date labels and missing rows, upgrade and retrain. All other
+models predict as before.
+
 ### Changed
 
 - The Rust backend now has kernels for the split search of `grow_policy="symmetric"` and
