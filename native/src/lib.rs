@@ -300,6 +300,418 @@ fn level_set_gains<'py>(
     gains.reversed_axes().into_pyarray(py)
 }
 
+// NumPy's float64 add.reduce on a single axis, including strided bin
+// channels. The split at a multiple of eight and the tail order both matter.
+fn pairwise(n: usize, value: impl Fn(usize) -> f64 + Copy) -> f64 {
+    fn sum(n: usize, start: usize, at: impl Fn(usize) -> f64 + Copy) -> f64 {
+        if n > 128 {
+            let half = (n / 2) & !7;
+            return sum(half, start, at) + sum(n - half, start + half, at);
+        }
+        let mut s = -0.0;
+        let mut i = 0;
+        if n >= 8 {
+            let mut a: [f64; 8] = std::array::from_fn(|j| at(start + j));
+            i = 8;
+            while i + 8 <= n {
+                for (j, slot) in a.iter_mut().enumerate() {
+                    *slot += at(start + i + j);
+                }
+                i += 8;
+            }
+            s = ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
+        }
+        for j in i..n {
+            s += at(start + j);
+        }
+        s
+    }
+    0.0 + sum(n, 0, value)
+}
+
+type Cell = [f64; 3];
+type Histogram = Vec<Cell>;
+
+struct LevelGrowth<'a> {
+    columns: Vec<&'a [u16]>,
+    features: &'a [i64],
+    bins: &'a [i64],
+    subsets: &'a [bool],
+    grad: ArrayView1<'a, f64>,
+    hess: ArrayView1<'a, f64>,
+    width: usize,
+    minimum: f64,
+    l2: f64,
+    smooth: f64,
+    group: f64,
+    limit: usize,
+    strict: bool,
+}
+
+struct Rule {
+    feature: usize,
+    cut: usize,
+    codes: Vec<usize>,
+    score: f64,
+}
+
+fn totals(cells: &[Cell], l2: f64) -> Totals {
+    let g = pairwise(cells.len(), |i| cells[i][0]);
+    let h = pairwise(cells.len(), |i| cells[i][1]);
+    let n = cells.iter().map(|c| c[2]).sum();
+    (g, h, n, leaf_score(g, h, l2))
+}
+
+// Same layout and node numbering as _NodeStore, with bin indices in
+// place of thresholds. An unsplit node still owns its rows.
+struct TreeNode {
+    split: Option<(usize, usize, Vec<usize>, f64, usize)>,
+    rows: Vec<i64>,
+}
+
+impl LevelGrowth<'_> {
+    fn histogram(&self, rows: &[i64]) -> Histogram {
+        let mut h = vec![[0.0; 3]; self.columns.len() * self.width];
+        let rows = ArrayView1::from(rows);
+        let build = |(f, block): (usize, &mut [Cell])| {
+            accumulate_feature(
+                block.as_flattened_mut(),
+                self.columns[f],
+                &rows,
+                &self.grad,
+                &self.hess,
+            );
+        };
+        if rows.len() * self.columns.len() < PARALLEL_MIN_CELLS || rayon::current_num_threads() == 1
+        {
+            h.chunks_mut(self.width).enumerate().for_each(build);
+        } else {
+            h.par_chunks_mut(self.width).enumerate().for_each(build);
+        }
+        h
+    }
+
+    // A sum of finite gains can overflow before a strict veto adds -inf.
+    // Defer NaN argmax semantics to the Python loop in that case.
+    fn scan(
+        &self,
+        level: &[(usize, Histogram)],
+        totals: &[Totals],
+        f: usize,
+    ) -> Result<Option<Rule>, ()> {
+        let k = self.bins[f] as usize;
+        if k < 2 {
+            return Ok(None);
+        }
+        let cells = |i: usize| &level[i].1[f * self.width..][..=k];
+        let invalid = if self.strict { f64::NEG_INFINITY } else { 0.0 };
+        let mut best = None;
+        let mut score = 1e-12;
+        if !self.subsets[f] {
+            let mut sums = vec![0.0; k - 1];
+            for (i, &total) in totals.iter().enumerate() {
+                let row = cells(i);
+                let mut prefix = [0.0; 3];
+                for (b, sum) in sums.iter_mut().enumerate() {
+                    *sum += prefix_gain(
+                        &mut prefix,
+                        row[b],
+                        row[k],
+                        total,
+                        self.minimum,
+                        self.l2,
+                        invalid,
+                    );
+                }
+            }
+            for (cut, gain) in sums.into_iter().enumerate() {
+                if gain.is_nan() {
+                    return Err(());
+                }
+                if gain > score {
+                    score = gain;
+                    best = Some(Rule {
+                        feature: f,
+                        cut,
+                        codes: Vec::new(),
+                        score,
+                    });
+                }
+            }
+            return Ok(best);
+        }
+
+        // cells.sum(axis=0) pools in node order. Unlike the gains below,
+        // the nodes are not the innermost dimension here.
+        let mut pooled = vec![[0.0; 3]; k];
+        for i in 0..level.len() {
+            for (pool, cell) in pooled.iter_mut().zip(cells(i)) {
+                for j in 0..3 {
+                    pool[j] += cell[j];
+                }
+            }
+        }
+        let mut order: Vec<_> = (0..k).filter(|&b| pooled[b][2] >= self.group).collect();
+        let limit = self.limit.min(order.len().saturating_sub(1));
+        if limit == 0 {
+            return Ok(None);
+        }
+        let ratio = |b: usize| pooled[b][0] / (pooled[b][1] + self.smooth);
+        order.sort_by(|&a, &b| {
+            let (a, b) = (ratio(a), ratio(b));
+            a.partial_cmp(&b)
+                .unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
+        });
+        let mut prefixes = vec![[0.0; 3]; level.len()];
+        let mut gains = vec![0.0; level.len()];
+        for _ in 0..2 {
+            prefixes.fill([0.0; 3]);
+            for (cut, &b) in order[..limit].iter().enumerate() {
+                for (i, &total) in totals.iter().enumerate() {
+                    let row = cells(i);
+                    gains[i] = prefix_gain(
+                        &mut prefixes[i],
+                        row[b],
+                        row[k],
+                        total,
+                        self.minimum,
+                        self.l2,
+                        invalid,
+                    );
+                }
+                let gain = pairwise(gains.len(), |i| gains[i]);
+                if gain.is_nan() {
+                    return Err(());
+                }
+                if gain > score {
+                    score = gain;
+                    best = Some(Rule {
+                        feature: f,
+                        cut,
+                        codes: order[..=cut].to_vec(),
+                        score,
+                    });
+                }
+            }
+            order.reverse();
+        }
+        Ok(best)
+    }
+
+    fn choose(&self, level: &[(usize, Histogram)], totals: &[Totals]) -> Result<Option<Rule>, ()> {
+        let count = self.columns.len();
+        let scan = |f| self.scan(level, totals, f);
+        let choices: Result<Vec<_>, _> = if count * self.width * level.len() < PARALLEL_MIN_CELLS
+            || rayon::current_num_threads() == 1
+        {
+            (0..count).map(scan).collect()
+        } else {
+            (0..count).into_par_iter().map(scan).collect()
+        };
+        // First maximum in active-feature order, numeric before sets.
+        let mut best: Option<Rule> = None;
+        for rule in choices?.into_iter().flatten() {
+            if best.as_ref().is_none_or(|prev| {
+                rule.score > prev.score
+                    || (rule.score == prev.score && rule.codes.is_empty() && !prev.codes.is_empty())
+            }) {
+                best = Some(rule);
+            }
+        }
+        if let Some(rule) = &mut best {
+            rule.codes.sort_unstable();
+        }
+        Ok(best)
+    }
+
+    // split_at recomputes both sides on the winning feature, in sorted
+    // bin order. Neither the scan totals nor the prefix gain can be reused.
+    fn split_at(&self, hist: &[Cell], rule: &Rule) -> (f64, f64, f64) {
+        let f = rule.feature;
+        let cells = &hist[f * self.width..][..self.width];
+        let (g, h, n, parent) = totals(cells, self.l2);
+        let left = |j: usize| {
+            let sum = if rule.codes.is_empty() {
+                pairwise(rule.cut + 1, |b| cells[b][j])
+            } else {
+                pairwise(rule.codes.len(), |i| cells[rule.codes[i]][j])
+            };
+            sum + cells[self.bins[f] as usize][j]
+        };
+        let (gl, hl, nl) = (left(0), left(1), left(2));
+        let gain = if hl.min(h - hl) + self.l2 > 0.0 {
+            leaf_score(gl, hl, self.l2) + leaf_score(g - gl, h - hl, self.l2) - parent
+        } else {
+            f64::NEG_INFINITY
+        };
+        (gain, nl, n - nl)
+    }
+
+    fn grow(&self, root: &[i64], depth: usize, buffer: usize) -> Option<Vec<TreeNode>> {
+        let mut nodes = vec![TreeNode {
+            rows: root.to_vec(),
+            split: None,
+        }];
+        let mut level = vec![(0, self.histogram(root))];
+        let can_split = |n: usize| n as f64 >= 2.0 * self.minimum;
+        for d in 0..depth {
+            if level.is_empty() || level.iter().any(|(i, _)| !can_split(nodes[*i].rows.len())) {
+                break;
+            }
+            if level.len() > buffer {
+                return None;
+            }
+            let stats: Vec<_> = level
+                .iter()
+                .map(|(_, h)| totals(&h[..self.width], self.l2))
+                .collect();
+            if stats.iter().any(|t| !t.3.is_finite()) {
+                return None;
+            }
+            let Some(rule) = self.choose(&level, &stats).ok()? else {
+                break;
+            };
+            let f = rule.feature;
+            let mut left = vec![false; self.bins[f] as usize + 1];
+            if rule.codes.is_empty() {
+                left[..=rule.cut].fill(true);
+            } else {
+                for &b in &rule.codes {
+                    left[b] = true;
+                }
+            }
+            left[self.bins[f] as usize] = true;
+            let mut next = Vec::new();
+            for (i, mut hist) in level {
+                let (gain, nl, nr) = self.split_at(&hist, &rule);
+                if !self.strict && (nl.min(nr) < self.minimum || gain == f64::NEG_INFINITY) {
+                    next.push((i, hist));
+                    continue;
+                }
+                let li = nodes.len();
+                let mut l = Vec::with_capacity(nl as usize);
+                let mut r = Vec::with_capacity(nr as usize);
+                for row in std::mem::take(&mut nodes[i].rows) {
+                    if left[self.columns[f][row as usize] as usize] {
+                        l.push(row);
+                    } else {
+                        r.push(row);
+                    }
+                }
+                nodes[i].split = Some((
+                    self.features[f] as usize,
+                    rule.cut,
+                    rule.codes.clone(),
+                    gain,
+                    li,
+                ));
+                let can_l = self.strict || can_split(l.len());
+                let can_r = self.strict || can_split(r.len());
+                if d + 1 < depth && (can_l || can_r) {
+                    let smaller_left = l.len() <= r.len();
+                    let small = self.histogram(if smaller_left { &l } else { &r });
+                    let need_sibling = if smaller_left { can_r } else { can_l };
+                    if need_sibling {
+                        for (parent, child) in hist.iter_mut().zip(&small) {
+                            for j in 0..3 {
+                                parent[j] -= child[j];
+                            }
+                        }
+                    }
+                    let (hl, hr) = if smaller_left {
+                        (small, hist)
+                    } else {
+                        (hist, small)
+                    };
+                    if can_l {
+                        next.push((li, hl));
+                    }
+                    if can_r {
+                        next.push((li + 1, hr));
+                    }
+                }
+                nodes.push(TreeNode {
+                    rows: l,
+                    split: None,
+                });
+                nodes.push(TreeNode {
+                    rows: r,
+                    split: None,
+                });
+            }
+            level = next;
+        }
+        Some(nodes)
+    }
+}
+
+type GrownTree<'py> = (
+    Vec<(usize, usize, usize, Vec<usize>, f64, usize)>,
+    Vec<(usize, Bound<'py, PyArray1<i64>>)>,
+);
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn grow_symmetric<'py>(
+    py: Python<'py>,
+    binned: PyReadonlyArray2<'py, u16>,
+    grad: PyReadonlyArray1<'py, f64>,
+    hess: PyReadonlyArray1<'py, f64>,
+    rows: PyReadonlyArray1<'py, i64>,
+    features: PyReadonlyArray1<'py, i64>,
+    bins: PyReadonlyArray1<'py, i64>,
+    subsets: PyReadonlyArray1<'py, bool>,
+    width: usize,
+    minimum: f64,
+    l2: f64,
+    smooth: f64,
+    group: f64,
+    limit: usize,
+    strict: bool,
+    depth: usize,
+    buffer: usize,
+) -> PyResult<Option<GrownTree<'py>>> {
+    let matrix = binned.as_array();
+    let features = features.as_slice()?;
+    let data = binned.as_slice()?;
+    if features.is_empty() || features.iter().any(|&f| f as usize >= matrix.nrows()) {
+        return Ok(None);
+    }
+    let columns = features
+        .iter()
+        .map(|&f| &data[f as usize * matrix.ncols()..][..matrix.ncols()])
+        .collect();
+    let growth = LevelGrowth {
+        columns,
+        features,
+        bins: bins.as_slice()?,
+        subsets: subsets.as_slice()?,
+        grad: grad.as_array(),
+        hess: hess.as_array(),
+        width,
+        minimum,
+        l2,
+        smooth,
+        group,
+        limit,
+        strict,
+    };
+    let rows = rows.as_slice()?;
+    let Some(nodes) = py.allow_threads(|| growth.grow(rows, depth, buffer)) else {
+        return Ok(None);
+    };
+    let mut splits = Vec::new();
+    let mut leaves = Vec::new();
+    for (i, node) in nodes.into_iter().enumerate() {
+        if let Some((f, cut, codes, gain, left)) = node.split {
+            splits.push((i, f, cut, codes, gain, left));
+        } else {
+            leaves.push((i, node.rows.into_pyarray(py)));
+        }
+    }
+    Ok(Some((splits, leaves)))
+}
+
 /// Map IEEE bits to signed integer sort keys and back. Negative values
 /// have reversed magnitude order, so flip their non-sign bits.
 fn flip_negative(bits: i64) -> i64 {
@@ -1195,6 +1607,7 @@ fn apply_tree<'py>(
 
 #[pymodule]
 fn repleafgbm_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(grow_symmetric, m)?)?;
     m.add_function(wrap_pyfunction!(level_gains, m)?)?;
     m.add_function(wrap_pyfunction!(level_set_gains, m)?)?;
     m.add_function(wrap_pyfunction!(bin_extra_columns, m)?)?;
