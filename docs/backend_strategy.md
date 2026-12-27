@@ -30,7 +30,7 @@ medium/large multiclass Rust fit by 9-12%. `level_gains`, `level_set_gains`, and
 `bin_extra_columns` cover level-wise split search and the binning of pair columns, bit for
 bit like NumPy. `grow_symmetric` grows a whole symmetric or oblivious tree in one call; the
 loop in `core/tree.py` stays the reference and runs whenever the kernel is missing or
-declines. Tree-growing logic (`core/tree.py`) must never depend on backend internals.
+declines. `linear_steps` does the same for one round of `core/linear_terms.py`. Tree-growing logic (`core/tree.py`) must never depend on backend internals.
 
 The experimental CUDA backend (`split_backend="cuda"`, ADR 0005) is a third
 compute backend: a CuPy `RawKernel` builds histograms on an NVIDIA GPU, caches

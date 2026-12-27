@@ -65,6 +65,27 @@ class RustSplitBackend(BaseSplitBackend):
             del joined
         return super().bin_extra_columns(raw, columns, max_bins)
 
+    def _linear_steps(
+        self, codes, scores, groups, grad, hess, rows, inside, g_sum, h_sum, noise,
+        l2, rate, steps, max_live, straight_share, n_groups,
+    ) -> list[tuple[int, float, float]] | None:
+        native = getattr(self._native, "linear_steps", None)
+        if (
+            native is None or type(self) is not RustSplitBackend
+            or scores.shape[1] > min(np.getbufsize(), 65536)
+            or grad.dtype != np.float64 or hess.dtype != np.float64
+            or rows.dtype != np.int64 or rows.ndim != 1 or (rows < 0).any()
+            or type(l2) not in (int, float, np.float64) or not l2 >= 0
+            or type(rate) not in (int, float, np.float64)
+            or not 0 < steps <= np.iinfo(np.intp).max
+        ):
+            return None
+        return native(
+            codes, scores, groups, np.ascontiguousarray(grad), np.ascontiguousarray(hess),
+            np.ascontiguousarray(rows), inside, g_sum, h_sum, noise, l2, rate, steps,
+            max_live, straight_share, n_groups,
+        )
+
     def _grow_symmetric(
         self, splitter: Splitter, rows: np.ndarray, grad: np.ndarray, hess: np.ndarray,
         depth: int, strict: bool,

@@ -118,8 +118,8 @@ class LinearTerms:
 class LinearSteps:
     """Takes the line steps of a fit. ``features`` are the numerical raw columns.
 
-    ``backend`` only adds up histograms, which NumPy and Rust do bit for bit alike;
-    everything else is computed here, so both give the same lines.
+    ``backend`` adds up histograms, and with a recent Rust part it also runs the loop of
+    ``step``. Both are the same bit for bit, so every backend gives the same lines.
     """
 
     def __init__(
@@ -184,6 +184,19 @@ class LinearSteps:
         g_sum = float(grad[rows].sum())
         used = hess > 0
         noise = float((grad[used] ** 2).sum() / hess[used].sum())
+        native = getattr(self._backend, "_linear_steps", None)
+        if native is not None:
+            lines = native(
+                self._codes, self._scores, self._groups, grad, hess, rows, inside, g_sum,
+                h_sum, noise, self.l2, self.rate, self.n_steps, MAX_LIVE, MIN_STRAIGHT_SHARE,
+                _GROUPS,
+            )
+            if lines is not None:
+                for c, slope, center in lines:
+                    # Keep NumPy scalar slopes in pickled LinearTerms too.
+                    self._record(terms, round_, c, np.float64(slope), center)
+                return self.move(terms, round_, self._codes)
+
         g_in, h_in = self._sums(rows, grad, hess)
         g_out, h_out = self._sums(np.flatnonzero(~inside), grad, hess)
 
@@ -229,12 +242,8 @@ class LinearSteps:
                 alive[c] = False
                 continue
             taken += 1
-            f = int(self.features[j])
-            if f not in terms.thresholds:
-                terms.thresholds[f] = self._thresholds[j]
-                terms.scores[f] = S[[j, m + j], : self._n_bins[j] + 1].copy()
             slope *= self.rate
-            terms.add(round_, f, c // m, slope, float(center[c]))
+            self._record(terms, round_, c, slope, float(center[c]))
             h_line = hess * (S[c] - center[c])[self._codes[j]]
             h_moved = slope * h_line if h_moved is None else h_moved + slope * h_line
             # The Hessian is held during a round, so the products move by known amounts.
@@ -247,6 +256,17 @@ class LinearSteps:
                 cross[c] = (per_bin[column] * S[live]).sum(1)
             product[live] += slope * cross[c]
         return self.move(terms, round_, self._codes)
+
+    def _record(
+        self, terms: LinearTerms, round_: int, c: int, slope: float, center: float
+    ) -> None:
+        m = len(self.features)
+        j = c % m
+        f = int(self.features[j])
+        if f not in terms.thresholds:
+            terms.thresholds[f] = self._thresholds[j]
+            terms.scores[f] = self._scores[[j, m + j], : self._n_bins[j] + 1].copy()
+        terms.add(round_, f, c // m, slope, center)
 
     def _sums(
         self, rows: np.ndarray, grad: np.ndarray, hess: np.ndarray
