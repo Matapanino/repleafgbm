@@ -1561,8 +1561,9 @@ All times so far are rough: four fits ran side by side, a search among settings 
 | `L_default`, `X_default` | LightGBM and XGBoost, the same way |
 
 - **What is read**: per table the ratio of wall times, then the geometric mean over the 12 tables; for `R_best` against `C_best20`, for `R_best` and `R_full` against `C_default`, at one and at four threads. Time includes everything between the raw table and the predictions.
-- Every arm but `C_best20` runs twice, in an order drawn per table; the smaller time counts. If the two differ by more than 25% on more than a quarter of the pairs, the machine was not quiet and nothing is read.
+- Every arm but `C_best20` runs twice, in an order drawn per table; the mean of the two counts. If the two differ by more than 25% on more than a quarter of the pairs, the machine was not quiet and nothing is read.
 - The losses are written down, but 12 tables cannot say anything about accuracy.
 - **A profile** of `R_best` with one thread on the smallest, the middle and the largest table says which part to make faster next.
 - What may be claimed afterwards: "one setting of RepLeafGBM is level with CatBoost tuned over 20 settings and takes x% of the time". Not "as fast as CatBoost", unless `R_best` against `C_default` is at most 1.
 - My guess: `R_best` takes a tenth of `C_best20` with one thread, and three times `C_default`; four threads help CatBoost more than us.
+- **Changed 2026-12-27 19:08, before any timing** (found in the review of the code): the first version of these rules took the smaller of two times. `C_best20` runs once, for lack of hours, so that would have favoured us; now the mean counts. Added: data in which a fit uses more processor time than its threads allow are refused; a table that was not finished starts again, so that all its fits share one machine; the kernel stops if the Rust part is older than 0.5.0. `C_best20` turns its categories into text for each of its 21 fits, which a user would do once: 0.5 s per fit at 114 columns and 20,000 rows, about 1% of its time.

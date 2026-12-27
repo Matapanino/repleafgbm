@@ -36,7 +36,17 @@ def validate(req):
     task, out = req["task"], Path(req["output_dir"])
     cfg = json.loads((Path(task["kernel_dir"]) / "config.json").read_text())
     path = out / "results.jsonl"
-    good, errors = read_units(path, [a[0] for a in cfg["arms"]], cfg.get("volatile", ()))
+    if cfg.get("runner") == "tm1":
+        import time_bench
+
+        try:
+            units, _ = time_bench.checked(map(json.loads, path.read_text().splitlines()), cfg["datasets"])
+            good = {u: sha(json.dumps(rows, sort_keys=True).encode()) for u, rows in units.items()}
+            errors = []
+        except (KeyError, TypeError, ValueError) as exc:
+            good, errors = {}, [str(exc)]
+    else:
+        good, errors = read_units(path, [a[0] for a in cfg["arms"]], cfg.get("volatile", ()))
     good = {u: h for u, h in good.items() if u in task["expected_units"]}
     ran = json.loads((out / "identity.json").read_text())
     if ran["config_sha256"] != task["config_sha256"]:

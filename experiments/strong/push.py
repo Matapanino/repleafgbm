@@ -80,7 +80,18 @@ def write_kernel(folder: Path, slug: str, cfg: dict, parents=(), lib: bytes = b"
     if lib:
         (folder / "lib.zip").write_bytes(lib)
     files = {n: (HERE / n).read_text() for n in ("lab.cpp", "lab.py", "bench.py", "cat_rule.py")}
-    (folder / "run.py").write_text(TEMPLATE.format(files=files, lib=base64.b64encode(lib).decode(), cfg=json.dumps(cfg), cfg_sha=config_sha(cfg),
+    template = TEMPLATE
+    if cfg.get("runner") == "tm1":
+        import time_bench
+
+        files = {"bench.py": time_bench.threaded_bench(files["bench.py"]), "time_bench.py": (HERE / "time_bench.py").read_text()}
+        template = TEMPLATE.split("import lab\n")[0] + """if not hasattr(repleafgbm_native, "level_gains"):
+    raise SystemExit("an old native part would be timed on its slow path")
+import time_bench
+if __name__ == "__main__":
+    time_bench.run(CFG, parent=SRC / "parent" if RECORDS else None)
+"""
+    (folder / "run.py").write_text(template.format(files=files, lib=base64.b64encode(lib).decode(), cfg=json.dumps(cfg), cfg_sha=config_sha(cfg),
                                                    records=base64.b64encode(gzip.compress(records, mtime=0)).decode() if records else ""))
     (folder / "config.json").write_text(json.dumps(cfg))
     meta = dict(id=f"{ACCOUNT}/{slug}", title=slug, code_file="run.py", language="python", kernel_type="script", is_private=True,
@@ -105,14 +116,29 @@ def main():
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     lib = library_zip(a.wheel) if a.wheel else b""
-    arms = importlib.import_module(a.arms).ARMS
+    timing = a.arms == "time_bench"
+    if timing:
+        import time_bench
+
+        if a.shards != 1 or a.seeds != [0] or not a.wheel or not Path(a.wheel).name.startswith("repleafgbm_native-0.5.0-cp313"):
+            ap.error("tm1 requires --shards 1 --seeds 0 --wheel <repleafgbm_native-0.5.0-cp313...>")
+        if a.data == DATA_KERNEL:
+            a.data = f"{ACCOUNT}/repleaf-strong-data-dev3"
+        arms = time_bench.arms()
+    else:
+        arms = importlib.import_module(a.arms).ARMS
     sets = [r for r in json.loads(Path(a.manifest).read_text()) if r["role"] == a.role]
     sets.sort(key=lambda r: r["cost"])  # smallest tables first: running out of budget then costs the fewest tables
     protocol = sha("".join((HERE / n).read_text() for n in ("bench.py", "lab.py", "lab.cpp")))
+    if timing:
+        sets.sort(key=lambda r: r["n"] * r["d"])
+        protocol = sha(time_bench.threaded_bench((HERE / "bench.py").read_text()) + (HERE / "time_bench.py").read_text())
     tasks = []
     for s in range(a.shards):
         part = sets[s::a.shards]
         cfg = dict(datasets=[(r["name"], r["task"]) for r in part], seeds=a.seeds, arms=arms, budget=a.budget, volatile=["sec"])
+        if timing:
+            cfg.update(runner="tm1", volatile=[])
         if lib:
             cfg["lib_sha256"] = sha(lib)
         if a.data != DATA_KERNEL:  # part of the configuration, so that a restart reads the same tables
@@ -124,6 +150,8 @@ def main():
                           expected_units=[f"{r['name']}|{k}" for k in a.seeds for r in part], protocol_sha256=protocol,
                           config_sha256=config_sha(json.loads(json.dumps(cfg))), source_sha256=sha((folder / "run.py").read_bytes()),
                           input_hashes={r["name"]: r["sha"] for r in part}))
+        if timing:
+            tasks[-1]["expected_units"] = [u for u, _ in time_bench.schedule(cfg["datasets"])]
         print(slug, "datasets", len(part), "arms", len(arms), f"{(folder / 'run.py').stat().st_size / 1e3:.0f} kB")
     # One plan per kernel, so that kernels can be registered one at a time under a shared CPU cap.
     for t in tasks:
