@@ -1523,3 +1523,24 @@ The library of commit cc204f5; it differs from the one of the second final compa
 - One table carries the mean: kr_vs_kp -51. Without it -0.71, better on 17 of 31. Seven tables gain more than 1%, none loses more than 1%. The typical table does not notice.
 - **`two_missing` was not tested**: no table differs from `two_node`, so no table has a column with one category and missing rows. The script prints "True" because nothing differs. What speaks for it is the made-up example alone (a column that says "yes" or nothing is never used).
 - My guess was -2% in the mean, carried by kr_vs_kp and house_sales, 0 in the median: right this time.
+
+### as1 and as2 read by their rules, once, 2026-12-27 18:53: no part is enough. The search for accuracy ends
+
+282 of 282 cells, no failed fit. `results_as1_s0.jsonl`, `results_as2_s0.jsonl`, `verdict_as1.txt`; means and wins recomputed without the verdict code.
+
+| against `base`, 141 tables | mean | median | p | better, worse | verdict |
+|---|---|---|---|---|---|
+| `miss` | -0.05 | 0.00 | 0.41 | 20, 13 | no |
+| `all` | -0.28 | 0.00 | 0.049 | 19, 11 | no |
+| `dir` | -0.13 | 0.00 | 0.19 | 61, 56 | no; against its random control -0.01, p 0.83 |
+| `sum` | -0.14 | 0.00 | 0.14 | 56, 47 | no; against its random control -0.07, p 0.54 |
+| `four` | -0.40 | 0.00 | 0.20 | 66, 68 | no |
+
+- **None comes near -1.5, so by the rule and as agreed with the user the work turns to the same accuracy in less time**: defaults, speed, release.
+- My guess for `four` was -0.3 to -0.8: it is -0.40. The five advisers, who gave no idea more than 10%, were right too.
+- `dir` and `sum` do what a random direction does. The recipe already draws pairs at random; learning them adds nothing.
+- *Described only*: `all` gains 1.3 on the 30 tables with a column of 250 levels or more (Wheat -9.8, GermanHousePrices -8.0, employee_salaries -6.5), and cannot change the other 111. It is the one part aimed at a weakness that hits it. Seen after the fact among many groups, so it is a hypothesis; if it is ever built, it needs its own test on such tables.
+
+**The order of the rows was worth more than I thought.** `order` against `base`: -2.36 on those 30 tables (sf_police -18.2, Pantheon -11.3, Traffic_violations -6.3), -0.02 on the others, -0.52 over all 141. By point 4 of the rules both final comparisons now get the lead without that hint, from runs on their own splits:
+
+- **rl1, rl2** (`arms_relabel.py`, before launch): `E_slow_refit` with relabelled codes, on the tables with categories of the first (rl1) and the second (rl2) final comparison, splits 0 and 1, and on 4 and 3 tables without categories, which must repeat the old losses exactly. The tables without categories keep their old values. Then `E_slow_refit_relabelled` against `C_half_refit` over all 50 and all 91 tables. A description: the verdicts "no difference shown" stand. My guess: the lead shrinks from 1.2 to about 0.7.
