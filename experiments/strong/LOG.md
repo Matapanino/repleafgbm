@@ -1567,3 +1567,11 @@ All times so far are rough: four fits ran side by side, a search among settings 
 - What may be claimed afterwards: "one setting of RepLeafGBM is level with CatBoost tuned over 20 settings and takes x% of the time". Not "as fast as CatBoost", unless `R_best` against `C_default` is at most 1.
 - My guess: `R_best` takes a tenth of `C_best20` with one thread, and three times `C_default`; four threads help CatBoost more than us.
 - **Changed 2026-12-27 19:08, before any timing** (found in the review of the code): the first version of these rules took the smaller of two times. `C_best20` runs once, for lack of hours, so that would have favoured us; now the mean counts. Added: data in which a fit uses more processor time than its threads allow are refused; a table that was not finished starts again, so that all its fits share one machine; the kernel stops if the Rust part is older than 0.5.0. `C_best20` turns its categories into text for each of its 21 fits, which a user would do once: 0.5 s per fit at 114 columns and 20,000 rows, about 1% of its time.
+
+### x1b and x2b read by the rules of x1 and x2, once, 2026-12-27 20:10: the level of linear leaves stays as it is
+
+90 of 90 cells, 45 classification tables (39 with a numeric column), no failed fit. `results_x1b_s0.jsonl`, `results_x2b_s0.jsonl`, `verdict_x1b.txt`; means and wins recomputed without the verdict code.
+
+- **`shipped_level` against `shipped`: -0.14 [-0.53, +0.25], median +0.15, p 0.56, better on 14 of 39. The default stays.** A leaf can take a wild step when the classes are nearly certain, but that is not what costs accuracy on these tables.
+- *Descriptive*: constant leaves are better than the default linear leaves on classification, -1.08 [-1.79, -0.36], better on 28 of 39, in 0.85 of the time; the gate (`adaptive`) gives -0.89 in 1.5 times the time and is no better than constant leaves (+0.19). `docs/roadmap.md` calls constant leaves "equal and cheaper" for classification; here they are a little better.
+- So the leaf is a matter for a review of all defaults together, on tables that did not suggest it.
