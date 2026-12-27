@@ -1609,3 +1609,28 @@ The parts that stand level with CatBoost are opt-in, and the released defaults l
 - **Where the time goes** (`R_best`, one thread, the smallest, the middle and the largest table): the Rust part does 4 to 30% of the work. The rest is Python and NumPy on small arrays, once per level of every tree: choosing among category sets (`_best_level_set`, 6 to 22%), sums (8 to 14%), stacking the children's statistics (3 to 9%), committing splits.
 - So the next step is not more threads but **growing a whole oblivious tree inside Rust**, with the same result bit for bit. If the Python around the Rust calls disappeared, two to three times less time is possible. `R_full` would then be as fast as `C_default`, and the rule of df1 would admit it as the default.
 - My guesses: a tenth of `C_best20` (it is a seventh), three times `C_default` (it is seven and a half), four threads help CatBoost more (true, but little).
+
+### df1a read by its rules, once, 2026-12-28 07:44: oblivious trees with category sets are the candidate for the defaults
+
+144 cells, 1,584 fits, no failure; `results_df1a1_s0.jsonl`, `results_df1a2_s0.jsonl`, `verdict_df1a.txt`; recomputed without the verdict code, same numbers. 72 tables, splits 21 and 22, one thread each. Loss against `shipped`, geometric mean:
+
+| arm | loss | against `C_default` | time / `C_default` | allowed |
+|---|---|---|---|---|
+| `full` | -8.6% | -4.0% | 1.75 | no, too slow |
+| `obl_pairs` | -8.4% | -3.7% | 1.64 | no, too slow |
+| `obl_lines` | -6.9% | -2.2% | 1.06 | no, too slow |
+| **`obl`** | **-6.6%** | -1.9% | 0.88 | **chosen** |
+| `plain_parts` | -6.0% | -1.2% | 0.90 | yes |
+| `plain` | -3.0% | +1.9% | 0.32 | yes |
+| `C_default` | -4.8% | 0 | 1 | |
+| `C_td` | -4.2% | +0.6% | 0.55 | |
+| `L_default` | -2.0% | +2.9% | 0.14 | |
+| `shipped` | 0 | +5.1% | 0.30 | |
+| `X_default` | +1.7% | +6.8% | 0.19 | |
+
+- **`obl` is chosen**: 57 of 72 tables better than `shipped`, median -1.9%, p 4e-7. Three tables carry much of the mean (auction_verification, kr_vs_kp, fps_benchmark); without them it is -2.6%.
+- Against `C_default` it is level: median +0.1%, 31 of 72 won, p 0.63.
+- **These are not fresh tables.** The parts were developed on 37 of them and seen on the other 35; only the splits are new. The confirmation is df1b.
+- `full` misses the limit of time by a factor of 1.75. This was measured with `repleafgbm-native` 0.5.0. Growing whole trees in Rust (PR #92) makes a round with all parts 1.05 to 4.2 times faster on made-up tables, and lines and the binning of pairs are next.
+- **df1b waits for that speed work**, decided now, after this reading: the rule lets a slower candidate in once its time is measured again, and losses do not change because models are the same bit for bit. So the tables of df1b are used once, for the candidate that the rule names then. If the next round of speed work does not bring `full` below 1, df1b runs with `obl`.
+- My guess before was `obl` or `plain_parts`, 4 to 6% better than `shipped`: `obl`, 6.6%.
