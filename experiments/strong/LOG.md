@@ -1507,3 +1507,19 @@ The library of commit cc204f5; it differs from the one of the second final compa
 - The largest gains: soybean -85, GermanHousePrices -57, regensburg appendicitis -45, Mammographic -22 (percent of the floored loss). No table lost more than 0.8.
 - **The hint in the category numbers reaches the library too**: it cuts columns with more levels than `max_bins` (256) at a threshold of the declared order, and `bench._frame` declares the numbers of `data_dev2.py`. Against CatBoost: -1.82 on the 25 tables with a column of more than 250 levels, -0.85 on the other 66. Take the lead as about 1% or less.
 - Worst now: GermanHousePrices +11, Motorcycle +10, Dubai apartments +7.5, profb +6.5, employee_salaries +5.8, Perth +5.6. All but profb are regression.
+
+### o1b and o2b read by the rules of o1 and o2, once, 2026-12-27 17:48: a column with two categories does not need the guard
+
+120 of 120 cells, no failed fit. `results_o1b_s0.jsonl`, `results_o2b_s0.jsonl`, `verdict_o1b.txt`; the first mean and count of wins recomputed without the verdict code.
+
+| against the released settings | changed | mean | median | better on | mean, each table cut at 5% (upper bound) | large tables | verdict |
+|---|---|---|---|---|---|---|---|
+| **`two_column`** | 32 of 40 | -2.90 | -0.01 | 18 | -0.84 (-0.37) | -0.50 | **harmless: proposed** |
+| `two_node` | 37 | -2.25 | -0.08 | 22 | -0.64 (-0.26) | -0.44 | harmless, but not lower in the mean |
+| `two_missing` | 37 | the same fits as `two_node` | | | | | harmless |
+| `two_rest` | 39 | -2.48 | +0.00 | 19 | -0.68 (-0.22) | -0.42 | fails: connect_4 +2.7 on every split |
+
+- **By the rule `two_column` is the proposal**: a column with two categories needs only `min_samples_leaf`. It is a change of defaults, so the user decides.
+- One table carries the mean: kr_vs_kp -51. Without it -0.71, better on 17 of 31. Seven tables gain more than 1%, none loses more than 1%. The typical table does not notice.
+- **`two_missing` was not tested**: no table differs from `two_node`, so no table has a column with one category and missing rows. The script prints "True" because nothing differs. What speaks for it is the made-up example alone (a column that says "yes" or nothing is never used).
+- My guess was -2% in the mean, carried by kr_vs_kp and house_sales, 0 in the median: right this time.
