@@ -33,12 +33,12 @@ def package(monkeypatch, module, wave, wheel=None):
 
 def test_legacy_bytes(monkeypatch):
     files = package(monkeypatch, "arms_final2_lib", "old")
-    # Golden bytes from push.py before tm1, including the exact generated source.
+    # Golden bytes of an ordinary kernel, including the exact generated source. Before df1 only RAYON_NUM_THREADS was missing from it.
     assert {k: push.sha(v) for k, v in files.items()} == {
-        "run.py": "48a49111430b2321f0a4ddd78a5a746561438bf01f7e027dc0339a19dcda7726",
+        "run.py": "d98b8a9283d1468cf9bdbd79a8b6abbc171936267159b1df19dbea0c494fdd58",
         "config.json": "0a61152b8476a21ede53ef6053fac36c21ee52724a6d21f8f04f45204b7b3512",
         "kernel-metadata.json": "bbcf582747cd1a62cb16d0c933e4f0504886b81956981e914347035f9d2b29d6",
-        "plan-repleaf-strong-old-s0.json": "3adc80983baf98ec69dde2b9dc54c0a1b4b2b952d824ab9531cbc75fed779ad8",
+        "plan-repleaf-strong-old-s0.json": "239b84ccedb724b70bd8efac06a73d41635f42f6e7fffe079b0c7828cc975c10",
     }
 
 

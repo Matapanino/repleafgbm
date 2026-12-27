@@ -1589,3 +1589,5 @@ The parts that stand level with CatBoost are opt-in, and the released defaults l
 - Not asked here: the number of trees (100) and the rate (0.1) that a call without any setting uses. No rival can be compared there without choosing its number of trees too.
 - `two_column` (o1b, o2b) is a rule for the guard of 100 rows. If the guard goes to 10 it matters less; it is decided together with this.
 - My guess: `obl` or `plain_parts` is chosen, 4 to 6% better than `shipped`, and level with `C_default` or a little better.
+- **From df1 on every kernel also sets `RAYON_NUM_THREADS=1`.** Before, the library's Rust part could use idle processors while the rivals had one thread each, so our old times against CatBoost were too good. It changes no loss (tm1's dry run: the same losses with one and four threads).
+- df1a runs as two kernels, df1a1 (37 development tables) and df1a2 (35 of the second set). The verdict is read after both.

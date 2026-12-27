@@ -19,7 +19,7 @@ DATA_KERNEL = f"{ACCOUNT}/repleaf-strong-data-1222"
 OUTPUTS = r"^(results\.jsonl|results\.summary\.json|identity\.json)$"
 
 TEMPLATE = '''import json, os, pathlib, sys
-for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):  # read once, when numpy is imported; one thread per worker
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "RAYON_NUM_THREADS"):  # read once, when numpy is imported; one thread per worker
     os.environ[v] = "1"
 W = pathlib.Path("/kaggle/working"); SRC = W / "src"; SRC.mkdir(exist_ok=True)
 FILES = {files!r}
