@@ -1679,7 +1679,7 @@ The second round of speed work (PR #93: linear steps in Rust, pair columns binne
 - It takes 3.2 times the time of `shipped`; `obl` takes 1.27 times and has most of the gain. The interval of `obl_pairs` against CatBoost's time includes 1: about as fast, not faster.
 - My guess was `full` at 1.0, too close to call: 0.97.
 
-### df1b: rules, 2026-12-28 12:15, before launch
+### df1b: rules, 2026-12-28 12:08, before launch
 
 - `arms_df1b.py`: `shipped`, `obl_pairs`, `obl`, `C_default`; the 91 tables of the second final comparison, splits 2 and 3; relabelled category codes for all arms; library of main (PR #93), `repleafgbm-native` 0.6.0.
 - **`obl_pairs`** is read by the four conditions written in df1 (`verdict_df1.py b obl_pairs`, on the lines of its three arms).
