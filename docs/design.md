@@ -206,7 +206,9 @@ unchanged. Prediction adds one bin lookup per column that has a line. See
 
 `split_pairs`, `grow_policy="oblivious"`, `level_cat_subsets`, and `linear_steps` can be
 on in one fit (tests/test_all_growth_options.py). Together they are the most accurate
-setting measured so far, at about ten times the training time of the defaults:
+setting measured so far, at about three times the training time of the defaults with
+`repleafgbm-native` 0.6.0. [The strong preset](#the-strong-preset) leaves out
+`linear_steps`: it is nearly as accurate and works for three or more classes.
 
 ```python
 model = RepLeafRegressor(
@@ -270,6 +272,45 @@ Every tree computes the quantiles of its pair columns anew over all rows.
 add 2 bytes per row and numerical feature. With `refit_factor` the second fit works on a
 joined copy of the training rows and the first `eval_set`; the matrices of the first fit
 are freed before it starts.
+
+### The strong preset
+
+`RepLeafRegressor.from_preset("strong")` and `RepLeafClassifier.from_preset("strong")`
+return unfitted estimators with these settings:
+
+```python
+strong = dict(
+    leaf_model="constant", grow_policy="oblivious", max_depth=6, num_leaves=64,
+    min_samples_leaf=1, subsample=0.8, subsample_freq=1,
+    level_cat_subsets=True, min_data_per_group=10, split_pairs=1.0,
+)
+```
+
+Any keyword you pass overrides the preset. It leaves `linear_steps`, the number
+of rounds, the learning rate and early stopping at their constructor defaults.
+It supports binary and multiclass classification and single-target regression.
+Oblivious trees cannot fit several targets. The CUDA split backend cannot use pairs.
+
+We tested on 91 public tables with 403 to 10,000 rows. None helped choose the
+preset. We fixed the rules before the run and used two splits per table. We
+shuffled category codes so their order gave no clues. Both sides used a learning
+rate of 0.05 and early stopping. We tuned nothing per table.
+
+Negative values mean lower test loss with `"strong"`.
+
+| Comparison | Mean | 95% interval | Median | Tables improved |
+|---|---|---|---|---|
+| `"strong"` against the constructor's defaults | -6.0% | -9.4% to -2.5% | -1.7% | 77 of 91 |
+| `"strong"` against CatBoost's defaults | -1.7% | -3.6% to +0.3% | +0.2% | 40 of 91 |
+
+On no table was the test loss, averaged over the two splits, more than 2% higher than
+with the constructor's defaults. The preset was about as accurate as CatBoost's defaults.
+
+With one thread and `repleafgbm-native` 0.6.0, training took 2.2 times as long
+as the constructor's defaults and 0.65 times as long as CatBoost's defaults
+(0.50 to 0.85). These ratios are geometric means across tables. On three made-up
+tables version 0.5.0 took 1.1 to 2.0 times as long as 0.6.0, and NumPy without the
+Rust package 3 to 7 times.
 
 ## Multiclass training
 

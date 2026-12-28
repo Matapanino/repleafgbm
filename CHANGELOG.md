@@ -7,6 +7,14 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+### Added
+
+- `RepLeafRegressor.from_preset("strong")` and `RepLeafClassifier.from_preset("strong")`
+  provide tree settings for single-target CPU fits. On 91 public tables the test loss was
+  6% lower on average than with the constructor's defaults, for 2.2 times the training time;
+  see [docs/design.md](docs/design.md#the-strong-preset). Explicit keywords override
+  the preset. Constructor defaults stay the same.
+
 ### Changed
 
 - The Rust backend grows whole trees for `grow_policy="symmetric"` and `"oblivious"` in one
