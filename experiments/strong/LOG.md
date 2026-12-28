@@ -1717,3 +1717,18 @@ A named setting in 1.16.0 (`from_preset("strong")` = `obl_pairs`), the construct
 - These tables have been seen in df1b. This run asks about the way of fitting, not about new tables.
 - **Pass**: the documents may say that the gain does not depend on early stopping, and the case for new defaults stands on one leg more. **Fail**: the documents say that the setting is for fits with early stopping.
 - My guess: passes, 4 to 6% in the mean; the median nearer 1%, because 100 rounds are too few for the larger tables whatever the trees.
+
+### df2 read by its rules, once, 2026-12-28 19:50: passes in the mean, but 100 rounds are too few for some tables
+
+182 of 182 cells, no failed fit. `results_df2_s0.jsonl`, `verdict_df2.txt`; recomputed without the verdict code. Against `shipped`, all with 100 rounds, rate 0.1, no early stopping:
+
+| arm | mean | median | won | worse by > 2% | time / `shipped` | up to 1,000 rows | 1,000 to 6,000 | above 6,000 |
+|---|---|---|---|---|---|---|---|---|
+| `obl_pairs` | -7.8 [-11.4, -3.9] | -3.4 | 75 of 91 | **8** | 1.48 | -14.6 | -8.6 | -1.3 |
+| `obl` | -6.8 [-10.6, -3.0] | -3.0 | 70 of 91 | **9** | 0.74 | -14.2 | -7.2 | -0.6 |
+
+- **All four conditions hold for both.** The conditions did not ask about single tables, and there the picture is worse than in df1b: mocap_hand_postures +111% (the loss doubles), parkinsons_telemonitoring +12%, employee_salaries +10%. With early stopping no table was more than 2% worse.
+- **Cause: too few rounds.** With early stopping `obl_pairs` used about 1,900, 1,000, and 2,500 rounds on these three; the shipped linear leaves need fewer. mxmh (+7%) is the other case: there both sides fit too long.
+- For everybody, 100 rounds at 0.1 cost 5 to 7% against 3,000 at 0.05 with early stopping.
+- **What follows**: the documents say to use many rounds and early stopping with the preset, and give these numbers. The case for new defaults is weaker than the mean says: the trees cannot be changed alone, the number of rounds has to change with them.
+- My guess was 4 to 6% and a median near 1%: too low for both. I did not foresee the tables that get much worse.
