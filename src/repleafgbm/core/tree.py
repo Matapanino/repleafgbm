@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover - depends on optional extension
     _native = None
 
 from repleafgbm.backends.base import SplitCandidate
+from repleafgbm.core.profiling import timed
 from repleafgbm.core.split_pairs import SplitPairs
 from repleafgbm.core.splitter import Splitter
 
@@ -509,6 +510,26 @@ class TreeGrower:
         root_rows = store.node_rows[0]
         if not self._can_split(root_rows, depth=0):
             return self._finalize(store)  # root-only tree
+        grow = getattr(self.splitter.backend, "_grow_symmetric", None)
+        if grow is not None:
+            with timed(self.splitter._profiler, "tree_growth"):
+                result = grow(self.splitter, root_rows, grad, hess, self.max_depth, strict)
+            if result is not None:
+                splits, leaves = result
+                n = len(splits) + len(leaves)
+                store = _NodeStore(
+                    [-1] * n, [np.nan] * n, [-1] * n, [-1] * n, [0.] * n, [None] * n, dict(leaves)
+                )
+                for i, f, cut, codes, gain, left in splits:
+                    store.feature[i], store.gain[i] = f, gain
+                    store.left[i], store.right[i] = left, left + 1
+                    if codes:
+                        store.left_cats[i] = np.asarray(codes, dtype=np.float64)
+                    elif self.splitter.is_categorical[f]:
+                        store.threshold[i] = float(cut)
+                    else:
+                        store.threshold[i] = self.splitter.thresholds[f][cut]
+                return self._finalize(store)
         root_hist = self.splitter.build_histograms(root_rows, grad, hess)
         # One level at a time: (node_index, rows, histogram) sharing one split.
         level = [(0, root_rows, root_hist)]

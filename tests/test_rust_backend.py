@@ -375,6 +375,8 @@ def test_level_scan_bitwise(require_all, l2, minimum):
 
 def test_native_growth_matches_saved_fallback(tmp_path, monkeypatch):
     native = pytest.importorskip("repleafgbm_native")
+    # Exercise the individual kernels on the Python growth path.
+    monkeypatch.delattr(native, "grow_symmetric", raising=False)
     names = ("bin_extra_columns", "level_gains", "level_set_gains")
     if not all(hasattr(native, name) for name in names):
         pytest.skip("extension predates growth kernels")

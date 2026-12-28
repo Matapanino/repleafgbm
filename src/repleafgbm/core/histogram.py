@@ -81,6 +81,7 @@ def compute_bin_thresholds(
         valid = col[~np.isnan(col)]
         if valid.size == 0:
             return np.empty(0, dtype=np.float64)
+        valid += 0.0  # -0.0 becomes 0.0; the sort leaves the two in no fixed order
         valid.sort()  # a copy: one sort serves the distinct values and the quantiles
         first = np.empty(valid.size, dtype=bool)
         first[0] = True

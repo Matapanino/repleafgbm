@@ -300,17 +300,617 @@ fn level_set_gains<'py>(
     gains.reversed_axes().into_pyarray(py)
 }
 
+// NumPy's float64 add.reduce on a single axis, including strided bin
+// channels. The split at a multiple of eight and the tail order both matter.
+fn pairwise(n: usize, value: impl Fn(usize) -> f64 + Copy) -> f64 {
+    fn sum(n: usize, start: usize, at: impl Fn(usize) -> f64 + Copy) -> f64 {
+        if n > 128 {
+            let half = (n / 2) & !7;
+            return sum(half, start, at) + sum(n - half, start + half, at);
+        }
+        let mut s = -0.0;
+        let mut i = 0;
+        if n >= 8 {
+            let mut a: [f64; 8] = std::array::from_fn(|j| at(start + j));
+            i = 8;
+            while i + 8 <= n {
+                for (j, slot) in a.iter_mut().enumerate() {
+                    *slot += at(start + i + j);
+                }
+                i += 8;
+            }
+            s = ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
+        }
+        for j in i..n {
+            s += at(start + j);
+        }
+        s
+    }
+    0.0 + sum(n, 0, value)
+}
+
+// The reductions below are over contiguous bin tables. Python supplies the
+// row reductions, which can exceed NumPy's iterator buffer.
+type Line = (usize, f64, f64);
+
+struct Candidate {
+    center: f64,
+    size: f64,
+    product: f64,
+    gain: f64,
+    cross: Vec<f64>,
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn linear_steps(
+    py: Python<'_>,
+    codes: PyReadonlyArray2<'_, u16>,
+    scores: PyReadonlyArray2<'_, f64>,
+    groups: PyReadonlyArray2<'_, i64>,
+    grad: PyReadonlyArray1<'_, f64>,
+    hess: PyReadonlyArray1<'_, f64>,
+    rows: PyReadonlyArray1<'_, i64>,
+    inside: PyReadonlyArray1<'_, bool>,
+    g_sum: f64,
+    h_sum: f64,
+    noise: f64,
+    l2: f64,
+    rate: f64,
+    steps: usize,
+    max_live: usize,
+    straight_share: f64,
+    n_groups: usize,
+) -> PyResult<Option<Vec<Line>>> {
+    let (m, n) = codes.as_array().dim();
+    let width = scores.as_array().ncols();
+    let codes = codes.as_slice()?;
+    let scores = scores.as_slice()?;
+    let groups = groups.as_slice()?;
+    let grad = grad.as_slice()?;
+    let hess = hess.as_slice()?;
+    let rows = rows.as_slice()?;
+    let inside = inside.as_slice()?;
+    Ok(py.allow_threads(|| {
+        let column = |j: usize| &codes[j * n..][..n];
+        let score = |c: usize| &scores[c * width..][..width];
+        let outside: Vec<_> = (0..n).filter(|&i| !inside[i]).collect();
+        let mut hist = vec![[0.0; 4]; m * width];
+        let build = |(j, bins): (usize, &mut [[f64; 4]])| {
+            let col = column(j);
+            for &r in rows {
+                let i = r as usize;
+                let bin = &mut bins[col[i] as usize];
+                bin[0] += grad[i];
+                bin[1] += hess[i];
+            }
+            for &i in &outside {
+                let bin = &mut bins[col[i] as usize];
+                bin[2] += grad[i];
+                bin[3] += hess[i];
+            }
+        };
+        if n * m < PARALLEL_MIN_CELLS || rayon::current_num_threads() == 1 {
+            hist.chunks_mut(width).enumerate().for_each(build);
+        } else {
+            hist.par_chunks_mut(width).enumerate().for_each(build);
+        }
+        let bins = |j: usize| &hist[j * width..][..width];
+        let mut candidates = Vec::with_capacity(2 * m);
+        let mut live: Vec<_> = (0..2 * m).collect();
+        for c in 0..2 * m {
+            let b = bins(c % m);
+            let s = score(c);
+            let center = pairwise(width, |i| b[i][1] * s[i]) / h_sum;
+            let spread = pairwise(width, |i| b[i][1] * s[i] * s[i]) - center * center * h_sum;
+            let product = pairwise(width, |i| b[i][0] * s[i]) - g_sum * center;
+            candidates.push(Candidate {
+                center,
+                // Inactive candidates still participate in zero-gain ties
+                // at the first truncation, exactly as in np.argsort.
+                size: if spread > 1e-6 * h_sum {
+                    spread + l2
+                } else {
+                    0.
+                },
+                product,
+                gain: 0.,
+                cross: Vec::new(),
+            });
+        }
+
+        let mut lines = Vec::new();
+        let mut moved = vec![0.; n];
+        let mut sums = vec![[0.; 2]; width];
+        let mut grouped = vec![[0.; 2]; n_groups + 1];
+        let mut weights = vec![0.; n];
+        let mut per_bin = vec![0.; width];
+        let mut first = true;
+        while lines.len() < steps && !live.is_empty() {
+            for &c in &live {
+                let a = &mut candidates[c];
+                a.gain = if a.size > 0. {
+                    a.product * a.product / a.size
+                } else {
+                    0.
+                };
+                if !a.gain.is_finite() {
+                    return None;
+                }
+            }
+            // Stable truncation once, then first maximum in that same order.
+            if first && 2 * m > max_live {
+                live.sort_by(|&a, &b| candidates[b].gain.total_cmp(&candidates[a].gain));
+                live.truncate(max_live);
+            }
+            first = false;
+            let mut best = 0;
+            for k in 1..live.len() {
+                if candidates[live[k]].gain > candidates[live[best]].gain {
+                    best = k;
+                }
+            }
+            let c = live[best];
+            let a = &candidates[c];
+            if a.gain <= 0. {
+                break;
+            }
+            let j = c % m;
+            let col = column(j);
+            let b = bins(j);
+            let s = score(c);
+            if !lines.is_empty() {
+                sums.fill([0.; 2]);
+                for i in 0..n {
+                    sums[col[i] as usize][inside[i] as usize] += moved[i];
+                }
+            }
+            let center = a.center;
+            let slope = -a.product / a.size;
+            let change = pairwise(width, |i| {
+                let effect = slope * (s[i] - center);
+                (b[i][2] + sums[i][0]) * effect + 0.5 * b[i][3] * effect * effect
+            });
+            grouped.fill([0.; 2]);
+            for i in 0..width {
+                let group = &mut grouped[groups[j * width + i] as usize];
+                group[0] += b[i][0] + sums[i][1];
+                group[1] += b[i][1];
+            }
+            let held: Vec<_> = grouped.iter().filter(|v| v[1] > 1e-9).collect();
+            let explained = pairwise(held.len(), |i| held[i][0] * held[i][0] / held[i][1])
+                - g_sum * g_sum / h_sum;
+            let straight =
+                a.gain - noise >= straight_share * (explained - (held.len() as f64 - 1.) * noise);
+            if !(straight && change < 0.) {
+                candidates[c].size = 0.;
+                continue;
+            }
+
+            let slope = slope * rate;
+            lines.push((c, slope, center));
+            if lines.len() == steps {
+                break;
+            }
+            for i in 0..n {
+                let line = hess[i] * (s[col[i] as usize] - center);
+                moved[i] += slope * line;
+                weights[i] = if inside[i] { line } else { 0. };
+            }
+            // The order of live is fixed after the first truncation.
+            if candidates[c].cross.is_empty() {
+                let mut cross = Vec::with_capacity(live.len());
+                for &q in &live {
+                    per_bin.fill(0.);
+                    for (&code, &w) in column(q % m).iter().zip(&weights) {
+                        per_bin[code as usize] += w;
+                    }
+                    let other = score(q);
+                    cross.push(pairwise(width, |i| per_bin[i] * other[i]));
+                }
+                candidates[c].cross = cross;
+            }
+            for (k, &q) in live.iter().enumerate() {
+                candidates[q].product += slope * candidates[c].cross[k];
+            }
+        }
+        Some(lines)
+    }))
+}
+
+type Cell = [f64; 3];
+type Histogram = Vec<Cell>;
+
+struct LevelGrowth<'a> {
+    columns: Vec<&'a [u16]>,
+    features: &'a [i64],
+    bins: &'a [i64],
+    subsets: &'a [bool],
+    grad: ArrayView1<'a, f64>,
+    hess: ArrayView1<'a, f64>,
+    width: usize,
+    minimum: f64,
+    l2: f64,
+    smooth: f64,
+    group: f64,
+    limit: usize,
+    strict: bool,
+}
+
+struct Rule {
+    feature: usize,
+    cut: usize,
+    codes: Vec<usize>,
+    score: f64,
+}
+
+fn totals(cells: &[Cell], l2: f64) -> Totals {
+    let g = pairwise(cells.len(), |i| cells[i][0]);
+    let h = pairwise(cells.len(), |i| cells[i][1]);
+    let n = cells.iter().map(|c| c[2]).sum();
+    (g, h, n, leaf_score(g, h, l2))
+}
+
+// Same layout and node numbering as _NodeStore, with bin indices in
+// place of thresholds. An unsplit node still owns its rows.
+struct TreeNode {
+    split: Option<(usize, usize, Vec<usize>, f64, usize)>,
+    rows: Vec<i64>,
+}
+
+impl LevelGrowth<'_> {
+    fn histogram(&self, rows: &[i64]) -> Histogram {
+        let mut h = vec![[0.0; 3]; self.columns.len() * self.width];
+        let rows = ArrayView1::from(rows);
+        let build = |(f, block): (usize, &mut [Cell])| {
+            accumulate_feature(
+                block.as_flattened_mut(),
+                self.columns[f],
+                &rows,
+                &self.grad,
+                &self.hess,
+            );
+        };
+        if rows.len() * self.columns.len() < PARALLEL_MIN_CELLS || rayon::current_num_threads() == 1
+        {
+            h.chunks_mut(self.width).enumerate().for_each(build);
+        } else {
+            h.par_chunks_mut(self.width).enumerate().for_each(build);
+        }
+        h
+    }
+
+    // A sum of finite gains can overflow before a strict veto adds -inf.
+    // Defer NaN argmax semantics to the Python loop in that case.
+    fn scan(
+        &self,
+        level: &[(usize, Histogram)],
+        totals: &[Totals],
+        f: usize,
+    ) -> Result<Option<Rule>, ()> {
+        let k = self.bins[f] as usize;
+        if k < 2 {
+            return Ok(None);
+        }
+        let cells = |i: usize| &level[i].1[f * self.width..][..=k];
+        let invalid = if self.strict { f64::NEG_INFINITY } else { 0.0 };
+        let mut best = None;
+        let mut score = 1e-12;
+        if !self.subsets[f] {
+            let mut sums = vec![0.0; k - 1];
+            for (i, &total) in totals.iter().enumerate() {
+                let row = cells(i);
+                let mut prefix = [0.0; 3];
+                for (b, sum) in sums.iter_mut().enumerate() {
+                    *sum += prefix_gain(
+                        &mut prefix,
+                        row[b],
+                        row[k],
+                        total,
+                        self.minimum,
+                        self.l2,
+                        invalid,
+                    );
+                }
+            }
+            for (cut, gain) in sums.into_iter().enumerate() {
+                if gain.is_nan() {
+                    return Err(());
+                }
+                if gain > score {
+                    score = gain;
+                    best = Some(Rule {
+                        feature: f,
+                        cut,
+                        codes: Vec::new(),
+                        score,
+                    });
+                }
+            }
+            return Ok(best);
+        }
+
+        // cells.sum(axis=0) pools in node order. Unlike the gains below,
+        // the nodes are not the innermost dimension here.
+        let mut pooled = vec![[0.0; 3]; k];
+        for i in 0..level.len() {
+            for (pool, cell) in pooled.iter_mut().zip(cells(i)) {
+                for j in 0..3 {
+                    pool[j] += cell[j];
+                }
+            }
+        }
+        let mut order: Vec<_> = (0..k).filter(|&b| pooled[b][2] >= self.group).collect();
+        let limit = self.limit.min(order.len().saturating_sub(1));
+        if limit == 0 {
+            return Ok(None);
+        }
+        let ratio = |b: usize| pooled[b][0] / (pooled[b][1] + self.smooth);
+        order.sort_by(|&a, &b| {
+            let (a, b) = (ratio(a), ratio(b));
+            a.partial_cmp(&b)
+                .unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
+        });
+        let mut prefixes = vec![[0.0; 3]; level.len()];
+        let mut gains = vec![0.0; level.len()];
+        for _ in 0..2 {
+            prefixes.fill([0.0; 3]);
+            for (cut, &b) in order[..limit].iter().enumerate() {
+                for (i, &total) in totals.iter().enumerate() {
+                    let row = cells(i);
+                    gains[i] = prefix_gain(
+                        &mut prefixes[i],
+                        row[b],
+                        row[k],
+                        total,
+                        self.minimum,
+                        self.l2,
+                        invalid,
+                    );
+                }
+                let gain = pairwise(gains.len(), |i| gains[i]);
+                if gain.is_nan() {
+                    return Err(());
+                }
+                if gain > score {
+                    score = gain;
+                    best = Some(Rule {
+                        feature: f,
+                        cut,
+                        codes: order[..=cut].to_vec(),
+                        score,
+                    });
+                }
+            }
+            order.reverse();
+        }
+        Ok(best)
+    }
+
+    fn choose(&self, level: &[(usize, Histogram)], totals: &[Totals]) -> Result<Option<Rule>, ()> {
+        let count = self.columns.len();
+        let scan = |f| self.scan(level, totals, f);
+        let choices: Result<Vec<_>, _> = if count * self.width * level.len() < PARALLEL_MIN_CELLS
+            || rayon::current_num_threads() == 1
+        {
+            (0..count).map(scan).collect()
+        } else {
+            (0..count).into_par_iter().map(scan).collect()
+        };
+        // First maximum in active-feature order, numeric before sets.
+        let mut best: Option<Rule> = None;
+        for rule in choices?.into_iter().flatten() {
+            if best.as_ref().is_none_or(|prev| {
+                rule.score > prev.score
+                    || (rule.score == prev.score && rule.codes.is_empty() && !prev.codes.is_empty())
+            }) {
+                best = Some(rule);
+            }
+        }
+        if let Some(rule) = &mut best {
+            rule.codes.sort_unstable();
+        }
+        Ok(best)
+    }
+
+    // split_at recomputes both sides on the winning feature, in sorted
+    // bin order. Neither the scan totals nor the prefix gain can be reused.
+    fn split_at(&self, hist: &[Cell], rule: &Rule) -> (f64, f64, f64) {
+        let f = rule.feature;
+        let cells = &hist[f * self.width..][..self.width];
+        let (g, h, n, parent) = totals(cells, self.l2);
+        let left = |j: usize| {
+            let sum = if rule.codes.is_empty() {
+                pairwise(rule.cut + 1, |b| cells[b][j])
+            } else {
+                pairwise(rule.codes.len(), |i| cells[rule.codes[i]][j])
+            };
+            sum + cells[self.bins[f] as usize][j]
+        };
+        let (gl, hl, nl) = (left(0), left(1), left(2));
+        let gain = if hl.min(h - hl) + self.l2 > 0.0 {
+            leaf_score(gl, hl, self.l2) + leaf_score(g - gl, h - hl, self.l2) - parent
+        } else {
+            f64::NEG_INFINITY
+        };
+        (gain, nl, n - nl)
+    }
+
+    fn grow(&self, root: &[i64], depth: usize, buffer: usize) -> Option<Vec<TreeNode>> {
+        let mut nodes = vec![TreeNode {
+            rows: root.to_vec(),
+            split: None,
+        }];
+        let mut level = vec![(0, self.histogram(root))];
+        let can_split = |n: usize| n as f64 >= 2.0 * self.minimum;
+        for d in 0..depth {
+            if level.is_empty() || level.iter().any(|(i, _)| !can_split(nodes[*i].rows.len())) {
+                break;
+            }
+            if level.len() > buffer {
+                return None;
+            }
+            let stats: Vec<_> = level
+                .iter()
+                .map(|(_, h)| totals(&h[..self.width], self.l2))
+                .collect();
+            if stats.iter().any(|t| !t.3.is_finite()) {
+                return None;
+            }
+            let Some(rule) = self.choose(&level, &stats).ok()? else {
+                break;
+            };
+            let f = rule.feature;
+            let mut left = vec![false; self.bins[f] as usize + 1];
+            if rule.codes.is_empty() {
+                left[..=rule.cut].fill(true);
+            } else {
+                for &b in &rule.codes {
+                    left[b] = true;
+                }
+            }
+            left[self.bins[f] as usize] = true;
+            let mut next = Vec::new();
+            for (i, mut hist) in level {
+                let (gain, nl, nr) = self.split_at(&hist, &rule);
+                if !self.strict && (nl.min(nr) < self.minimum || gain == f64::NEG_INFINITY) {
+                    next.push((i, hist));
+                    continue;
+                }
+                let li = nodes.len();
+                let mut l = Vec::with_capacity(nl as usize);
+                let mut r = Vec::with_capacity(nr as usize);
+                for row in std::mem::take(&mut nodes[i].rows) {
+                    if left[self.columns[f][row as usize] as usize] {
+                        l.push(row);
+                    } else {
+                        r.push(row);
+                    }
+                }
+                nodes[i].split = Some((
+                    self.features[f] as usize,
+                    rule.cut,
+                    rule.codes.clone(),
+                    gain,
+                    li,
+                ));
+                let can_l = self.strict || can_split(l.len());
+                let can_r = self.strict || can_split(r.len());
+                if d + 1 < depth && (can_l || can_r) {
+                    let smaller_left = l.len() <= r.len();
+                    let small = self.histogram(if smaller_left { &l } else { &r });
+                    let need_sibling = if smaller_left { can_r } else { can_l };
+                    if need_sibling {
+                        for (parent, child) in hist.iter_mut().zip(&small) {
+                            for j in 0..3 {
+                                parent[j] -= child[j];
+                            }
+                        }
+                    }
+                    let (hl, hr) = if smaller_left {
+                        (small, hist)
+                    } else {
+                        (hist, small)
+                    };
+                    if can_l {
+                        next.push((li, hl));
+                    }
+                    if can_r {
+                        next.push((li + 1, hr));
+                    }
+                }
+                nodes.push(TreeNode {
+                    rows: l,
+                    split: None,
+                });
+                nodes.push(TreeNode {
+                    rows: r,
+                    split: None,
+                });
+            }
+            level = next;
+        }
+        Some(nodes)
+    }
+}
+
+type GrownTree<'py> = (
+    Vec<(usize, usize, usize, Vec<usize>, f64, usize)>,
+    Vec<(usize, Bound<'py, PyArray1<i64>>)>,
+);
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn grow_symmetric<'py>(
+    py: Python<'py>,
+    binned: PyReadonlyArray2<'py, u16>,
+    grad: PyReadonlyArray1<'py, f64>,
+    hess: PyReadonlyArray1<'py, f64>,
+    rows: PyReadonlyArray1<'py, i64>,
+    features: PyReadonlyArray1<'py, i64>,
+    bins: PyReadonlyArray1<'py, i64>,
+    subsets: PyReadonlyArray1<'py, bool>,
+    width: usize,
+    minimum: f64,
+    l2: f64,
+    smooth: f64,
+    group: f64,
+    limit: usize,
+    strict: bool,
+    depth: usize,
+    buffer: usize,
+) -> PyResult<Option<GrownTree<'py>>> {
+    let matrix = binned.as_array();
+    let features = features.as_slice()?;
+    let data = binned.as_slice()?;
+    if features.is_empty() || features.iter().any(|&f| f as usize >= matrix.nrows()) {
+        return Ok(None);
+    }
+    let columns = features
+        .iter()
+        .map(|&f| &data[f as usize * matrix.ncols()..][..matrix.ncols()])
+        .collect();
+    let growth = LevelGrowth {
+        columns,
+        features,
+        bins: bins.as_slice()?,
+        subsets: subsets.as_slice()?,
+        grad: grad.as_array(),
+        hess: hess.as_array(),
+        width,
+        minimum,
+        l2,
+        smooth,
+        group,
+        limit,
+        strict,
+    };
+    let rows = rows.as_slice()?;
+    let Some(nodes) = py.allow_threads(|| growth.grow(rows, depth, buffer)) else {
+        return Ok(None);
+    };
+    let mut splits = Vec::new();
+    let mut leaves = Vec::new();
+    for (i, node) in nodes.into_iter().enumerate() {
+        if let Some((f, cut, codes, gain, left)) = node.split {
+            splits.push((i, f, cut, codes, gain, left));
+        } else {
+            leaves.push((i, node.rows.into_pyarray(py)));
+        }
+    }
+    Ok(Some((splits, leaves)))
+}
+
 /// Map IEEE bits to signed integer sort keys and back. Negative values
 /// have reversed magnitude order, so flip their non-sign bits.
 fn flip_negative(bits: i64) -> i64 {
     bits ^ ((bits >> 63) & i64::MAX)
 }
 
-fn thresholds(values: &[i64], qs: &[f64]) -> Option<Vec<f64>> {
-    let value = |i: usize| f64::from_bits(flip_negative(values[i]) as u64);
+fn thresholds(n: usize, value: impl Fn(usize) -> f64, qs: &[f64]) -> Option<Vec<f64>> {
     let mut cuts = Vec::new();
-    for i in 1..values.len() {
-        if values[i] == values[i - 1] {
+    for i in 1..n {
+        if value(i) == value(i - 1) {
             continue;
         }
         if cuts.len() == qs.len() {
@@ -318,7 +918,7 @@ fn thresholds(values: &[i64], qs: &[f64]) -> Option<Vec<f64>> {
             // grid and the same two interpolation directions as _sorted_quantile.
             cuts.clear();
             for &q in qs {
-                let at = (values.len() - 1) as f64 * q;
+                let at = (n - 1) as f64 * q;
                 let j = at.floor() as usize;
                 let t = at - j as f64;
                 let a = value(j);
@@ -354,7 +954,8 @@ fn thresholds(values: &[i64], qs: &[f64]) -> Option<Vec<f64>> {
 fn bin_column(col: ArrayView1<'_, f64>, qs: &[f64], out: &mut [u16]) -> Option<Vec<f64>> {
     let mut values = Vec::with_capacity(col.len());
     let mut zeros = 0;
-    for &x in col {
+    let indexed = col.len() <= u16::MAX as usize + 1;
+    for (row, &x) in col.iter().enumerate() {
         if x.is_nan() {
             continue;
         }
@@ -364,13 +965,48 @@ fn bin_column(col: ArrayView1<'_, f64>, qs: &[f64], out: &mut [u16]) -> Option<V
         if x == 0.0 {
             zeros |= if x.is_sign_negative() { 1 } else { 2 };
         }
-        values.push(flip_negative(x.to_bits() as i64));
+        let key = flip_negative(x.to_bits() as i64);
+        values.push(if indexed {
+            (key & !i64::from(u16::MAX)) | row as i64
+        } else {
+            key
+        });
     }
     if zeros == 3 {
         return None;
     }
     values.sort_unstable();
-    let cuts = thresholds(&values, qs)?;
+    if indexed {
+        // Keep the row in the low bits of each key, using the same scratch
+        // as a plain sort. Check the full values: nearby floats can collide.
+        let row = |i: usize| values[i] as u16 as usize;
+        let value = |i: usize| col[row(i)];
+        if (1..values.len()).all(|i| value(i - 1) <= value(i)) {
+            let cuts = thresholds(values.len(), value, qs)?;
+            if values.len() != col.len() {
+                out.fill((cuts.len() + 1) as u16);
+            }
+            let mut bin = 0;
+            for i in 0..values.len() {
+                while bin < cuts.len() && cuts[bin] < value(i) {
+                    bin += 1;
+                }
+                out[row(i)] = bin as u16;
+            }
+            return Some(cuts);
+        }
+        // A collision changed the order. Restore the full keys in place
+        // and use the same search as columns too long for packed indices.
+        for key in &mut values {
+            *key = flip_negative(col[*key as u16 as usize].to_bits() as i64);
+        }
+        values.sort_unstable();
+    }
+    let cuts = thresholds(
+        values.len(),
+        |i| f64::from_bits(flip_negative(values[i]) as u64),
+        qs,
+    )?;
     for (&x, b) in col.iter().zip(out) {
         *b = if x.is_nan() {
             (cuts.len() + 1) as u16
@@ -393,13 +1029,15 @@ fn bin_extra_columns<'py>(
     let n = columns.nrows();
     // Four u16 output columns pay for one f64 sort buffer. Bound scratch
     // space by the separate pair-bin matrix that this fused path avoids.
-    let cuts: Option<Vec<_>> = output
-        .as_slice_mut()?
-        .par_chunks_mut(n)
-        .with_min_len(4)
-        .enumerate()
-        .map(|(f, out)| bin_column(columns.column(f), qs, out))
-        .collect();
+    let output = output.as_slice_mut()?;
+    let cuts: Option<Vec<_>> = py.allow_threads(|| {
+        output
+            .par_chunks_mut(n)
+            .with_min_len(4)
+            .enumerate()
+            .map(|(f, out)| bin_column(columns.column(f), qs, out))
+            .collect()
+    });
     Ok(cuts.map(|v| v.into_iter().map(|c| c.into_pyarray(py)).collect()))
 }
 
@@ -1195,6 +1833,8 @@ fn apply_tree<'py>(
 
 #[pymodule]
 fn repleafgbm_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(linear_steps, m)?)?;
+    m.add_function(wrap_pyfunction!(grow_symmetric, m)?)?;
     m.add_function(wrap_pyfunction!(level_gains, m)?)?;
     m.add_function(wrap_pyfunction!(level_set_gains, m)?)?;
     m.add_function(wrap_pyfunction!(bin_extra_columns, m)?)?;
