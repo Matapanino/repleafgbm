@@ -7,6 +7,12 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-29
+
+Adds a named setting, `from_preset("strong")`, that is about as accurate as CatBoost's
+defaults in less time, and makes the experimental growth options faster together with
+`repleafgbm-native` 0.6.0. Defaults are unchanged, and existing models predict as before.
+
 ### Added
 
 - `RepLeafRegressor.from_preset("strong")` and `RepLeafClassifier.from_preset("strong")`
