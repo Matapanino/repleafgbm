@@ -303,3 +303,23 @@ def test_wide_frames_do_not_look_up_all_labels_for_every_column():
     df.columns = pd.Index([Label(f"g{i}") for i in range(40)], dtype=object)
     RepLeafDataset(df)
     assert 40 <= len(calls) <= 12 * 40  # it was more than 40 * 40
+
+
+def test_category_mapping_once_per_label(monkeypatch):
+    from repleafgbm.data import preprocessing as prep
+
+    train = pd.DataFrame({"x": pd.Categorical([2, 1, None], categories=[2, 1, 3])})
+    meta = prep.infer_metadata(train)
+    values = pd.Categorical([1, None, 3, 2, 4] * 20, categories=[4, 3, 1, 2])
+    probe = pd.DataFrame({"x": values})
+    missing = prep._is_missing
+    seen = []
+
+    def check(value):
+        seen.append(value)
+        return missing(value)
+
+    monkeypatch.setattr(prep, "_is_missing", check)
+    got = prep.encode_features(probe, meta)
+    np.testing.assert_array_equal(got[:, 0], [1., np.nan, 2., 0., np.nan] * 20)
+    assert len(seen) < len(probe)

@@ -188,15 +188,23 @@ def encode_features(X: Any, metadata: FeatureMetadata) -> np.ndarray:
     freq_set = set(metadata.frequency_maps)
     for j, name in enumerate(metadata.feature_names):
         col = _get_column(X, labels, name)
-        if name in cat_set or name in freq_set:
-            col = _category_values(col)
         if name in cat_set:
             mapping = {c: float(i) for i, c in enumerate(metadata.category_maps[name])}
+            if not isinstance(col, np.ndarray):
+                # Remap pandas codes once per label. Code -1 indexes the missing slot.
+                codes = [mapping.get(str(v), np.nan) for v in col.categories]
+                lookup = np.array([*codes, np.nan])
+                out[:, j] = lookup[col.codes]
+                if np.isnan(lookup[:-1]).any():
+                    unseen = _category_values(col)[np.isnan(out[:, j])]
+                    _warn_if_respelled(name, unseen, mapping)
+                continue
             out[:, j] = [
                 np.nan if _is_missing(v) else mapping.get(str(v), np.nan) for v in col
             ]
             _warn_if_respelled(name, col[np.isnan(out[:, j])], mapping)
         elif name in freq_set:
+            col = _category_values(col)
             freq = metadata.frequency_maps[name]
             # Unseen categories get 0.0: zero observed training frequency.
             out[:, j] = [

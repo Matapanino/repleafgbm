@@ -7,6 +7,21 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+### Changed
+
+- The Rust backend grows whole trees for `grow_policy="symmetric"` and `"oblivious"` in one
+  call, takes the steps of `linear_steps` in one call, and bins the columns of `split_pairs`
+  faster. On made-up tables of 600 to 10,000 rows and one thread, a round with all four
+  experimental growth options takes about half the time it took on small tables, 75% to 83%
+  on wide numerical ones, and a quarter on one with only categorical columns. Lines, trees,
+  and predictions are bit for bit the same. Needs `repleafgbm-native` 0.6.0; with an older
+  one the Python code runs as before.
+- Pandas categorical columns are mapped once per label instead of once per row.
+
+### Fixed
+
+- Saved files of the same fit no longer differ in the sign of a threshold at zero.
+
 ## [1.15.1] - 2026-12-27
 
 Fixes categorical columns that were silently ignored, and makes the experimental growth
