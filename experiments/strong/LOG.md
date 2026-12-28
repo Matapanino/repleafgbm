@@ -1705,3 +1705,15 @@ The second round of speed work (PR #93: linear steps in Rust, pair columns binne
 - Limits: 403 to 10,000 rows; learning rate 0.05 with early stopping for every library arm, which is not the constructor's default (100 rounds, rate 0.1, no early stopping); the times need `repleafgbm-native` 0.6.0.
 - My guess was right: both pass, 6 to 8% and 2% better.
 - What to do with it (new defaults, a named setting, nothing) is the user's decision.
+
+### Decision of the user, 2026-12-28 19:20
+
+A named setting in 1.16.0 (`from_preset("strong")` = `obl_pairs`), the constructor's defaults stay. New defaults would be 2.0.0 and are looked at again if the gain also holds without early stopping and above 10,000 rows. `two_column` waits for that too.
+
+### df2: rules, 2026-12-28 19:22, before launch: does the gain hold for someone who sets nothing else?
+
+- `arms_df2.py`: `shipped`, `obl`, `obl_pairs` with the constructor's own 100 rounds, rate 0.1, no early stopping. Everything else as df1b: 91 tables, splits 2 and 3, relabelled codes, the same library and Rust part.
+- Read once, when all 182 cells are in: `verdict_df1.py b obl_pairs`, the same four conditions, with the `C_default` lines of df1b added because the script wants them. CatBoost had early stopping there, so that comparison says nothing about who is better. `obl` second, only if `obl_pairs` passes.
+- These tables have been seen in df1b. This run asks about the way of fitting, not about new tables.
+- **Pass**: the documents may say that the gain does not depend on early stopping, and the case for new defaults stands on one leg more. **Fail**: the documents say that the setting is for fits with early stopping.
+- My guess: passes, 4 to 6% in the mean; the median nearer 1%, because 100 rounds are too few for the larger tables whatever the trees.
