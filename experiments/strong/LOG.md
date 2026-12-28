@@ -1687,3 +1687,21 @@ The second round of speed work (PR #93: linear steps in Rust, pair columns binne
 - The comparison with `C_default` and the times stay descriptions.
 - Then the user is asked, once: new defaults, a named preset, or no change; and with which of the two.
 - My guess: both pass. `obl_pairs` 6 to 8% better than `shipped`, 2% better than `C_default`.
+
+### df1b read by its rules, once, 2026-12-28 12:46: both candidates pass
+
+182 of 182 cells, no failed fit. `results_df1b_s0.jsonl`, `verdict_df1b.txt` (`obl_pairs` first, `obl` only after it passed); recomputed without the verdict code. 91 tables, splits 2 and 3, relabelled category codes for all arms.
+
+| arm | against `shipped`, mean | median | won | worse by > 2% | against `C_default`, mean | median | won | time / `shipped` | time / `C_default` |
+|---|---|---|---|---|---|---|---|---|---|
+| **`obl_pairs`** | **-6.0 [-9.4, -2.5]** | -1.7 | 77 | 0 | -1.7 [-3.6, +0.3] | +0.2 | 40 | 2.21 | 0.65 [0.50, 0.85] |
+| **`obl`** | **-5.0 [-8.3, -1.5]** | -1.4 | 74 | 2 | -0.6 [-2.3, +1.1] | +0.5 | 31 | 1.12 | 0.33 [0.27, 0.41] |
+| `shipped` | 0 | 0 | | | +4.6 [+1.9, +7.4] | +1.9 | 12 | 1 | 0.29 |
+
+- **All conditions hold for both**: mean, median, p (1e-13 and 2e-11), both splits, all three kinds of task.
+- Robust: without the five best and the five worst tables -3.5% and -2.5%. The largest gain is soybean (-78%), a small table with categories only, where the released guard of 100 rows shuts most columns out.
+- Against CatBoost's defaults (a description): `obl_pairs` is level. `obl` is a little worse on the typical table (31 of 91 won, rank test p 0.003). Above 256 levels both are 1.1% worse than CatBoost.
+- `obl_pairs` against `obl`: -1.1 [-1.8, -0.4], median 0, twice the time.
+- Limits: 403 to 10,000 rows; learning rate 0.05 with early stopping for every library arm, which is not the constructor's default (100 rounds, rate 0.1, no early stopping); the times need `repleafgbm-native` 0.6.0.
+- My guess was right: both pass, 6 to 8% and 2% better.
+- What to do with it (new defaults, a named setting, nothing) is the user's decision.

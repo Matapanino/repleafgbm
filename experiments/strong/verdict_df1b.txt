@@ -1,0 +1,26 @@
+Mean and median log loss differences, negative is better
+obl_pairs
+  vs shipped mean -0.061977 median -0.0173385 p 9.42081e-14 wins 77/91
+  vs C_default (description) mean -0.017169 median +0.00154421 p 0.461627 wins 40/91
+  mean -0.061977 < 0: True
+  median -0.0173385 < 0: True
+  p +9.42081e-14 < 0.05: True
+  split 2 -0.0557461 < 0: True
+  split 3 -0.0682079 < 0: True
+  task=binary mean -0.0856644 <= 0: True
+  task=multiclass mean -0.0441752 <= 0: True
+  task=regression mean -0.0442292 <= 0: True
+PROPOSED: yes
+Mean and median log loss differences, negative is better
+obl
+  vs shipped mean -0.0508197 median -0.0143205 p 2.01831e-11 wins 74/91
+  vs C_default (description) mean -0.00601167 median +0.00484146 p 0.00299326 wins 31/91
+  mean -0.0508197 < 0: True
+  median -0.0143205 < 0: True
+  p +2.01831e-11 < 0.05: True
+  split 2 -0.0434796 < 0: True
+  split 3 -0.0581598 < 0: True
+  task=binary mean -0.0716554 <= 0: True
+  task=multiclass mean -0.0367126 <= 0: True
+  task=regression mean -0.0344548 <= 0: True
+PROPOSED: yes
