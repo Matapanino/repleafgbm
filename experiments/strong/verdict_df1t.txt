@@ -1,0 +1,56 @@
+Mean and median log loss differences, negative is better
+plain
+  vs shipped mean -0.0300236 median -0.00908582 p 0.0010074 wins 52/72
+  vs C_default (description) mean +0.0192182 median +0.00787767 p 0.0244306 wins 25/72
+  time/C_default 0.326585 time/shipped 1.09901 allowed: True
+  task=binary n=34 mean -0.0410274 median -0.00974725
+  task=multiclass n=11 mean -0.0310292 median -0.0107712
+  task=regression n=27 mean -0.0157571 median -0.0035963
+  categories=False n=32 mean -0.00628647 median -0.0103919
+  categories=True n=40 mean -0.0490132 median -0.0052765
+plain_parts
+  vs shipped mean -0.0616602 median -0.0292577 p 1.5954e-08 wins 61/72
+  vs C_default (description) mean -0.0124185 median -0.00619746 p 0.0148723 wins 45/72
+  time/C_default 0.80417 time/shipped 2.70617 allowed: True
+  task=binary n=34 mean -0.0638746 median -0.0269808
+  task=multiclass n=11 mean -0.071821 median -0.0635976
+  task=regression n=27 mean -0.0547321 median -0.0271858
+  categories=False n=32 mean -0.0629689 median -0.04831
+  categories=True n=40 mean -0.0606132 median -0.0168177
+obl
+  vs shipped mean -0.0681907 median -0.0187226 p 4.27837e-07 wins 57/72
+  vs C_default (description) mean -0.018949 median +0.00138566 p 0.629376 wins 31/72
+  time/C_default 0.378406 time/shipped 1.2734 allowed: True
+  task=binary n=34 mean -0.0448179 median -0.0147504
+  task=multiclass n=11 mean -0.0350431 median -0.0228161
+  task=regression n=27 mean -0.111128 median -0.0229718
+  categories=False n=32 mean -0.0292945 median -0.0236019
+  categories=True n=40 mean -0.0993077 median -0.0146915
+obl_lines
+  vs shipped mean -0.0711276 median -0.0172856 p 1.97113e-07 wins 56/72
+  vs C_default (description) mean -0.0218859 median -0.000684249 p 0.291426 wins 37/72
+  time/C_default 0.435023 time/shipped 1.46392 allowed: True
+  task=binary n=34 mean -0.0466034 median -0.0150951
+  task=multiclass n=11 mean -0.0350431 median -0.0228161
+  task=regression n=27 mean -0.116711 median -0.019059
+  categories=False n=32 mean -0.0342248 median -0.027882
+  categories=True n=40 mean -0.10065 median -0.0143683
+obl_pairs
+  vs shipped mean -0.087197 median -0.0340035 p 2.1193e-10 wins 62/72
+  vs C_default (description) mean -0.0379552 median -0.00947039 p 0.000714767 wins 45/72
+  time/C_default 0.961485 time/shipped 3.23556 allowed: True
+  task=binary n=34 mean -0.0652604 median -0.0296026
+  task=multiclass n=11 mean -0.0759732 median -0.0730483
+  task=regression n=27 mean -0.119393 median -0.0347902
+  categories=False n=32 mean -0.069787 median -0.0505475
+  categories=True n=40 mean -0.101125 median -0.0288103
+full
+  vs shipped mean -0.0903174 median -0.0365967 p 3.80907e-09 wins 60/72
+  vs C_default (description) mean -0.0410757 median -0.0100026 p 0.000791379 wins 47/72
+  time/C_default 0.970973 time/shipped 3.26749 allowed: True
+  task=binary n=34 mean -0.0695067 median -0.0301344
+  task=multiclass n=11 mean -0.0759732 median -0.0730483
+  task=regression n=27 mean -0.122367 median -0.0389967
+  categories=False n=32 mean -0.0773609 median -0.0546134
+  categories=True n=40 mean -0.100683 median -0.0242625
+CHOSEN: obl_pairs

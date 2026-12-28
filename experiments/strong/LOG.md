@@ -1660,3 +1660,30 @@ The second round of speed work (PR #93: linear steps in Rust, pair columns binne
 - My guess was a shrinking from 1.2 to about 0.7: right for the second comparison, wrong for the first.
 
 **Change of df1b, before its launch**: all arms get the same relabelled codes, one relabelling per table and split (`"@relabel"` in `bench.py`, tested). Its comparison of the candidate with `shipped` and with `C_default` is then free of the hint. df1t keeps the old codes, because its first check needs losses equal to df1a's.
+
+### df1t read by its rule, once, 2026-12-28 12:07: with the faster Rust part every candidate is within CatBoost's time, and `obl_pairs` is chosen
+
+**First check passed**: on all 144 cells the 1,584 losses and the numbers of rounds equal df1a's exactly (`same_losses.py`). The new kernels change nothing on 72 real tables on x86 either. `results_df1t1_s0.jsonl`, `results_df1t2_s0.jsonl`, `verdict_df1t.txt`; ratios recomputed without the verdict code.
+
+| arm | loss against `shipped` | against `C_default` | time / `C_default` before | now | own time now / before |
+|---|---|---|---|---|---|
+| `full` | -8.6% | -4.0% | 1.75 | 0.97 [0.74, 1.28] | 0.58 |
+| **`obl_pairs`** | **-8.4%** | **-3.7%** | 1.64 | **0.96 [0.73, 1.26]** | 0.61 |
+| `obl_lines` | -6.9% | -2.2% | 1.06 | 0.44 | 0.43 |
+| `obl` | -6.6% | -1.9% | 0.88 | 0.38 | 0.45 |
+| `plain_parts` | -6.0% | -1.2% | 0.90 | 0.80 | 0.93 |
+| `plain` | -3.0% | +1.9% | 0.32 | 0.33 | 1.07 |
+| `shipped` | 0 | +5.1% | 0.30 | 0.30 | 1.05 |
+
+- **`obl_pairs` is chosen**: all six are allowed, `full` has the lowest loss, and `obl_pairs` is within 0.5% of it and a little faster.
+- It takes 3.2 times the time of `shipped`; `obl` takes 1.27 times and has most of the gain. The interval of `obl_pairs` against CatBoost's time includes 1: about as fast, not faster.
+- My guess was `full` at 1.0, too close to call: 0.97.
+
+### df1b: rules, 2026-12-28 12:15, before launch
+
+- `arms_df1b.py`: `shipped`, `obl_pairs`, `obl`, `C_default`; the 91 tables of the second final comparison, splits 2 and 3; relabelled category codes for all arms; library of main (PR #93), `repleafgbm-native` 0.6.0.
+- **`obl_pairs`** is read by the four conditions written in df1 (`verdict_df1.py b obl_pairs`, on the lines of its three arms).
+- **`obl` second, and only if `obl_pairs` passes**, by the same conditions. It is added now because it costs the user so much less time; the order of the two tests keeps the error rate.
+- The comparison with `C_default` and the times stay descriptions.
+- Then the user is asked, once: new defaults, a named preset, or no change; and with which of the two.
+- My guess: both pass. `obl_pairs` 6 to 8% better than `shipped`, 2% better than `C_default`.
