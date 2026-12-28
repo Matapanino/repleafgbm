@@ -141,7 +141,8 @@ model.fit(X_train, y_train, eval_set=[(X_valid, y_valid)])
 ```
 
 `RepLeafClassifier.from_preset` works the same way. The preset sets only tree
-parameters. Your keywords take precedence. Training took 2.2 times as long as
+parameters. Your keywords take precedence. Give it many rounds and early stopping, as
+above: the default 100 rounds are too few for some tables. Training took 2.2 times as long as
 the defaults with `repleafgbm-native` 0.6.0; without that package it is several
 times slower. See the [settings and results](docs/design.md#the-strong-preset).
 

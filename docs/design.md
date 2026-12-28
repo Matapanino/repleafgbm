@@ -306,6 +306,12 @@ Negative values mean lower test loss with `"strong"`.
 On no table was the test loss, averaged over the two splits, more than 2% higher than
 with the constructor's defaults. The preset was about as accurate as CatBoost's defaults.
 
+**Use it with many rounds and early stopping.** On the same tables and splits, with the
+constructor's 100 rounds, rate 0.1, and no early stopping, the preset was still better than
+the constructor's trees: -7.8% on average (-11.4% to -3.9%), median -3.4%, 75 of 91 tables.
+But eight tables got more than 2% worse, and on one (mocap_hand_postures) the loss doubled.
+There the preset needs far more trees: with early stopping it used 1,900 and was better.
+
 With one thread and `repleafgbm-native` 0.6.0, training took 2.2 times as long
 as the constructor's defaults and 0.65 times as long as CatBoost's defaults
 (0.50 to 0.85). These ratios are geometric means across tables. On three made-up
