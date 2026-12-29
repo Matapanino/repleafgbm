@@ -71,12 +71,16 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   fewer than 500 events none of them was shown to beat the linear model on all rows. Each row
   enters the baseline with the score of the model that did not learn from it. Such a model is a
   directory of model directories (format v12).
+  Copies of a row on both sides of a split stop a model far too late, so equal rows share a part.
+  In a table with few, coarse columns, equal rows are often different people, and keeping them
+  together stopped the models far too early. So equal rows are divided like all others where rows
+  with the same columns have different targets. The runs on the 30 tables are older than this rule.
 - **Effects that change over time** (`time_varying`, off by default). A second score `G` enters the
   hazard as `exp(F + a(t) G)`, with `a(t)` constant in 16 blocks of time, so that the loss is a sum
   of Cox losses. A round keeps only the better of a tree for `F` and one for `G`; otherwise a `G`
   with nothing to learn stops the training of `F` early. On the 30 tables, four fold models with
   two scores each had a 0.40% lower integrated Brier score (95% interval 0.22 to 0.60) than four
-  with one. On ten other tables they were 0.22% better (0.05 to 0.43; better on seven). It stays
+  with one. On ten other tables they were 0.21% better (0.05 to 0.41; better on seven). It stays
   off because it takes two to five times as long. `predict` is the score of the row with a constant
   effect whose curve has the same mean: the mean hazard ratio, tried first, ranked rows worse than
   one score did where hazards cross.
@@ -93,15 +97,18 @@ in log percent with 95% intervals over the tables, negative is better for us:
 
 | Rival | Difference | Tables better |
 |---|---|---|
-| CatBoost Cox, best of 8 | -2.48 (-3.43 to -1.58) | 10 |
-| XGBoost Cox, best of 8 | -1.64 (-2.64 to -0.77) | 10 |
+| CatBoost Cox, best of 8 | -2.48 (-3.43 to -1.59) | 10 |
+| XGBoost Cox, best of 8 | -1.64 (-2.64 to -0.78) | 10 |
 | XGBoost AFT, best of 8 | -0.72 (-1.17 to -0.27) | 9 |
-| scikit-survival boosting | -1.83 (-2.77 to -1.04) | 10 |
+| scikit-survival boosting | -1.83 (-2.78 to -1.04) | 10 |
 | scikit-survival forest, best of 3 | -4.01 (-5.99 to -2.15) | 10 |
-| CatBoost Cox with four fold models | -1.47 (-2.23 to -0.81) | 10 |
+| CatBoost Cox with four fold models | -1.47 (-2.23 to -0.80) | 10 |
 | XGBoost Cox with four fold models | -0.80 (-1.51 to -0.24) | 9 |
-| the linear model alone, all rows | -1.35 (-3.21 to -0.29), median -0.50 | 9 |
-| this estimator with one split | -0.93 (-1.66 to -0.41) | 10 |
+| the linear model alone, all rows | -1.35 (-3.20 to -0.29), median -0.52 | 9 |
+| this estimator with one split | -0.93 (-1.65 to -0.41) | 10 |
+
+A review then found that copies of a row could be on both sides of a split (see fold models above).
+The numbers are those of a repeat with the repaired code; none moved by more than 0.02.
 
 The curves of every rival and of the estimator with one split were corrected on held-out rows; with
 fold models of our own there are none left for that. This helped AFT (by 1.4%) but not the others

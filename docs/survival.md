@@ -57,7 +57,7 @@ These are means over the tables. How to read them:
   rows. Without it only CatBoost and the forest were clearly behind.
 - When CatBoost and XGBoost got four fold models too, XGBoost's AFT was level with ours. XGBoost
   with Cox's loss was behind by 0.4% to 0.8%, depending on how its curves are made, which is no
-  clear difference. CatBoost was behind by 1.3% to 1.5%.
+  clear difference. CatBoost was behind by 1.2% to 1.5%.
 - Part of the lead probably comes from the [linear start](#the-linear-start), which other libraries
   can be given by hand.
 - Wider grids for XGBoost and the forest, tried afterwards on the same tables, did not change the
