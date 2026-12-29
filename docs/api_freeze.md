@@ -42,7 +42,8 @@ hyperparameters, the documented fitted attributes/methods, the registered
 stable encoder names plus objective/metric names, the serialization format, and
 `check_estimator` conformance.
 
-Experimental (not SemVer-gated): `leaf_only_features`, `leaf_experts`, and
+Experimental (not SemVer-gated): `RepLeafSurvival` with `objective="cox"` and the
+metrics `cox_deviance` and `concordance` (ADR 0018); `leaf_only_features`, `leaf_experts`, and
 the `target_encoding` encoder registry name and its changeable defaults;
 `repleafgbm.external`; the `router_extraction` estimators; `backends` /
 `repleafgbm_native` internals; `core` internals; private names; and exact

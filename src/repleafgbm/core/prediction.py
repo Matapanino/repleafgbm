@@ -28,8 +28,8 @@ def predict_raw(
         n_trees: Optionally use only the first ``n_trees`` trees (staged
             prediction / future early stopping support).
     """
-    n_rows = X_raw.shape[0]
-    out = np.full(n_rows, init_score, dtype=np.float64)
+    # One column per score, if ``init_score`` holds several.
+    out = np.full((X_raw.shape[0], *np.shape(init_score)), init_score, dtype=np.float64)
     if n_trees is None:
         n_trees = len(trees)
     for tree, lv in zip(trees[:n_trees], leaf_values[:n_trees]):

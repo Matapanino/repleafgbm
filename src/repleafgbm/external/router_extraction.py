@@ -17,7 +17,6 @@ import numpy as np
 from repleafgbm.classifier import RepLeafClassifier
 from repleafgbm.core.booster import Booster, BoosterParams
 from repleafgbm.core.leaf_models import make_leaf_model
-from repleafgbm.core.metrics import get_metric
 from repleafgbm.core.objectives import get_objective
 from repleafgbm.core.tree import Tree
 from repleafgbm.encoders.bundle import LeafExpert
@@ -295,7 +294,7 @@ class _RouterExtractionMixin:
             leaf_model,
             trees,
             eval_sets=eval_sets or None,
-            eval_metric=get_metric(self.eval_metric or self._eval_metric_name),
+            eval_metric=self._resolve_eval_metric(),
         )
         self.evals_result_ = self.booster_.evals_result_
         self.linear_leaf_fraction_ = self._linear_leaf_fraction()

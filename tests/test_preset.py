@@ -6,7 +6,7 @@ import pytest
 from sklearn.base import clone
 from sklearn.model_selection import GridSearchCV
 
-from repleafgbm import RepLeafClassifier, RepLeafRegressor
+from repleafgbm import RepLeafClassifier, RepLeafRegressor, RepLeafSurvival
 
 STRONG = dict(
     leaf_model="constant", grow_policy="oblivious", max_depth=6, num_leaves=64,
@@ -67,3 +67,8 @@ def test_matches_explicit_fit_and_round_trip(classes, tmp_path):
         np.testing.assert_array_equal(actual.predict(X), expected.predict(X))
         if classes:
             np.testing.assert_array_equal(actual.predict_proba(X), expected.predict_proba(X))
+
+
+def test_survival_model_has_no_preset():
+    with pytest.raises(NotImplementedError, match="RepLeafSurvival has no presets"):
+        RepLeafSurvival.from_preset("strong")

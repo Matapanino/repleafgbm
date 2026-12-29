@@ -27,7 +27,9 @@ What each file owns:
 - **model_config.json** — everything needed to reconstruct the estimator
   object: class name (`RepLeafRegressor` / `RepLeafClassifier`), objective
   name, all `__init__` hyperparameters, plus subclass extras (e.g. the
-  classifier's `classes_`). A `format_version` field is checked on load and
+  classifier's `classes_`; for `RepLeafSurvival` the baseline hazard and
+  `linear_start_`, whose scores are added to those of the trees; with `time_varying` the baseline is
+  `time_blocks_`, the hazard in each block of time). A `format_version` field is checked on load and
   mismatches are rejected explicitly.
 - **tree_ensemble.json** — split features/thresholds, child indices, and
   per-node `missing_left` (v2; True routes NaN left — natively grown trees
@@ -90,7 +92,7 @@ inside prediction, with the offending file named in the error:
 
 - `format_version` increments on any breaking layout change.
 - Loaders reject unknown versions rather than guessing.
-- Supported read versions: **1 through 10**. v1 directories lack
+- Supported read versions: **1 through 12**. v1 directories lack
   `missing_left` (loaded with the all-True default those trees were trained
   under, covered by `test_format_v1_compat`); v1/v2 lack `left_categories`
   (categorical subset splits, v3; covered by `test_format_v2_compat`);
@@ -103,7 +105,9 @@ inside prediction, with the offending file named in the error:
   `test_binary_models_keep_format_v3`); v6 adds multi-output regression
   ensembles (`n_outputs` + vector `init_score`, 2-D bias / 3-D weights) and
   is only written for multi-output models (covered by
-  `test_save_load_roundtrip` in tests/test_multioutput.py).
+  `test_save_load_roundtrip` in tests/test_multioutput.py) and for `RepLeafSurvival` with
+  `time_varying`, whose leaves hold a value for each of the two scores (objective
+  `cox_time_varying`; covered by tests/test_survival_time_varying.py).
   v7 adds optional robust-target location/scale arrays. v8 identifies models
   containing the recursive `column_subset` or `target_correlation` encoder
   config. v9 adds leaf-only metadata and the recursive expert bundle. v10 adds
@@ -112,8 +116,11 @@ inside prediction, with the offending file named in the error:
   tests/test_pair_growth.py). v11 adds `linear_terms.npz`, the lines fitted before
   the trees (round, column, kind of score, slope, and center of every step, and the bin
   thresholds and scores of the columns they use; covered by
-  tests/test_linear_steps.py). Models using none of these retain their older
-  written version.
+  tests/test_linear_steps.py). v12 is a directory of another kind: `RepLeafSurvival`
+  with `n_folds` writes one ordinary model directory per fold model (`fold_0/`,
+  `fold_1/`, ...), `model_config.json` with the common baseline, and `summary.txt`
+  (covered by tests/test_survival_estimator.py). Models using none of these retain
+  their older written version.
 - Custom (callable) eval metrics are stored by name only; a reloaded model
   must be handed the metric object again before refitting with eval sets.
 - Additive estimator controls such as `subsample`, `subsample_freq`, and

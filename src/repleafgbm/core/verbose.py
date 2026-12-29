@@ -53,6 +53,9 @@ class EvalLogger:
         """Print the best round's scores when early stopping triggers."""
         if self.period <= 0:
             return
+        if best_iteration == 0:  # no round of its own in the history
+            print("Early stopping, best without any tree")
+            return
         scores = self._score_line(evals_result, best_iteration - 1)
         if scores:
             print(f"Early stopping, best iteration is:\n[{best_iteration}]\t{scores}")
