@@ -457,3 +457,15 @@ The three rules above hold for svt as they were written for svr.
 
 2026-12-29 14:48, svt still waiting to be sent: a third review found that rows of weight 0 took part in the rule. Commit 5fe82d9 repairs this. The final check has no weights, and on 24 made-up
 fits with equal rows and without weights the predictions of 5fe82d9 and 5005761 are the same bit for bit, so svt stays as packed.
+
+### svt: result, read once, 2026-12-29 15:42
+
+67 of 67 units, 134 records, none failed. `results_svt.jsonl`, `verdict_svt.txt`. 106 of 134 records are those of svf within 1e-6. The other 28 are from cat_adoption, child, tumor and
+carpenterfdadata, where both arms moved, so other parts were drawn; and from peakvo2, where only two records with two scores moved, so probably the bound on the second score acted.
+
+- **2: the guide gets the numbers of the repaired library.** Rounded as the guide prints them, they are the same. In the design record the intervals of six rows and the line of
+  the second score moved by 0.02 or less.
+- **3: all five rivals of rule 1 are still clearly behind** (dI -2.48, -1.64, -0.72, -1.83, -4.01; largest Holm p 0.007).
+- `lib_time` against `lib_folds`: 0.21 lower [0.05, 0.41], 7 of 10.
+- `guide_numbers.py` computes every number of the guide without the project's scoring code. It showed that the lead over CatBoost with four fold models, each with its own curves, is
+  1.24% as a ratio (1.26 in log percent). The guide said 1.3% and now says 1.2%.
