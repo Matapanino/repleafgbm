@@ -139,8 +139,8 @@ jobs:
     needs: [test, rust-backend, torch-encoders, docs]
     runs-on: ubuntu-latest
     steps:
-      # Only "success" passes: with a list of bad results, a job that never got a machine
-      # counted as passed and hid a failed job of the same matrix.
+      # Only "success" passes. A job that never got a machine is "abandoned", not "cancelled",
+      # and the result of a matrix is then "abandoned" even if another of its jobs failed.
       - name: Fail if any required job did not succeed
         env:
           NEEDS: ${{ toJSON(needs) }}
