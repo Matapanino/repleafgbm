@@ -100,7 +100,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@stable
+      # Rust 1.101 crashes on the numpy crate for Windows (rust-lang/rust#164207); 1.103 has the fix.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       - run: pip install -e ".[dev]" ./native
       - run: python -m pytest tests/ -q  # includes the backend parity tests
 
