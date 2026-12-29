@@ -377,3 +377,28 @@ project's code gave the same differences, wins and p values.
 - The differences are small: 0.7% to 4% of the Brier score, 0.3 to 1.9 points of concordance. On `child` no model finds much (0.997 of the curve without features).
 - Ten tables, one learning rate for each library, rivals tuned over 8 settings (the forest 3) on one split.
 - The ten tables are used up. They cannot confirm anything again.
+
+## svw: do the rivals catch up with wider grids? (rules written 2026-12-29 12:53, after svf was read and before any result of this run)
+
+**Why.** In svf the best AFT had the largest scale on offer (2) in 153 of 201 fits, and the best forest the largest leaf (50) in 164. The grids may have been too
+small. AFT is also the closest rival and had no fold models. The same ten tables, splits and repeats, so this is no new confirmation: **it can only weaken what
+the guide says, never strengthen it.** `arms_wide.py`, `verdict_wide.py`.
+
+| arm | what it is |
+|---|---|
+| `aft_wide` | XGBoost AFT, the best of 18: depth 1, 2, 3; normal or logistic noise; scale 1, 2, 4 |
+| `xgb_wide` | XGBoost Cox, the best of 12: depth 1, 2, 3; min_child_weight 0.1, 1, 5, 20 |
+| `forest_wide` | scikit-survival's forest, the best of 3: leaves of 50, 100, 200 |
+| `aft_folds` | four fold models of `aft_wide`; log times and curves averaged, known rows with the model that did not learn from them |
+| `lib_folds` | again, and must repeat svf exactly; otherwise nothing is read |
+
+CatBoost gets no wider grid: its choices are spread over all 8 settings, and it is 2.5% behind.
+
+**Rules.** *Better* and *worse* as in svf; Holm over the three wide arms for *better*, no correction for *worse* and for `aft_folds`.
+
+1. `lib_folds` better than all three wide arms: the sentence of svf stays.
+2. Not better than one of them: its name leaves the sentence, and the guide says "no clear difference" with the interval.
+3. Worse than one: the guide names it first.
+4. Not better than `aft_folds`: the guide says that against AFT the averaging may be the whole reason. Worse than it: the guide says so.
+
+**Expected**: 1 for the Cox model and the forest, open for `aft_wide`; 4 applies. Time: about 1 hour.

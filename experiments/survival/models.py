@@ -578,6 +578,34 @@ def fit_rotate(p, X, cat, y, ntr, nva, seed):
     return raw, out
 
 
+def fit_aft_folds(p, X, cat, y, ntr, nva, seed):
+    """Fold models for AFT, whose members have curves of their own: log times and curves are averaged.
+    A known row gets those of the model that did not learn from it, so the common repair meets honest curves."""
+    n = ntr + nva
+    fold = quarters(y[:n], seed, 4)
+    scores, curves_of, info = [], [], {}
+    for k in range(4):
+        order = np.concatenate([np.flatnonzero(fold != k), np.flatnonzero(fold == k), np.arange(n, len(y))])
+        place = np.argsort(order)
+        score, one = fit_pick(p, X[order], cat, y[order], int((fold != k).sum()), int((fold == k).sum()), seed)
+        scores.append(score[place])
+        curves_of.append(lambda rows, at, f=one["curves"], place=place: f(place[rows], at))
+        info[f"picked_{k}"], info[f"rounds_{k}"], info[f"valid_{k}"] = one["picked"], one["rounds"], one["valid"]
+
+    def join(each, rows):
+        out = np.mean(each, axis=0)
+        known = np.flatnonzero(rows < n)
+        out[known] = np.stack(each)[fold[rows[known]], known]
+        return out
+
+    def curves(rows, at):
+        rows = np.arange(len(y))[rows]
+        return join([f(rows, at) for f in curves_of], rows)
+
+    mean = {v: float(np.mean([info[f"{v}_{k}"] for k in range(4)])) for v in ("rounds", "valid")}
+    return join(scores, np.arange(len(y))), dict(info, **mean, curves=curves)
+
+
 def fit_mixture(p, X, cat, y, ntr, nva, seed):
     """The curves of several theories, mixed. The shares maximise the likelihood of the validation rows (EM), with ``prior``
     imaginary rows that no theory explains better than another."""
@@ -595,7 +623,7 @@ def fit_mixture(p, X, cat, y, ntr, nva, seed):
     return raw, dict(rounds=max(i["rounds"] for _, i in fits), valid=S.grouped_nll(y[rows], curves(rows, times), times), picked=share.max(), curves=curves)
 
 
-MODELS = dict(library=fit_library, mixture=fit_mixture, rotate=fit_rotate, refit=fit_refit, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
+MODELS = dict(library=fit_library, aft_folds=fit_aft_folds, mixture=fit_mixture, rotate=fit_rotate, refit=fit_refit, blend=fit_blend, sksurv=fit_sksurv, repleaf=fit_repleaf, hazard=fit_hazard, timed=fit_timed, two_heads=fit_two_heads, xgboost=fit_xgboost, catboost=fit_catboost, ridge=fit_ridge, pick=fit_pick)
 
 
 def run(family, p, X, cat, y, ntr, nva, seed):
