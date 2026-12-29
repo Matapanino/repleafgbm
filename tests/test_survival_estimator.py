@@ -441,6 +441,24 @@ def test_copies_of_a_row_share_a_part(monkeypatch):
         _folds().fit(X.iloc[few], _structured(event[few], time[few]))
 
 
+def test_people_who_look_alike_are_not_copies(monkeypatch):
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"treated": rng.integers(0, 2, 600), "stage": rng.integers(1, 3, 600)})
+    time = np.ceil(rng.exponential(np.where(X.treated, 6, 3)))
+    event, time = time <= 4, np.minimum(time, 4)
+    held, part = [], survival._part
+
+    def spy(dataset, weight, which):
+        held.append(which)
+        return part(dataset, weight, which)
+
+    monkeypatch.setattr(survival, "_part", spy)
+    _folds(n_folds=10).fit(X, _structured(event, time))  # more parts than different rows per level
+    of_row = np.argmax(held[::2], axis=0)
+    sizes = [np.bincount(of_row[rows], minlength=10) for rows in (event, ~event)]
+    assert all(np.ptp(size) <= 1 for size in sizes)
+
+
 def test_folds_take_no_eval_set_and_count_events_that_have_weight():
     X, event, time = _table(80)
     y = _structured(event, time)

@@ -359,7 +359,7 @@ def test_a_leaf_with_next_to_no_hessian_does_not_throw_the_second_score_away():
         assert (own[:, leaves.kept] == 10.0).all() if leaves.kept else (own[:, 0] > 10).all()
 
     X, y, _ = _reversing(900)
-    kw = {"n_estimators": 100, "learning_rate": 0.3, "l2_leaf": 0.1, "min_samples_leaf": 1}
+    kw = {"n_estimators": 100, "learning_rate": 0.3, "l2_leaf": 0.01, "min_samples_leaf": 1}
     model = _model(**kw).fit(X[:600], y[:600])
     one = _model(**kw, time_varying=False).fit(X[:600], y[:600])
     assert model.score(X[600:], y[600:]) > one.score(X[600:], y[600:]) - 0.05

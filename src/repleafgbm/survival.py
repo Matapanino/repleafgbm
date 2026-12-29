@@ -140,6 +140,19 @@ def _part(dataset: RepLeafDataset, weight: np.ndarray | None, rows: np.ndarray) 
     return part
 
 
+def _copies(X: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """One number per row, which only copies of a row share.
+
+    Equal rows are copies in a table with fine columns, but may be different people in one with
+    coarse columns. There, rows with the same columns have different targets too.
+    """
+    _, columns = np.unique(row_identity(X, np.zeros(len(y))), return_inverse=True)
+    _, first, same = np.unique(row_identity(X, y), return_index=True, return_inverse=True)
+    columns, same = columns.ravel(), same.ravel()
+    targets = np.bincount(columns[first])[columns]  # how many the rows with these columns have
+    return np.where(targets == 1, same, len(first) + np.arange(len(y)))
+
+
 class _OfOneModel:
     """An attribute that is set by fitting one model; a mean of fold models does not have it."""
 
@@ -198,12 +211,12 @@ class RepLeafSurvival(BaseRepLeafModel):
     ``eval_set`` all trees are kept; with few events ``n_estimators=0``, the linear model
     alone, is often as good. See ``docs/survival.md`` for what the linear part needs.
 
-    With ``n_folds=4`` the rows are divided at random into 4 parts with equal numbers of events.
-    Four models are trained, each without another part, which tells it when to stop
+    With ``n_folds=4`` the rows are divided at random into 4 parts with about equal numbers of
+    events. Four models are trained, each without another part, which tells it when to stop
     (``early_stopping_rounds`` is needed, ``eval_set`` is not). The prediction is the mean of
     their scores, each centred on the rows given to ``fit``; the baseline hazard takes every
     row with the score of the model that did not learn from it. Copies of a row, as in a
-    bootstrap sample, stay together.
+    bootstrap sample, stay together, unless other rows with the same columns have another target.
 
     With ``time_varying`` a row has two scores, and its hazard is that of the baseline times
     ``exp(F(x) + a(t) G(x))``, where ``a(t)`` rises from early to late events. Effects may then
@@ -392,7 +405,7 @@ class RepLeafSurvival(BaseRepLeafModel):
         dataset = self._prepare_target(self._build_dataset(X, y), is_train=True)
         weight = self._resolve_sample_weight(dataset, sample_weight)
         event = dataset.y > 0 if weight is None else (dataset.y > 0) & (weight > 0)
-        identity = row_identity(dataset._X_raw, dataset.y)
+        identity = _copies(dataset._X_raw, dataset.y)
         different = len(np.unique(identity[event]))
         if different < n:
             raise ValueError(
