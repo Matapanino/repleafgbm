@@ -51,6 +51,8 @@ jobs:
           command: build
           args: --release --out dist ${{ matrix.os == 'ubuntu-latest' && '-i 3.10' || '' }}
           manylinux: auto
+          # Rust 1.101 crashes on the numpy crate for Windows (rust-lang/rust#164207); 1.103 has the fix.
+          rust-toolchain: "1.100.1"
           sccache: true
       # The oldest and the newest Python must be able to load the file that is published.
       - name: Train with the wheel on Python 3.10
