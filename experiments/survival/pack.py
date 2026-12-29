@@ -73,17 +73,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--arms", required=True)
     ap.add_argument("--wave", required=True)
-    ap.add_argument("--manifest", required=True, help="survival.json of the tables; only the development tables are used")
+    ap.add_argument("--manifest", required=True, help="survival.json of the tables")
+    ap.add_argument("--role", choices=("dev", "holdout"), default="dev")
+    ap.add_argument("--data", default=DATA, help="private dataset, owner/slug")
     ap.add_argument("--first-repeat", type=int, default=0, help="number of the first repeat; a new run takes repeats nobody has seen")
     ap.add_argument("--budget", type=float, default=36000)
     ap.add_argument("--wheel", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     lib = library_zip(a.wheel)
-    tables = sorted((r for r in json.loads(Path(a.manifest).read_text()) if r["role"] == "dev"), key=lambda r: r["n"] * (r["d"] + 5))
+    tables = sorted((r for r in json.loads(Path(a.manifest).read_text()) if r["role"] == a.role), key=lambda r: r["n"] * (r["d"] + 5))
     units = [[r["name"], a.first_repeat + k] for k in range(10) for r in tables if k < repeats(r["events"])]
     files = {n: (HERE / n).read_text() for n in CODE}
-    cfg = dict(units=units, arms=json.loads(json.dumps(importlib.import_module(a.arms).ARMS)), budget=a.budget, volatile=["sec"], data=DATA,
+    cfg = dict(units=units, arms=json.loads(json.dumps(importlib.import_module(a.arms).ARMS)), budget=a.budget, volatile=["sec"], data=a.data,
                lib_sha256=sha(lib), code_sha256=sha(json.dumps(files, sort_keys=True)))
     slug = f"repleaf-survival-{a.wave}"
     folder = write_kernel(Path(a.out) / slug, slug, cfg, lib, files)

@@ -336,3 +336,7 @@ corrected by Holm; the p for *worse* is not, so that bad news is found easily. T
 A failed fit is scored as the curve without features and counted. If more than 1% of the fits of the library fail, nothing else is read before the reason is known.
 The numbers of all 40 tables together may be shown, marked as including the tables of the development.
 **Expected**: 3, with *better* against `sk_forest`; 4 is open; 6 is likely for the small tables. Time: about 3 hours.
+
+*Changed at 2026-12-29 10:44, before the run was sent, after the review of the code:* rule 3 says "no clear difference on ten tables" with the
+intervals, not "about as accurate as", and rule 4 says that the averaging *may be* the reason: ten tables that show no difference do not show that there is none.
+CatBoost reports the Cox log likelihood, where higher is better; the choice among its settings goes by the highest. No earlier run chose among CatBoost settings.

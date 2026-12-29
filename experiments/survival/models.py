@@ -196,7 +196,7 @@ def fit_xgboost(p, X, cat, y, ntr, nva, seed):
         F[c] = pd.Categorical(F[c], categories=sorted(F[c].iloc[:ntr].dropna().unique()))
     p = dict(p)
     loss, start = p.pop("objective"), p.pop("start", False)
-    q = dict(eta=0.05, max_depth=3, subsample=0.8, colsample_bytree=0.8, seed=seed, nthread=1, tree_method="hist", objective=loss, max_cat_to_onehot=8, **p)
+    q = dict(eta=0.05, max_depth=p.pop("max_depth", 3), subsample=0.8, colsample_bytree=0.8, seed=seed, nthread=1, tree_method="hist", objective=loss, max_cat_to_onehot=8, **p)
     rows = [slice(0, ntr), slice(ntr, ntr + nva), slice(0, len(y))]
     if loss == "survival:cox":
         d = [xgb.DMatrix(F.iloc[r], label=y[r], enable_categorical=True) for r in rows]
@@ -480,7 +480,8 @@ def step_curves(m, Z, at):
 def fit_pick(p, X, cat, y, ntr, nva, seed):
     """The best of several settings of one family by its own loss on the validation rows."""
     fits = [MODELS[p["family"]](q, X, cat, y, ntr, nva, seed) for q in p["among"]]
-    best = int(np.argmin([info["valid"] for _, info in fits]))
+    choose = np.argmax if p.get("maximize") else np.argmin  # CatBoost reports the Cox log likelihood
+    best = int(choose([info["valid"] for _, info in fits]))
     return fits[best][0], dict(fits[best][1], picked=best)
 
 
@@ -488,7 +489,10 @@ def fit_library(p, X, cat, y, ntr, nva, seed):
     """The estimator as its users call it, with its own defaults, its own linear start and its own curves."""
     F = frame(X, cat)
     m = RepLeafSurvival(**{**dict(n_estimators=ROUNDS, early_stopping_rounds=PATIENCE, random_state=seed), **p})
-    m.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
+    if m.n_folds is not None:
+        m.fit(F.iloc[:ntr + nva], y[:ntr + nva])
+    else:
+        m.fit(F.iloc[:ntr], y[:ntr], eval_set=[(F.iloc[ntr:ntr + nva], y[ntr:ntr + nva])])
     return m.predict(F), dict(rounds=m.best_iteration_, valid=m.best_score_, curves=lambda rows, at: m.predict_survival_function(F.iloc[rows], at))
 
 
@@ -553,7 +557,7 @@ def fit_rotate(p, X, cat, y, ntr, nva, seed):
     family, q = p["member"]
     folds, n = p.get("folds", 4), ntr + nva
     fold = quarters(y[:n], seed + p.get("split", 0), folds)
-    raw, rounds = None, []
+    raw, rounds, picks = None, [], {}
     for k in range(folds):
         order = np.concatenate([np.flatnonzero(fold != k), np.flatnonzero(fold == k), np.arange(n, len(y))])
         score, info = MODELS[family](dict(q), X[order], cat, y[order], int((fold != k).sum()), int((fold == k).sum()), seed)
@@ -564,7 +568,9 @@ def fit_rotate(p, X, cat, y, ntr, nva, seed):
         raw[:n][fold == k] = one[:n][fold == k]
         raw[n:] += one[n:] / folds
         rounds.append(info["rounds"])
-    out = dict(rounds=float(np.mean(rounds)), valid=cox_deviance(y[ntr:n], raw[ntr:n] if raw.ndim == 1 else raw[ntr:n, 0]))
+        if "picked" in info:
+            picks[f"picked_{k}"] = info["picked"]
+    out = dict(**picks, rounds=float(np.mean(rounds)), valid=cox_deviance(y[ntr:n], raw[ntr:n] if raw.ndim == 1 else raw[ntr:n, 0]))
     if raw.ndim > 1:
         clock = TwoHeads(q.get("s", 0.5))
         clock.init_score(y[:n])
@@ -603,7 +609,10 @@ def run(family, p, X, cat, y, ntr, nva, seed):
     ph = "curves" not in info
     curves = info.get("curves", lambda rows, at: S.breslow_curves(y[tr], raw[tr], raw[rows], at))
     own = curves(te, times)
-    main, b = S.recalibrate(curves(va, times), own, y[tr], y[va], times)
+    if family == "library" and p.get("n_folds") is not None:
+        main, b = own, 1.0  # these validation rows already helped fit the model
+    else:
+        main, b = S.recalibrate(curves(va, times), own, y[tr], y[va], times)
     risk = raw[te] if raw.ndim == 1 else None
     if raw.ndim > 1 or info.get("either"):  # curves that cross have no single score
         everyone = curves(tr, times).mean(0)
@@ -612,7 +621,7 @@ def run(family, p, X, cat, y, ntr, nva, seed):
     out = S.evaluate(y[tr], y[va], y[te], risk, own, main, times)
     if ph:
         out["ibs_law"] = S.brier(y[tr], y[te], S.law_curves(y[tr], raw[tr], y[va], raw[va], raw[te], times), times)
-    return {**out, "slope": b, "valid": float(info["valid"]), "rounds": float(info["rounds"]), **{k: float(info[k]) for k in ("theta", "sigma", "picked", "second") if k in info}}
+    return {**out, "slope": b, "valid": float(info["valid"]), "rounds": float(info["rounds"]), **{k: float(info[k]) for k in info if k in ("theta", "sigma", "picked", "second") or k.startswith("picked_")}}
 
 
 __all__ = ["MODELS", "concordance_index", "multiclass_module", "run"]
