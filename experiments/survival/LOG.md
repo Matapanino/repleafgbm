@@ -432,3 +432,16 @@ Each point was checked again with separate code.
    rule 1 stay behind either way (own curves: -2.40, -1.49, -2.10, -1.77, -3.66).
 3. Without fold models (`lib_one`) only CatBoost (p 0.014) and the forest (0.003) are clearly behind; XGBoost Cox (0.065) and scikit-survival's boosting (0.053) are not.
 4. The rivals of rule 1 learned from three quarters of the known rows, `lib_folds` from all of them. The guide says so now.
+
+## svr: does the repaired library still give the numbers of svf? (rules written 2026-12-29 14:09, before the run was sent)
+
+A second independent review, this time of the code, found two defects. With `n_folds`, copies of a row could be on both sides of a split (on 8 of 8 made-up bootstrap samples
+the test deviance rose from 6.41 to 6.56, because early stopping came after 70 rounds and not 12). With `time_varying`, leaves of one to three rows and little shrinkage could
+drive the second score to thousands. Commit 2fc0657 repairs both: copies share a part, and a step of the second score is at most 10. On 60 made-up fits without copies the
+predictions are the same bit for bit. The tables of the final check may hold copies, so `lib_folds` and `lib_time` are run once more on them, with everything else as in svf.
+
+This is a check of a repair, not a new comparison: the ten tables were used up by svf, and nothing is chosen by this run.
+
+1. If every fold of both arms has the scores of svf within 1e-6, the guide stays as it is.
+2. If some differ, the guide gets the numbers of the repaired library, whichever way they moved, and the comparisons of svf are computed again with the rivals' stored results.
+3. If one of the five rivals of svf's rule 1 is then no longer clearly behind, the guide says so.
