@@ -136,9 +136,11 @@ jobs:
     needs: [test, rust-backend, torch-encoders, docs]
     runs-on: ubuntu-latest
     steps:
+      # Only "success" passes: with a list of bad results, a job that never got a machine
+      # counted as passed and hid a failed job of the same matrix.
       - name: Fail if any required job did not succeed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "One or more CI jobs did not succeed: ${{ join(needs.*.result, ', ') }}"
-          exit 1
-      - run: echo "All required CI jobs passed."
+          echo "$NEEDS"
+          jq -e 'length == 4 and all(.[]; .result == "success")' <<< "$NEEDS"
