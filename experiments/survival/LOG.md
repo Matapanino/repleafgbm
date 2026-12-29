@@ -340,3 +340,40 @@ The numbers of all 40 tables together may be shown, marked as including the tabl
 *Changed at 2026-12-29 10:44, before the run was sent, after the review of the code:* rule 3 says "no clear difference on ten tables" with the
 intervals, not "about as accurate as", and rule 4 says that the averaging *may be* the reason: ten tables that show no difference do not show that there is none.
 CatBoost reports the Cox log likelihood, where higher is better; the choice among its settings goes by the highest. No earlier run chose among CatBoost settings.
+
+### Final check: result, read once, 2026-12-29 12:50
+
+67 of 67 units, 737 records, 2211 fits, none failed. `results_svf.jsonl`, all numbers in `verdict_svf.txt`. A second computation without the
+project's code gave the same differences, wins and p values.
+
+`lib_folds` against each arm (negative dI and positive dC favor `lib_folds`):
+
+| arm | dI | tables better | dC | tables better | p (dI, Holm for rivals) |
+|---|---|---|---|---|---|
+| `cat_tuned` | -2.48 [-3.43, -1.58] | 10 | +1.87 | 10 | 0.005 |
+| `xgb_tuned` | -1.64 [-2.64, -0.77] | 10 | +0.76 | 9 | 0.005 |
+| `aft_tuned` | -0.72 [-1.17, -0.27] | 9 | +0.28 | 8 | 0.007 |
+| `sk_boost` | -1.83 [-2.77, -1.04] | 10 | +0.85 | 10 | 0.005 |
+| `sk_forest` | -4.01 [-5.99, -2.15] | 10 | +1.05 | 9 | 0.005 |
+| `cat_folds` | -1.47 [-2.23, -0.81] | 10 | +0.58 | 9 | 0.001 |
+| `xgb_folds` | -0.80 [-1.51, -0.24] | 9 | +0.28 | 5 | 0.010 |
+| `ridge_all` | -1.35 [-3.21, -0.29] | 9 | +0.19 | 7 | 0.003 |
+| `lib_one` | -0.93 [-1.66, -0.41] | 10 | +0.31 | 10 | 0.001 |
+| `lib_time` | +0.22 [+0.05, +0.43] | 3 | -0.13 | 3 | not judged |
+
+**The rules**
+
+- **1: better than all five rivals.** The expectation was 3, so this is more than was expected.
+- 4 does not apply: `lib_folds` is also ahead of `cat_folds` and `xgb_folds`. Against `xgb_folds` in dI only; the concordance is level (5 of 10).
+- **5: the guide's first example uses `n_folds=4`.**
+- 6 does not apply: `lib_folds` is ahead of `ridge_all`, by 0.5% in the median. The mean of 1.35 is mostly CarpenterFdaData.
+
+**Limits (looked at after the rules, so descriptions only)**
+
+- The lead needs the fold models. `lib_one` is level with `aft_tuned` (dI +0.2, 5 of 10) and with `ridge_all` (-0.4, 4 of 10). There was no AFT arm with
+  fold models, so against AFT the averaging may be the whole reason.
+- The second score did not help here: `lib_time` is behind `lib_folds` on 7 of 10 tables. On the 30 tables of the development it was ahead (-0.40, 26 of 30).
+  The guide has to say both.
+- The differences are small: 0.7% to 4% of the Brier score, 0.3 to 1.9 points of concordance. On `child` no model finds much (0.997 of the curve without features).
+- Ten tables, one learning rate for each library, rivals tuned over 8 settings (the forest 3) on one split.
+- The ten tables are used up. They cannot confirm anything again.

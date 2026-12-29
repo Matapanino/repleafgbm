@@ -1,0 +1,69 @@
+Failed fits: library 0/603, all 0/2211 {}
+lib_folds vs each row. Lower dI and higher dC favor lib_folds. 95% bootstrap intervals, wins out of ten.
+                dI       lo       hi   median  better       pI  pIworse       dC      loC      hiC  medianC  betterC       pC  pCworse    holmI    holmC
+lib_time   0.22184  0.05215  0.42998  0.12138       3  0.96777  0.04199 -0.12900 -0.22816 -0.03878 -0.08436        3  0.98145  0.02441        -        -
+lib_one   -0.92796 -1.66355 -0.40902 -0.57553      10  0.00098  1.00000  0.30749  0.16246  0.48885  0.17821       10  0.00098  1.00000        -        -
+cat_tuned -2.47694 -3.43354 -1.58413 -2.25275      10  0.00098  1.00000  1.86892  0.80984  3.68000  1.09409       10  0.00098  1.00000  0.00488  0.00488
+xgb_tuned -1.64342 -2.64358 -0.77403 -1.20300      10  0.00098  1.00000  0.75535  0.33564  1.18603  0.59795        9  0.00293  0.99805  0.00488  0.00586
+aft_tuned -0.71670 -1.16963 -0.27372 -0.97739       9  0.00684  0.99512  0.27843  0.08115  0.47445  0.26812        8  0.02441  0.98145  0.00684  0.02441
+sk_boost  -1.83127 -2.77487 -1.04159 -1.57018      10  0.00098  1.00000  0.84758  0.40511  1.33079  0.44431       10  0.00098  1.00000  0.00488  0.00488
+sk_forest -4.00770 -5.99256 -2.14990 -3.21019      10  0.00098  1.00000  1.04934  0.61547  1.50833  1.00069        9  0.00195  0.99902  0.00488  0.00586
+cat_folds -1.47320 -2.22985 -0.80903 -1.10610      10  0.00098  1.00000  0.58043  0.26967  0.94698  0.56295        9  0.00293  0.99805        -        -
+xgb_folds -0.79720 -1.51415 -0.24195 -0.50909       9  0.00977  0.99316  0.27712 -0.02037  0.60496  0.07719        5  0.13770  0.88379        -        -
+ridge_all -1.34868 -3.20625 -0.28908 -0.50426       9  0.00293  0.99805  0.19403 -0.09906  0.60295  0.15437        7  0.21582  0.81250        -        -
+Seconds per outer fit including tuning
+arm
+aft_tuned     3.60
+cat_folds    27.72
+cat_tuned     8.09
+lib_folds     3.10
+lib_one       1.84
+lib_time      9.55
+ridge_all     1.95
+sk_boost     29.69
+sk_forest    25.04
+xgb_folds     7.28
+xgb_tuned     2.69
+Settings picked
+cat_tuned 41 x {'depth': 2, 'l2_leaf_reg': 3}
+cat_tuned 34 x {'depth': 2, 'l2_leaf_reg': 30}
+cat_tuned 21 x {'depth': 3, 'l2_leaf_reg': 3}
+cat_tuned 16 x {'depth': 3, 'l2_leaf_reg': 30}
+cat_tuned 35 x {'depth': 4, 'l2_leaf_reg': 3}
+cat_tuned 13 x {'depth': 4, 'l2_leaf_reg': 30}
+cat_tuned 20 x {'depth': 6, 'l2_leaf_reg': 3}
+cat_tuned 21 x {'depth': 6, 'l2_leaf_reg': 30}
+xgb_tuned 53 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 0.1}
+xgb_tuned 53 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 1}
+xgb_tuned 18 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 0.1}
+xgb_tuned 23 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 1}
+xgb_tuned 13 x {'objective': 'survival:cox', 'max_depth': 4, 'min_child_weight': 0.1}
+xgb_tuned 11 x {'objective': 'survival:cox', 'max_depth': 4, 'min_child_weight': 1}
+xgb_tuned 11 x {'objective': 'survival:cox', 'max_depth': 6, 'min_child_weight': 0.1}
+xgb_tuned 19 x {'objective': 'survival:cox', 'max_depth': 6, 'min_child_weight': 1}
+aft_tuned 26 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_tuned 102 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+aft_tuned 22 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_tuned 51 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+sk_forest 3 x {'kind': 'forest', 'min_samples_leaf': 5}
+sk_forest 34 x {'kind': 'forest', 'min_samples_leaf': 15}
+sk_forest 164 x {'kind': 'forest', 'min_samples_leaf': 50}
+cat_folds 171 x {'depth': 2, 'l2_leaf_reg': 3}
+cat_folds 129 x {'depth': 2, 'l2_leaf_reg': 30}
+cat_folds 103 x {'depth': 3, 'l2_leaf_reg': 3}
+cat_folds 75 x {'depth': 3, 'l2_leaf_reg': 30}
+cat_folds 87 x {'depth': 4, 'l2_leaf_reg': 3}
+cat_folds 69 x {'depth': 4, 'l2_leaf_reg': 30}
+cat_folds 91 x {'depth': 6, 'l2_leaf_reg': 3}
+cat_folds 79 x {'depth': 6, 'l2_leaf_reg': 30}
+xgb_folds 226 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 0.1}
+xgb_folds 197 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 1}
+xgb_folds 73 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 0.1}
+xgb_folds 84 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 1}
+xgb_folds 43 x {'objective': 'survival:cox', 'max_depth': 4, 'min_child_weight': 0.1}
+xgb_folds 59 x {'objective': 'survival:cox', 'max_depth': 4, 'min_child_weight': 1}
+xgb_folds 58 x {'objective': 'survival:cox', 'max_depth': 6, 'min_child_weight': 0.1}
+xgb_folds 64 x {'objective': 'survival:cox', 'max_depth': 6, 'min_child_weight': 1}
+1: lower error than tuned CatBoost, XGBoost and scikit-survival on ten tables that were not used for development.
+5: the guide's first example uses n_folds=4. It stays optional because it needs early stopping and four times the work.
+7: lib_time is reported, not judged.
