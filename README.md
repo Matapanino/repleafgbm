@@ -181,7 +181,8 @@ The public API is scikit-learn compatible (`fit` / `predict` / `predict_proba`,
 | `RepLeafSurvival` | Times that may be right-censored (Cox's model), with survival curves. Experimental; see [docs/survival.md](docs/survival.md). |
 | `RepLeafDataset` | pandas / categorical inputs, eval sets, and embedding caching. |
 
-**Key parameters** (constructor; same for all estimators)
+**Key parameters** (constructor; same for the regressor and the classifier. `RepLeafSurvival` has
+other defaults, see [docs/survival.md](docs/survival.md#settings))
 
 | Parameter | Default | Meaning |
 |---|---|---|

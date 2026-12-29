@@ -36,7 +36,13 @@ def _ordinary_range(x: np.ndarray) -> list[float] | None:
     return [float(inner[0]), float(inner[-1])]
 
 
-def _deal(rows: np.ndarray, identity: np.ndarray, folds: int, rng: np.random.Generator):
+def row_identity(X: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """One value per row; copies of a row, with the same target, have the same one."""
+    table = np.ascontiguousarray(np.column_stack([X, y]))
+    return table.view(np.dtype((np.void, table.itemsize * table.shape[1]))).ravel()
+
+
+def deal(rows: np.ndarray, identity: np.ndarray, folds: int, rng: np.random.Generator):
     """Fold of each of ``rows``, at random; rows of one identity share a fold."""
     order = rng.permutation(len(rows))
     _, first, which = np.unique(identity[order], return_index=True, return_inverse=True)
@@ -215,10 +221,9 @@ class LinearCox:
         rng = np.random.default_rng(seed)
         folds = min(FOLDS, len(events))
         fold = np.full(n, -1)
-        table = np.ascontiguousarray(np.column_stack([X, y]))
-        identity = table.view(np.dtype((np.void, table.itemsize * table.shape[1]))).ravel()
+        identity = row_identity(X, y)
         for rows in (events, censored):
-            fold[rows] = _deal(rows, identity[rows], folds, rng)
+            fold[rows] = deal(rows, identity[rows], folds, rng)
         coefs: list[np.ndarray | None] = [None] * folds
 
         def held_out(rows: np.ndarray, w: np.ndarray, penalty: float) -> np.ndarray:

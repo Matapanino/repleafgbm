@@ -198,6 +198,12 @@ def _gain(leaf_rows: list[np.ndarray], grad: np.ndarray, hess: np.ndarray, l2: f
     return sum(grad[r].sum() ** 2 / (hess[r].sum() + l2) for r in leaf_rows)
 
 
+#: The largest step of a leaf of G. The steps of F are logarithms, those of G are not: with next to
+#: no expected events in a leaf of few rows they have no bound, and later rounds cannot take such a
+#: step back. With the default settings leaves stay well below.
+LARGEST_STEP = 10.0
+
+
 class _BetterTree(BaseLeafModel):
     """Grows a tree for each score and keeps the one with the larger gain, with its leaves.
 
@@ -223,6 +229,7 @@ class _BetterTree(BaseLeafModel):
         k = self.kept
         bias = np.zeros((len(leaf_rows), 2))
         bias[:, k] = self.leaves[k].fit_leaves(leaf_rows, grad[:, k], hess[:, k]).bias
+        bias[:, 1] = bias[:, 1].clip(-LARGEST_STEP, LARGEST_STEP)
         return LeafValues(bias=bias, weights=np.zeros((len(leaf_rows), 0, 2)))
 
 

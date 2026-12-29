@@ -176,8 +176,9 @@ How to use it:
   model. `booster_` and `linear_start_` exist only in the single models.
 - `best_score_` is a little too good, because the same rows chose the number of trees. Keep a test
   set.
-- The parts are drawn by row, from `random_state`. Several rows of one person can end up in
-  different parts, and early stopping can then come too late; keep one row per person.
+- The parts are drawn from `random_state`. Copies of a row, as in a bootstrap sample, stay in one
+  part. Rows of one person that differ can end up in different parts, and early stopping can then
+  come too late; keep one row per person.
 - `n_folds` excludes `eval_set` and `refit_factor`, and needs at least as many events as folds.
 
 ## Effects that change over time
@@ -215,8 +216,8 @@ How to use it:
   effects do not change.
 - `eval_metric` must be `"cox_deviance"`, the default.
 - There is no `log_baseline_cumulative_hazard_`, because no baseline could be added to `predict`.
-- Keep `l2_leaf` at 0.1 or more and `learning_rate` at 0.3 or less. For higher learning rates,
-  raise `l2_leaf` to 1 to keep small leaves from driving the second score to huge values.
+- Keep `learning_rate` at 0.3 or less. For higher learning rates keep `l2_leaf` at 1 or more, or
+  small leaves drive the second score to huge values.
 
 ## Settings
 

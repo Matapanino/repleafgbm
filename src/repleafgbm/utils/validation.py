@@ -68,6 +68,11 @@ def as_target_array(y: Any, n_rows: int | None = None, name: str = "y") -> np.nd
         and (np.issubdtype(arr.dtype, np.number) or arr.dtype == bool)
     )
     if not multioutput:
+        if arr.ndim == 2 and arr.shape[1] > 1:
+            raise ValueError(
+                f"{name} has {arr.shape[1]} columns that are not all numbers. For times that may "
+                "be censored, pass encode_survival_target(event, time) from repleafgbm.survival"
+            )
         arr = arr.ravel()
     if n_rows is not None and arr.shape[0] != n_rows:
         raise ValueError(f"{name} has {arr.shape[0]} rows but X has {n_rows} rows")

@@ -156,7 +156,7 @@ g_F = sum_b g_b ,   h_F = sum_b h_b ,   g_G = sum_b a_b g_b ,   h_G = sum_b a_b^
 Each round grows a tree for `F` and one for `G` and keeps the one with the larger
 `sum_l G_l^2 / (H_l + λ_k)`, where `λ_F = λ` and `λ_G = s^2 λ` because `G` is measured in units of
 `1 / s`. The splits inside both trees are searched with `λ`. Leaves of `F` have the values above, those
-of `G` take the plain Newton step.
+of `G` take the plain Newton step, at most 10 up or down.
 
 `predict` is the constant score `c` whose curve has the same mean as that of the row, over the ends
 `t_b` of the blocks. With `H_0` the cumulative hazard of a row with both scores 0,

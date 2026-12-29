@@ -12,6 +12,7 @@ from sklearn.base import clone
 
 from repleafgbm import RepLeafDataset, RepLeafSurvival
 from repleafgbm.core import time_varying
+from repleafgbm.core.leaf_models import ConstantLeafModel
 from repleafgbm.core.metrics import make_metric
 from repleafgbm.core.survival import CoxPH, cox_deviance, log_baseline_hazard
 from repleafgbm.core.time_varying import TimeBlocks, TimeVaryingCox, TimeVaryingDeviance
@@ -347,6 +348,21 @@ def test_the_leaves_of_the_second_score_are_newton_steps_with_a_ridge_in_its_uni
     g, h = (np.bincount(leaf, v[:, 1]) for v in (grad, hess))
     want = np.c_[np.zeros(len(g)), -g / (h + 0.5**2)]  # l2_leaf is 1
     np.testing.assert_allclose(model.booster_.leaf_values_[0].bias, want, rtol=1e-10)
+
+
+def test_a_leaf_with_next_to_no_hessian_does_not_throw_the_second_score_away():
+    leaves = time_varying._BetterTree(ConstantLeafModel(l2=0.01), None)
+    grad, hess = np.full((4, 2), -1.0), np.full((4, 2), 1e-6)
+    for leaves.kept in (0, 1):
+        own = leaves.fit_leaves([np.arange(2), np.arange(2, 4)], grad, hess).bias
+        assert (own[:, 1 - leaves.kept] == 0).all()
+        assert (own[:, leaves.kept] == 10.0).all() if leaves.kept else (own[:, 0] > 10).all()
+
+    X, y, _ = _reversing(900)
+    kw = {"n_estimators": 100, "learning_rate": 0.3, "l2_leaf": 0.1, "min_samples_leaf": 1}
+    model = _model(**kw).fit(X[:600], y[:600])
+    one = _model(**kw, time_varying=False).fit(X[:600], y[:600])
+    assert model.score(X[600:], y[600:]) > one.score(X[600:], y[600:]) - 0.05
 
 
 def test_a_second_score_that_never_gains_leaves_the_model_with_one(monkeypatch):
