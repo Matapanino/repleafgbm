@@ -154,7 +154,7 @@ model.fit(X[:400], y[:400], eval_set=[(X[400:500], y[400:500])])     # one split
 ```
 
 With `n_folds`, as in the [first example](#train-and-predict), every row is used for both. This
-divides the rows into four parts with equal numbers of events and trains four models. Each one
+divides the rows into four parts with about equal numbers of events and trains four models. Each one
 leaves out another part and stops by it. `predict` is the mean of the four scores, each centred on
 the rows given to `fit`. The curves use one baseline from all rows, where every row has the score
 of the model that did not learn from it.
@@ -177,9 +177,11 @@ How to use it:
 - `best_score_` is a little too good, because the same rows chose the number of trees. Keep a test
   set.
 - The parts are drawn from `random_state`. Copies of a row, as in a bootstrap sample, stay in one
-  part. Rows of one person that differ can end up in different parts, and early stopping can then
-  come too late; keep one row per person.
-- `n_folds` excludes `eval_set` and `refit_factor`, and needs at least as many events as folds.
+  part. Equal rows are not taken for copies if other rows with the same columns have another target:
+  in a table with few, coarse columns they are different people. Rows of one person that differ can
+  end up in different parts, and early stopping can then come too late; keep one row per person.
+- `n_folds` excludes `eval_set` and `refit_factor`, and needs at least as many events as folds,
+  where copies count once.
 
 ## Effects that change over time
 
@@ -216,8 +218,8 @@ How to use it:
   effects do not change.
 - `eval_metric` must be `"cox_deviance"`, the default.
 - There is no `log_baseline_cumulative_hazard_`, because no baseline could be added to `predict`.
-- Keep `learning_rate` at 0.3 or less. For higher learning rates keep `l2_leaf` at 1 or more, or
-  small leaves drive the second score to huge values.
+- Keep `learning_rate` at 0.3 or less. At higher rates small leaves can drive the second score to
+  huge values.
 
 ## Settings
 
@@ -227,8 +229,8 @@ How to use it:
 - Categories with fewer than `min_data_per_group` rows (20 here, 100 in the other estimators) are
   not split off by the trees, and with two categories the whole column is ignored if one of them is
   that small. The linear start still sees them.
-- The defaults are not those of the other estimators: 8 constant leaves, learning rate 0.05, and
-  80% of the rows and columns per tree.
+- The defaults are not those of the other estimators: 8 constant leaves, at least 10 rows
+  per leaf, learning rate 0.05, and 80% of the rows and columns per tree.
 - `eval_metric`: `"cox_deviance"` (default) or `"concordance"`. Prefer the default for early
   stopping; concordance is noisy when there are few events. A function of your own is minimized;
   write `make_metric(f, minimize=False)` if higher is better.

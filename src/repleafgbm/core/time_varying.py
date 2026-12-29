@@ -200,7 +200,7 @@ def _gain(leaf_rows: list[np.ndarray], grad: np.ndarray, hess: np.ndarray, l2: f
 
 #: The largest step of a leaf of G. The steps of F are logarithms, those of G are not: with next to
 #: no expected events in a leaf of few rows they have no bound, and later rounds cannot take such a
-#: step back. With the default settings leaves stay well below.
+#: step back. With the default settings and weights around 1 leaves stay below.
 LARGEST_STEP = 10.0
 
 
