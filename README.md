@@ -125,6 +125,27 @@ model.fit(train_data, eval_set=[RepLeafDataset(df_valid, y_valid,
                                                metadata=train_data.metadata)])
 ```
 
+### The strong preset
+
+On 91 public tables with 403 to 10,000 rows, `"strong"` reduced test loss by
+6% on average against the constructor defaults. It was about as accurate as
+CatBoost's defaults. Use it for single-target regression or classification on CPU.
+
+```python
+from repleafgbm import RepLeafRegressor
+
+model = RepLeafRegressor.from_preset(
+    "strong", n_estimators=3000, learning_rate=0.05, early_stopping_rounds=100,
+)
+model.fit(X_train, y_train, eval_set=[(X_valid, y_valid)])
+```
+
+`RepLeafClassifier.from_preset` works the same way. The preset sets only tree
+parameters. Your keywords take precedence. Give it many rounds and early stopping, as
+above: the default 100 rounds are too few for some tables. Training took 2.2 times as long as
+the defaults with `repleafgbm-native` 0.6.0; without that package it is several
+times slower. See the [settings and results](docs/design.md#the-strong-preset).
+
 ## MatGBM: leaf-only features and fixed expert blocks
 
 [MatGBM](docs/matgbm/README.md) is an experimental composition for one fitted

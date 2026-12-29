@@ -12,7 +12,7 @@ from repleafgbm.data import RepLeafDataset
 from repleafgbm.encoders import LeafExpert
 from repleafgbm.regressor import RepLeafRegressor
 
-__version__ = "1.15.1"
+__version__ = "1.16.0"
 
 __all__ = [
     "RepLeafRegressor",
