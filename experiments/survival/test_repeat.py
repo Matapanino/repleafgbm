@@ -1,4 +1,4 @@
-"""The repeat is compared fold by fold with svf, and only a real difference recomputes the tables."""
+"""The repeat is compared with svf by fold; only a real difference recomputes the tables."""
 import json
 
 import pytest

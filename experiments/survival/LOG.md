@@ -454,3 +454,6 @@ On twelve kinds of made-up tables (fine or coarse columns, 400 or 2000 rows, pla
 chosen on those alone. svr had finished by then. Its results describe code that will not be released, so they stay unopened, and svt repeats the run with 5005761.
 
 The three rules above hold for svt as they were written for svr.
+
+2026-12-29 14:48, svt still waiting to be sent: a third review found that rows of weight 0 took part in the rule. Commit 5fe82d9 repairs this. The final check has no weights, and on 24 made-up
+fits with equal rows and without weights the predictions of 5fe82d9 and 5005761 are the same bit for bit, so svt stays as packed.
