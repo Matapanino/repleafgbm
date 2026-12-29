@@ -1,7 +1,7 @@
 name: Publish native
 
 # Build the optional Rust extension (repleafgbm-native) as platform wheels for
-# Linux/macOS/Windows x CPython 3.10-3.12 and publish to PyPI via OIDC
+# Linux/macOS/Windows, one per system for CPython 3.10 and later (abi3), and publish to PyPI via OIDC
 # "trusted publishing". This is a SECOND PyPI project, separate from the pure
 # Python `repleafgbm` distribution built by publish.yml; both are released on
 # the same `v*` tag. A manual run (workflow_dispatch) publishes to TestPyPI.
@@ -18,6 +18,8 @@ name: Publish native
 on:
   push:
     tags: ["v*"]
+  pull_request:  # build and try the wheels, publish nothing
+    paths: ["native/**", ".github/workflows/publish-native.yml"]
   workflow_dispatch:  # manual TestPyPI dry run
 
 # Run JavaScript actions on Node.js 24 (Node.js 20 is deprecated on runners).
@@ -26,18 +28,17 @@ env:
 
 jobs:
   wheels:
-    name: wheel ${{ matrix.os }} py${{ matrix.python-version }}
+    name: wheel ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.10"
       # On Linux the build runs inside a manylinux container (manylinux: auto)
       # for portable wheels; the host setup-python is not visible there, so we
       # tell maturin which interpreter to use (the numeric form resolves to the
@@ -48,12 +49,32 @@ jobs:
         with:
           working-directory: native
           command: build
-          args: --release --out dist ${{ matrix.os == 'ubuntu-latest' && format('-i {0}', matrix.python-version) || '' }}
+          args: --release --out dist ${{ matrix.os == 'ubuntu-latest' && '-i 3.10' || '' }}
           manylinux: auto
+          # Rust 1.101 crashes on the numpy crate for Windows (rust-lang/rust#164207); 1.103 has the fix.
+          rust-toolchain: "1.100.1"
           sccache: true
+      # The oldest and the newest Python must be able to load the file that is published.
+      - name: Train with the wheel on Python 3.10
+        shell: bash
+        run: &try-wheel |
+          pip install . native/dist/*.whl
+          python -c "
+          import numpy as np
+          from repleafgbm import RepLeafRegressor
+          X = np.random.default_rng(0).normal(size=(500, 4))
+          model = RepLeafRegressor.from_preset('strong', n_estimators=5, split_backend='rust')
+          print(model.fit(X, X[:, 0] * X[:, 1]).predict(X)[:3])
+          "
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Train with the wheel on Python 3.14
+        shell: bash
+        run: *try-wheel
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-${{ matrix.os }}-py${{ matrix.python-version }}
+          name: wheel-${{ matrix.os }}
           path: native/dist/*.whl
 
   sdist:

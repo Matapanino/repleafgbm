@@ -73,9 +73,9 @@ Done in this repo:
       `--cov` on the Linux/3.12 CI lane with a `fail_under` floor
 - [x] Cross-platform CI: `test` + `rust-backend` jobs on ubuntu/macos/windows
       (`OMP_NUM_THREADS=1`, `shell: bash`)
-- [x] `.github/workflows/publish-native.yml` — Linux/macOS/Windows × CPython
-      3.10-3.12 wheels for `repleafgbm-native` via maturin + OIDC (tag → PyPI,
-      manual dispatch → TestPyPI dry run)
+- [x] `.github/workflows/publish-native.yml` — one `repleafgbm-native` wheel each for
+      Linux/macOS/Windows (abi3, CPython 3.10 and later), tried on 3.10 and 3.14, via
+      maturin + OIDC (tag → PyPI, manual dispatch → TestPyPI dry run)
 - [x] `CONTRIBUTING.md` documents the deprecation cycle (ADR 0003)
 
 Manual one-time actions (PyPI / GitHub side — cannot be done from the repo):
@@ -85,7 +85,7 @@ Manual one-time actions (PyPI / GitHub side — cannot be done from the repo):
       `publish-native.yml` — configure on pypi.org (and test.pypi.org for the
       dry run) before the first `v1.0.2` tag.
 - [ ] **Dry run** `publish-native.yml` via `workflow_dispatch` and confirm all
-      3 OS × 3 Python wheels + sdist build and upload to TestPyPI.
+      3 wheels + sdist build and upload to TestPyPI.
 - [x] ~~Optional: a Codecov (or shields.io endpoint) coverage badge~~ — done in
       v1.11.0 without an external service: the docs workflow ships a shields.io
       endpoint `coverage.json` with the Pages site (Codecov deliberately not

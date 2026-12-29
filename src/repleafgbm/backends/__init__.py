@@ -10,6 +10,8 @@ logic. Available implementations:
   (``pip install "repleafgbm[cuda]"``; NVIDIA GPU required).
 """
 
+import warnings
+
 from repleafgbm.backends.base import BaseSplitBackend, SplitCandidate
 from repleafgbm.backends.cuda_backend import CudaSplitBackend
 from repleafgbm.backends.numpy_backend import NumPySplitBackend
@@ -39,7 +41,14 @@ def make_split_backend(name: str = "auto") -> BaseSplitBackend:
     if name == "auto":
         try:
             return RustSplitBackend()
-        except ImportError:
+        except ImportError as exc:
+            if not isinstance(exc.__cause__, ModuleNotFoundError):  # installed, but broken
+                warnings.warn(
+                    f"repleafgbm_native is installed but cannot be loaded ({exc.__cause__}); "
+                    "training uses the slower NumPy code",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
             return NumPySplitBackend()
     raise ValueError(
         f"Unknown split_backend {name!r}; "
