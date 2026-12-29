@@ -7,6 +7,11 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-29
+
+Adds `RepLeafSurvival`, an experimental estimator for times that may be right-censored. The other
+estimators keep their defaults, their predictions, and the format of their saved models.
+
 ### Added
 
 - `RepLeafSurvival` (experimental): right-censored times with Cox's partial likelihood (Efron's
@@ -26,6 +31,12 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   score on 30 public tables and on ten others, for two to five times the training time. Off by
   default; see [docs/survival.md](docs/survival.md#effects-that-change-over-time). Such models are
   saved in format v6.
+
+### Changed
+
+- A target with several columns that NumPy does not read as numbers is refused with a message that
+  says what to do. Before, it failed later with a message about the number of rows, or, in a few
+  shapes, was flattened into one column.
 
 ## [1.16.1] - 2026-12-29
 
