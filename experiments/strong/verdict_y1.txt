@@ -1,0 +1,53 @@
+== Y_many
+  against the recipe, > 250 levels     10 tables (10 changed), mean +0.97 [-0.42, +2.37] median +0.62 p 0.1602 better on 3 splits [1.39, 0.91, 0.6]
+      best {'Marketing_Campaign': -1.64, 'Amazon_employee': -1.15, 'okcupid_stem': -0.03, 'KDDCup09_appetency': 0.28, 'colleges': 0.53} worst {'kick': 0.7, 'Food_Delivery_Time': 1.22, 'Diabetes130US_mc': 1.96, 'SpeedDating': 2.92, 'SDSS17': 5.07}
+   fails
+== Y_ts1
+  against Y_many, more than half       23 tables (23 changed), mean +9.64 [-3.68, +24.81] median +0.20 p 0.0384 better on 8 splits [12.12, 8.48, 8.37]
+      best {'Amazon_employee': -5.37, 'dresses': -2.91, 'Is_this_a_good_customer': -1.76, 'kick': -0.62, 'analcatdata_dmft': -0.16} worst {'in_vehicle_coupon_recommendation': 6.7, 'kr_vs_kp': 9.2, 'connect_4': 19.62, 'PhishingWebsites': 36.47, 'car': 313.87}
+  against Y_many, other tables         28 tables (26 changed), mean +2.99 [-2.18, +8.43] median +0.00 p 0.3158 better on 13 splits [2.42, 2.4, 4.15]
+      best {'Moneyball': -1.47, 'fps_benchmark': -1.17, 'Brazilian_houses': -1.15, 'Bank_Customer_Churn': -0.47, 'eucalyptus': -0.3} worst {'colleges': 1.14, 'Bike_Sharing_Demand': 1.78, 'nomao': 3.26, 'video_transcoding': 8.85, 'auction_verification': 101.44}
+  against the recipe, more than half   23 tables (23 changed), mean +9.85 [-3.48, +25.02] median +0.74 p 0.0112 better on 7 splits [12.48, 8.52, 8.59]
+      best {'Amazon_employee': -6.46, 'dresses': -2.91, 'Is_this_a_good_customer': -1.76, 'analcatdata_dmft': -0.16, 'porto_seguro': -0.03} worst {'in_vehicle_coupon_recommendation': 6.7, 'kr_vs_kp': 9.2, 'connect_4': 19.62, 'PhishingWebsites': 36.47, 'car': 313.87}
+  without Amazon_employee: mean 10.38 | harm elsewhere: True | worse by 2% on every split: {'PhishingWebsites': 36.47, 'car': 313.87, 'connect_4': 19.62, 'credit_approval': 6.09, 'in_vehicle_coupon_recommendation': 6.7, 'splice': 5.31, 'auction_verification': 101.44, 'video_transcoding': 8.85} | fails | the hole counts as closed: False
+== Y_ts2
+  against Y_many, more than half       23 tables (23 changed), mean +8.30 [-1.11, +18.61] median +0.48 p 0.1045 better on 10 splits [10.8, 7.66, 6.5]
+      best {'Amazon_employee': -6.33, 'dresses': -2.91, 'house_prices': -2.78, 'Is_this_a_good_customer': -1.76, 'kick': -0.53} worst {'splice': 8.01, 'connect_4': 14.84, 'PhishingWebsites': 39.08, 'kr_vs_kp': 45.51, 'car': 148.97}
+  against Y_many, other tables         28 tables (26 changed), mean +5.90 [-1.55, +13.91] median +0.13 p 0.0619 better on 11 splits [5.65, 5.15, 6.9]
+      best {'Brazilian_houses': -2.83, 'Moneyball': -1.47, 'Bank_Customer_Churn': -0.47, 'eucalyptus': -0.3, 'online_shoppers_intention': -0.26} worst {'Bike_Sharing_Demand': 2.25, 'nomao': 5.97, 'video_transcoding': 9.93, 'fps_benchmark': 92.49, 'auction_verification': 117.5}
+  against the recipe, more than half   23 tables (23 changed), mean +8.51 [-0.90, +18.81] median +0.95 p 0.0327 better on 8 splits [11.15, 7.71, 6.71]
+      best {'Amazon_employee': -7.4, 'dresses': -2.91, 'house_prices': -2.78, 'Is_this_a_good_customer': -1.76, 'HR_Analytics_Job_Change_of_Data': -0.19} worst {'splice': 8.01, 'connect_4': 14.84, 'PhishingWebsites': 39.08, 'kr_vs_kp': 45.51, 'car': 148.97}
+  without Amazon_employee: mean 9.02 | harm elsewhere: True | worse by 2% on every split: {'PhishingWebsites': 39.08, 'car': 148.97, 'connect_4': 14.84, 'in_vehicle_coupon_recommendation': 6.73, 'kr_vs_kp': 45.51, 'auction_verification': 117.5, 'fps_benchmark': 92.49, 'nomao': 5.97, 'video_transcoding': 9.93} | fails | the hole counts as closed: False
+== the crosses
+  Y_ts2 against Y_ts1, more than half  23 tables (17 changed), mean -1.22 [-6.40, +4.25] median +0.00 p 0.7226 better on 8 splits [-1.18, -0.75, -1.73]
+      best {'car': -39.84, 'connect_4': -3.99, 'credit_approval': -3.3, 'house_prices': -2.76, 'Amazon_employee': -1.01} worst {'Allstate_Claims': 0.33, 'cps88wages': 0.39, 'PhishingWebsites': 1.91, 'splice': 2.57, 'kr_vs_kp': 33.25}
+== is cat_many still needed next to the statistics?
+  Y_ts1 against Y_ts1_alone, > 250     10 tables (10 changed), mean +1.02 [-0.32, +2.39] median +0.67 p 0.1602 better on 3 splits [1.37, 0.94, 0.77]
+      best {'Marketing_Campaign': -1.33, 'Amazon_employee': -0.91, 'okcupid_stem': -0.0, 'KDDCup09_appetency': 0.1, 'kick': 0.65} worst {'colleges': 0.69, 'Food_Delivery_Time': 1.12, 'Diabetes130US_mc': 1.9, 'SpeedDating': 3.21, 'SDSS17': 4.97}
+TAKEN for categories: None | cat_many: False
+== Y_l2
+  against the recipe, classes          36 tables (36 changed), mean +0.31 [-0.44, +1.07] median +0.02 p 0.8099 better on 17 splits [0.24, 0.19, 0.51]
+      best {'dresses': -3.48, 'eucalyptus': -2.33, 'PhishingWebsites': -2.08, 'splice': -1.58, 'KDDCup09_appetency': -0.75} worst {'Marketing_Campaign': 0.8, 'satimage': 0.89, 'wall_robot_navigation': 3.52, 'segment': 7.71, 'car': 9.27}
+   car without the floor [-4.27, 15.45, 31.41] | worse by 2% on every split: {} | fails
+== Y_l2_cap
+  against the recipe, classes          36 tables (36 changed), mean +0.28 [-0.44, +1.01] median +0.02 p 0.6694 better on 17 splits [-0.35, 0.38, 0.82]
+      best {'dresses': -3.48, 'kr_vs_kp': -2.03, 'eucalyptus': -1.81, 'PhishingWebsites': -1.77, 'KDDCup09_appetency': -1.2} worst {'Amazon_employee': 1.0, 'SDSS17': 1.84, 'wall_robot_navigation': 2.21, 'segment': 4.11, 'car': 11.0}
+   car without the floor [-16.05, 19.35, 46.1] | worse by 2% on every split: {} | fails
+== Y_l2_four
+  against the recipe, classes          36 tables (36 changed), mean +0.31 [-0.45, +1.06] median +0.03 p 0.7859 better on 17 splits [-0.23, 0.46, 0.7]
+      best {'eucalyptus': -4.48, 'PhishingWebsites': -2.26, 'dresses': -1.6, 'KDDCup09_appetency': -1.3, 'electricity': -1.08} worst {'Marketing_Campaign': 1.15, 'Amazon_employee': 1.31, 'credit_g': 2.35, 'car': 7.51, 'wall_robot_navigation': 9.2}
+   car without the floor [-34.01, 26.95, 33.24] | worse by 2% on every split: {} | fails
+TAKEN for the ridge: None
+== only to explain: what CatBoost (defaults, not tuned) loses without its parts, and where we stand against those defaults
+  no crosses, more than half           23 tables (23 changed), mean +4.47 [-3.23, +12.78] median +0.15 p 0.0605 better on 6 splits [4.03, 4.3, 5.09]
+      best {'kr_vs_kp': -2.97, 'PhishingWebsites': -2.05, 'credit_g': -1.02, 'analcatdata_dmft': -0.76, 'SpeedDating': -0.56} worst {'house_prices': 2.6, 'in_vehicle_coupon_recommendation': 3.48, 'connect_4': 3.55, 'Amazon_employee': 6.12, 'car': 134.13}
+  one-hot for statistics, more than half 23 tables (23 changed), mean -5.58 [-13.04, +2.51] median -0.09 p 0.1511 better on 14 splits [-5.37, -5.06, -6.32]
+      best {'car': -59.6, 'PhishingWebsites': -13.76, 'connect_4': -12.8, 'dresses': -5.52, 'in_vehicle_coupon_recommendation': -4.1} worst {'Amazon_employee': 0.29, 'kick': 0.3, 'okcupid_stem': 0.78, 'analcatdata_dmft': 1.61, 'kr_vs_kp': 3.03}
+  one-hot for statistics, others       28 tables (27 changed), mean -9.35 [-20.56, +3.46] median -0.11 p 0.0754 better on 17 splits [-9.72, -10.18, -8.13]
+      best {'fps_benchmark': -78.09, 'auction_verification': -64.56, 'electricity': -11.91, 'video_transcoding': -5.39, 'Brazilian_houses': -2.3} worst {'students_dropout_and_academic_su': 0.26, 'diamonds': 0.5, 'Marketing_Campaign': 0.98, 'Moneyball': 1.34, 'churn': 4.09}
+  Y_base against C_all, more than half 23 tables (23 changed), mean -4.27 [-10.60, +2.52] median +0.19 p 0.4634 better on 10 splits [-5.48, -3.78, -3.54]
+      best {'car': -51.59, 'PhishingWebsites': -14.39, 'connect_4': -10.88, 'splice': -8.92, 'house_prices': -3.86} worst {'kick': 1.0, 'okcupid_stem': 1.11, 'adult': 1.2, 'dresses': 1.79, 'Amazon_employee': 14.22}
+  Y_ts1 against C_all, more than half  23 tables (23 changed), mean +5.16 [-1.32, +12.07] median +1.08 p 0.0179 better on 5 splits [6.32, 4.42, 4.74]
+      best {'splice': -4.09, 'house_prices': -3.88, 'Is_this_a_good_customer': -1.81, 'credit_g': -1.56, 'dresses': -1.17} worst {'connect_4': 6.6, 'Amazon_employee': 6.85, 'kr_vs_kp': 9.41, 'PhishingWebsites': 16.83, 'car': 100.33}
+  Y_ts2 against C_all, more than half  23 tables (23 changed), mean +3.88 [-0.20, +8.12] median +1.02 p 0.0277 better on 5 splits [5.07, 3.64, 2.93]
+      best {'house_prices': -6.53, 'Is_this_a_good_customer': -1.81, 'splice': -1.63, 'credit_g': -1.56, 'dresses': -1.17} worst {'in_vehicle_coupon_recommendation': 5.43, 'Amazon_employee': 5.77, 'PhishingWebsites': 19.07, 'car': 20.51, 'kr_vs_kp': 45.79}

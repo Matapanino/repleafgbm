@@ -1,0 +1,96 @@
+Against base, percent change in floored loss
+miss no mean -0.048 median +0.000 p 0.40606 splits [-0.05  -0.046] without best -0.023
+all no mean -0.282 median +0.000 p 0.049498 splits [-0.292 -0.272] without best -0.211
+dir no mean -0.127 median +0.000 p 0.1885 splits [-0.124 -0.13 ] without best -0.095
+  vs dir0 mean -0.013 p 0.82881
+sum no mean -0.135 median +0.000 p 0.13614 splits [-0.046 -0.223] without best -0.102
+  vs sum0 mean -0.071 p 0.53624
+four no mean -0.402 median +0.000 p 0.19966 splits [-0.399 -0.405] without best -0.336
+accuracy search ends, turn to speed
+Description only
+order on tables with 250+ levels -2.359
+rerun the relabelled recipe on each final comparison's own splits and add the leads
+order mean -0.518 median +0.000
+  task=binary n=60 mean -0.324 median +0.000
+  task=multiclass n=24 mean -0.555 median +0.000
+  task=regression n=57 mean -0.707 median +0.000
+  many=False n=111 mean -0.015 median +0.000
+  many=True n=30 mean -2.359 median -0.396
+  best {'sf_police_incidents': -18.208, 'Pantheon_Project_Historical_Popularity_Index': -11.296, 'Traffic_violations': -6.293, 'Perth_House_Prices': -6.237, 'UFC_Fights_2010_2020_with_Betting_Odds': -5.866}
+  worst {'Amazon_employee': 1.059, 'kick': 0.659, '7k_Books': 0.597, 'SpeedDating': 0.403, 'Bus_Breakdown_and_Delays_NYC': 0.239}
+base mean +0.000 median +0.000
+  task=binary n=60 mean +0.000 median +0.000
+  task=multiclass n=24 mean +0.000 median +0.000
+  task=regression n=57 mean +0.000 median +0.000
+  many=False n=111 mean +0.000 median +0.000
+  many=True n=30 mean +0.000 median +0.000
+  best {'7k_Books': 0.0, 'kc1': 0.0, 'jungle_chess': 0.0, 'jasmine': 0.0, 'jannis': 0.0}
+  worst {'yprop_4_1': 0.0, 'MiniBooNE': 0.0, 'Pulsar_Dataset_HTRU2': 0.0, 'Predicting_Critical_Heat_Flux': 0.0, 'Perth_House_Prices': 0.0}
+miss mean -0.048 median +0.000
+  task=binary n=60 mean +0.025 median +0.000
+  task=multiclass n=24 mean -0.138 median +0.000
+  task=regression n=57 mean -0.087 median +0.000
+  many=False n=111 mean -0.025 median +0.000
+  many=True n=30 mean -0.133 median +0.000
+  best {'regensburg_pediatric_appendicitis': -3.434, 'EaseMyTrip_Flight_Fare_Travel_Listings': -3.083, 'house_prices': -1.355, 'dresses': -1.188, 'GermanHousePrices': -0.756}
+  worst {'mental_health_in_tech_survey': 1.255, 'soybean': 1.237, 'kdd_internet_usage': 0.584, 'NewspaperChurn': 0.563, 'Melbourne_Housing_Snapshot': 0.373}
+all mean -0.282 median +0.000
+  task=binary n=60 mean +0.044 median +0.000
+  task=multiclass n=24 mean -0.008 median +0.000
+  task=regression n=57 mean -0.739 median +0.000
+  many=False n=111 mean +0.000 median +0.000
+  many=True n=30 mean -1.319 median -0.142
+  best {'Wheat': -9.762, 'GermanHousePrices': -7.977, 'employee_salaries': -6.549, 'Motorcycle_Dataset': -6.277, 'Perth_House_Prices': -4.777}
+  worst {'Amazon_employee': 1.665, 'Tallo': 1.095, 'Click_prediction_small': 0.929, 'Melbourne_Housing_Snapshot': 0.296, 'kick': 0.287}
+dir mean -0.127 median +0.000
+  task=binary n=60 mean -0.191 median +0.000
+  task=multiclass n=24 mean -0.246 median -0.071
+  task=regression n=57 mean -0.010 median +0.001
+  many=False n=111 mean -0.152 median +0.000
+  many=True n=30 mean -0.035 median +0.000
+  best {'flchain': -4.564, 'Brazilian_houses': -2.418, 'house_prices': -2.367, 'Wheat': -2.166, 'airfoil_self_noise': -1.876}
+  worst {'Dubai_Properties_Apartments': 2.304, 'house_16H_reg': 2.238, 'profb': 1.906, 'glioma_grading_clinical_and_mutation_features': 1.428, 'absenteeism_at_work': 1.137}
+dir0 mean -0.114 median +0.000
+  task=binary n=60 mean -0.019 median +0.000
+  task=multiclass n=24 mean -0.184 median -0.034
+  task=regression n=57 mean -0.184 median +0.000
+  many=False n=111 mean -0.138 median +0.000
+  many=True n=30 mean -0.023 median +0.000
+  best {'house_prices': -4.717, 'Heart_Disease_Dataset_Comprehensive': -3.402, 'analcatdata_supreme': -3.181, 'sulfur': -2.576, 'Brazilian_houses': -2.339}
+  worst {'Titanic': 2.287, 'Dubai_Properties_Apartments': 2.175, 'Predicting_Critical_Heat_Flux': 2.06, 'house_16H_reg': 2.04, 'glioma_grading_clinical_and_mutation_features': 1.668}
+sum mean -0.135 median +0.000
+  task=binary n=60 mean -0.083 median +0.000
+  task=multiclass n=24 mean -0.091 median +0.000
+  task=regression n=57 mean -0.208 median +0.000
+  many=False n=111 mean -0.163 median +0.000
+  many=True n=30 mean -0.030 median +0.000
+  best {'house_prices': -4.574, 'Brazilian_houses': -2.949, 'Heart_Disease_Dataset_Comprehensive': -2.54, 'sulfur': -2.351, 'Gender_Recognition_by_Voice': -1.577}
+  worst {'glioma_grading_clinical_and_mutation_features': 1.391, 'diabetes': 1.217, 'regensburg_pediatric_appendicitis': 1.058, 'garments_worker_productivity': 0.873, 'APSFailure': 0.857}
+sum0 mean -0.064 median +0.000
+  task=binary n=60 mean -0.027 median +0.000
+  task=multiclass n=24 mean +0.002 median +0.000
+  task=regression n=57 mean -0.131 median +0.000
+  many=False n=111 mean -0.070 median +0.000
+  many=True n=30 mean -0.043 median +0.000
+  best {'Brazilian_houses': -2.954, 'sulfur': -1.996, 'house_prices': -1.488, 'pol_cls': -1.442, 'Heart_Disease_Dataset_Comprehensive': -1.362}
+  worst {'glioma_grading_clinical_and_mutation_features': 1.543, 'regensburg_pediatric_appendicitis': 1.077, 'Titanic': 0.924, 'pol_reg': 0.704, 'munich_rent_index_1999': 0.69}
+four mean -0.402 median +0.000
+  task=binary n=60 mean -0.050 median +0.029
+  task=multiclass n=24 mean -0.405 median -0.035
+  task=regression n=57 mean -0.770 median -0.014
+  many=False n=111 mean -0.145 median +0.006
+  many=True n=30 mean -1.346 median -0.141
+  best {'Wheat': -9.277, 'GermanHousePrices': -7.787, 'employee_salaries': -6.546, 'Motorcycle_Dataset': -5.903, 'Perth_House_Prices': -5.221}
+  worst {'Dubai_Properties_Apartments': 4.854, 'Titanic': 2.365, 'Amazon_employee': 1.665, 'Predicting_Critical_Heat_Flux': 1.416, 'mental_health_in_tech_survey': 1.255}
+Selected levels over all fitted rounds, including patience
+        levels  miss_only  miss_right   all     dir    sum
+arm                                                       
+order  2874108          0           0     0       0      0
+base   2905228          0           0     0       0      0
+miss   2950093       2318       67502     0       0      0
+all    2737504          0           0  8786       0      0
+dir    2912683          0           0     0  438859      0
+dir0   2908328          0           0     0  179264      0
+sum    2921359          0           0     0       0  13848
+sum0   2841851          0           0     0       0  10871
+four   2648091       2095       57730  9072  415095  10256

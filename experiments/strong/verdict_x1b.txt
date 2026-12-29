@@ -1,0 +1,12 @@
+tables 45 of 45 cells 90 errors 0 
+== THE QUESTION
+no   shipped_level against shipped                             mean -0.14 [-0.53, +0.25] median +0.15 p 0.5572 better on 14 of 39, worst eucalyptus +1.9, best segment -4.5
+RESULT: the default stays
+== only descriptive
+no   adaptive_level against adaptive                           mean -0.12 [-0.42, +0.19] median -0.05 p 0.6637 better on 22 of 39, worst phoneme +2.0, best segment -2.7
+PAYS adaptive against shipped                                  mean -0.89 [-1.47, -0.30] median -0.77 p 0.0015 better on 27 of 39, worst churn +2.3, best ada -7.6
+PAYS constant against shipped                                  mean -1.08 [-1.79, -0.36] median -0.59 p 0.0035 better on 28 of 39, worst eucalyptus +2.9, best ada -7.8
+PAYS constant against shipped_level                            mean -0.94 [-1.55, -0.32] median -0.51 p 0.0060 better on 25 of 39, worst california_cls +1.6, best ada -6.9
+PAYS adaptive_level against shipped_level                      mean -0.86 [-1.43, -0.30] median -0.47 p 0.0006 better on 30 of 39, worst phoneme +2.5, best ada -6.1
+no   binary: shipped_level against shipped                     mean -0.04 [-0.35, +0.27] median +0.15 p 0.4798 better on 11 of 31, worst qsar_biodeg +1.6, best wilt -2.6
+no   multiclass: shipped_level against shipped                 mean -0.55 [-2.30, +1.23] median +0.22 p 0.9453 better on 3 of 8, worst eucalyptus +1.9, best segment -4.5

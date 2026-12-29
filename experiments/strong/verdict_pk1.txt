@@ -1,0 +1,14 @@
+E_slow_refit repeats u1 in 70 of 70 cells
+P_base repeats u1 in 70 of 70 cells
+== THE QUESTION: does the choice among eight help, all four splits
+P8_slow_refit against the recipe                   n 35 mean -1.70 [-3.74, +0.38] median -0.25 p 0.0495 better 24 worse 11 splits [-3.03, -1.78, -0.88, -1.1]
+RESULT: the choice enters the recipe | a new final comparison is worth its price
+without the three best and three worst -0.78 best {'naval_propulsion_plant': -25.3, 'auction_verification': -12.4, 'polish_companies_bankruptcy': -10.9, 'maternal_health_risk': -7.9, 'physiochemical_protein': -2.8} worst {'cars': 1.0, 'splice': 1.4, 'credit_approval': 4.3, 'video_transcoding': 4.5, 'kr_vs_kp': 8.3}
+== only descriptive
+P4_slow_refit against the recipe                   n 35 mean -1.64 [-3.56, +0.32] median -0.15 p 0.0099 better 24 worse 8 splits [-3.54, -1.83, -0.49, -0.65]
+P8_slow_refit against the best of 20 CatBoost, 3 and 4 n 35 mean -5.37 [-10.05, -0.45] median -1.30 p 0.0012 better 27 worse 8 splits [-6.56, -4.17]
+P4_slow_refit against the best of 20 CatBoost, 3 and 4 n 35 mean -5.64 [-10.04, -1.03] median -1.37 p 0.0000 better 27 worse 8 splits [-7.05, -4.21]
+E_slow_refit against the best of 20 CatBoost, 3 and 4 n 35 mean -3.03 [-5.98, +0.00] median -0.96 p 0.0107 better 22 worse 13 splits [-3.64, -2.43]
+perfect choice of eight, before half rate and refit n 35 mean -4.01 [-6.58, -1.36] median -1.58 p 0.0000 better 35 worse 0 splits [-4.75, -4.49, -3.74, -3.04]
+chosen {'charge': 35, 'two_sums': 30, 'leafwise': 18, 'nopair': 18, 'names': 12, 'run': 10, 'base': 9, 'leaf': 8}
+hours {'E_slow_refit': 4.92, 'P4_slow_refit': 3.28, 'P8_slow_refit': 1.54, 'P_base': 1.02, 'P_charge': 0.95, 'P_leaf': 1.08, 'P_leafwise': 0.76, 'P_names': 1.06, 'P_nopair': 0.67, 'P_run': 0.99, 'P_two_sums': 1.1}
