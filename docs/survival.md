@@ -176,10 +176,11 @@ How to use it:
   model. `booster_` and `linear_start_` exist only in the single models.
 - `best_score_` is a little too good, because the same rows chose the number of trees. Keep a test
   set.
-- The parts are drawn from `random_state`. Copies of a row, as in a bootstrap sample, stay in one
-  part. Equal rows are not taken for copies if other rows with the same columns have another target:
-  in a table with few, coarse columns they are different people. Rows of one person that differ can
-  end up in different parts, and early stopping can then come too late; keep one row per person.
+- The parts are drawn from `random_state`. Rows of one person can end up in different parts, and
+  early stopping can then come too late; keep one row per person. For a bootstrap sample, keep each
+  row once and pass the counts as `sample_weight`.
+- Equal rows stay in one part, unless other rows with the same columns have another target. Then they
+  may be different people, as in a table with few, coarse columns, and are divided like all others.
 - `n_folds` excludes `eval_set` and `refit_factor`, and needs at least as many events as folds,
   where copies count once.
 

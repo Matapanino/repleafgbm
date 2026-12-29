@@ -71,8 +71,9 @@ def as_target_array(y: Any, n_rows: int | None = None, name: str = "y") -> np.nd
         if arr.ndim == 2 and arr.shape[1] > 1:
             raise ValueError(
                 f"{name} has {arr.shape[1]} columns, which NumPy reads as {arr.dtype}. Several "
-                "targets must be plain numbers, for example y.astype(float). For times that may be "
-                "censored, pass encode_survival_target(event, time) from repleafgbm.survival"
+                "targets must be plain numbers: encode text and dates, then try y.astype(float). "
+                "For times that may be censored, pass encode_survival_target(event, time) from "
+                "repleafgbm.survival"
             )
         arr = arr.ravel()
     if n_rows is not None and arr.shape[0] != n_rows:

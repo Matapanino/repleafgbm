@@ -436,6 +436,14 @@ def test_copies_of_a_row_share_a_part(monkeypatch):
         assert len(set(of_row[rows == row])) == 1
     assert (np.bincount(of_row[event[rows]], minlength=4) > 0).all()
 
+    held.clear()  # older records of the same people, switched off by their weight, change nothing
+    twice = np.r_[rows, rows]
+    y = _structured(event[twice], time[twice] + np.repeat([0, 1], 300))
+    _folds().fit(X.iloc[twice], y, sample_weight=np.repeat([1.0, 0.0], 300))
+    of_row = np.argmax(held[::2], axis=0)[:300]
+    for row in np.unique(rows):
+        assert len(set(of_row[rows == row])) == 1
+
     few = np.r_[np.repeat(np.flatnonzero(event)[:3], 10), np.flatnonzero(~event)]
     with pytest.raises(ValueError, match="only 3 different rows"):
         _folds().fit(X.iloc[few], _structured(event[few], time[few]))

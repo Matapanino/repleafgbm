@@ -404,13 +404,17 @@ class RepLeafSurvival(BaseRepLeafModel):
             )
         dataset = self._prepare_target(self._build_dataset(X, y), is_train=True)
         weight = self._resolve_sample_weight(dataset, sample_weight)
-        event = dataset.y > 0 if weight is None else (dataset.y > 0) & (weight > 0)
-        identity = _copies(dataset._X_raw, dataset.y)
+        used = np.arange(dataset.n_rows) if weight is None else np.flatnonzero(weight > 0)
+        event = np.zeros(dataset.n_rows, dtype=bool)
+        event[used] = dataset.y[used] > 0
+        identity = -1 - np.arange(dataset.n_rows)
+        identity[used] = _copies(dataset._X_raw[used], dataset.y[used])
         different = len(np.unique(identity[event]))
         if different < n:
             raise ValueError(
                 f"each of the {n} parts needs an event, but only {different} different rows have "
-                "one (and a positive weight); lower n_folds, or set n_folds=None"
+                "one (copies count once, rows of weight 0 not at all); lower n_folds, or set "
+                "n_folds=None, where early stopping needs an eval_set"
             )
         # Not the random numbers that the models draw from the same seed.
         seed = self.random_state
