@@ -188,6 +188,9 @@ class ConstantLeafModel(BaseLeafModel):
 
     name = "constant"
     uses_embeddings = False
+    #: Set for losses whose gradient is expected minus observed events and whose Hessian is the
+    #: expected ones: the leaf is then ``log((observed + l2) / (expected + l2))`` (docs/math.md).
+    log_steps = False
 
     def __init__(self, l2: float = 1.0) -> None:
         self.l2 = l2
@@ -203,6 +206,8 @@ class ConstantLeafModel(BaseLeafModel):
             [_newton_constant(grad[r], hess[r], self.l2) for r in leaf_rows],
             dtype=np.float64,
         )
+        if self.log_steps:
+            bias = np.log1p(np.maximum(bias, -1 + 1e-6))
         return LeafValues(bias=bias, weights=np.zeros((len(leaf_rows), 0)))
 
 
@@ -221,8 +226,9 @@ class EmbeddedLinearLeafModel(BaseLeafModel):
     uses_embeddings = True
     #: Set by the estimator for losses under which a leaf of many rows can have next to no
     #: Hessian (censored times: rows that leave early). The level of a linear leaf is then
-    #: shrunken like that of a constant leaf.
-    small_hessians = False
+    #: shrunken like that of a constant leaf. The value is the average weight of a training
+    #: row; the gate of adaptive leaves needs it as a unit. 0 = off.
+    small_hessians = 0.0
 
     def __init__(
         self,
@@ -728,7 +734,7 @@ def _loo_keep_linear(
     M: np.ndarray,
     margin: float,
     insample: bool,
-    small_hessians: bool = False,
+    small_hessians: float = 0.0,
 ) -> bool:
     """Whether a leaf's linear fit beats the constant fit in weighted LOO.
 
@@ -752,9 +758,9 @@ def _loo_keep_linear(
     # biases the comparison toward demotion — the safe direction.)
     e_const = _weighted_loo_error(hl, t_mean - t, H0, insample=False)
     if small_hessians:
-        # A row adds g^2 / h to both errors: one on average, but without bound for a row
-        # that hardly was at risk. Such rows must not set the size of the margin.
-        return e_lin < e_const - margin * min(e_const, float(len(hl)))
+        # A row adds g^2 / h to both errors: its weight on average, but without bound for a
+        # row that hardly was at risk. Such rows must not set the size of the margin.
+        return e_lin < e_const - margin * min(e_const, small_hessians * len(hl))
     return e_lin < (1.0 - margin) * e_const
 
 
@@ -790,7 +796,7 @@ class _LeafGate:
     leaf_class: np.ndarray | None
     margin: float
     insample: bool
-    small_hessians: bool = False
+    small_hessians: float = 0.0
 
     def keep_mask(
         self,

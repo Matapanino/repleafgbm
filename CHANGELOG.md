@@ -7,6 +7,37 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-29
+
+Adds `RepLeafSurvival`, an experimental estimator for times that may be right-censored. The other
+estimators keep their defaults, their predictions, and the format of their saved models.
+
+### Added
+
+- `RepLeafSurvival` (experimental): right-censored times with Cox's partial likelihood (Efron's
+  treatment of ties, weights inside the risk sets), the metrics `cox_deviance` and `concordance`,
+  and survival curves. Boosting starts from a linear Cox model (`linear_start=False` turns this
+  off). See [docs/survival.md](docs/survival.md) and [ADR 0018](docs/adr/0018-censored-times.md).
+  With `n_folds=4` the error was a little lower than that of CatBoost, XGBoost and scikit-survival,
+  each with one split, on ten public tables that were not used for development ([numbers and
+  limits](docs/survival.md#how-accurate-it-is)).
+- `n_folds` for `RepLeafSurvival`: `fit` without an `eval_set` trains that many models, each of
+  which leaves out another part of the rows for early stopping, and predicts with their mean.
+  On 30 public tables this was better than one split, for three to four times the training time.
+  Off by default. Such models are saved as one directory per fold model (format v12); all others
+  keep their format.
+- `time_varying` for `RepLeafSurvival`: a second score per row for effects that change over time,
+  so that survival curves may cross. Together with `n_folds=4` it was a little better than one
+  score on 30 public tables and on ten others, for two to five times the training time. Off by
+  default; see [docs/survival.md](docs/survival.md#effects-that-change-over-time). Such models are
+  saved in format v6.
+
+### Changed
+
+- A target with several columns that NumPy does not read as numbers is refused with a message that
+  says what to do. Before, it failed later with a message about the number of rows, or, in a few
+  shapes, was flattened into one column.
+
 ## [1.16.1] - 2026-12-29
 
 Makes the Rust part available on Python 3.13 and later. Models and defaults are unchanged.

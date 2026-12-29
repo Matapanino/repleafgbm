@@ -58,6 +58,8 @@ at 1.0.0.
 
 ### Not covered (may change in any release)
 
+- `RepLeafSurvival`, although exported, with the objective name `cox` and the metric names
+  `cox_deviance` and `concordance` (ADR 0018).
 - The values behind a preset name may change in any release. To pin them,
   save the parameters shown by `model.get_params()` and pass them to the
   constructor.
