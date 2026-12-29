@@ -24,6 +24,18 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   better than one score, for two to five times the training time. Off by default; see
   [docs/survival.md](docs/survival.md#effects-that-change-over-time). Such models are saved in format v6.
 
+## [1.16.1] - 2026-12-29
+
+Makes the Rust part available on Python 3.13 and later. Models and defaults are unchanged.
+
+### Fixed
+
+- `pip install repleafgbm-native` found no ready-made file on Python 3.13 and later, so it
+  needed a Rust compiler or failed, and training used the slower NumPy code.
+  `repleafgbm-native` 0.6.1 has one file per system that works on Python 3.10 and later.
+- If `repleafgbm-native` is installed but cannot be loaded, `split_backend="auto"` now says
+  so in a warning. Before, it used the slower NumPy code without a word.
+
 ## [1.16.0] - 2026-12-29
 
 Adds a named setting, `from_preset("strong")`, that is about as accurate as CatBoost's

@@ -85,8 +85,8 @@ pip install "repleafgbm[torch]"        # + learned torch encoders
 ```
 
 `repleafgbm` ships type information (PEP 561). `repleafgbm-native` is a separate
-package of prebuilt Linux/macOS/Windows wheels; once installed the Rust backend
-is selected automatically (`split_backend="auto"`), giving ~5.8x faster
+package of prebuilt Linux/macOS/Windows wheels for Python 3.10 and later; once installed
+the Rust backend is selected automatically (`split_backend="auto"`), giving ~5.8x faster
 constant-leaf training while staying parity-tested against the NumPy reference.
 
 ## Quickstart
