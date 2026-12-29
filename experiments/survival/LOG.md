@@ -445,3 +445,12 @@ This is a check of a repair, not a new comparison: the ten tables were used up b
 1. If every fold of both arms has the scores of svf within 1e-6, the guide stays as it is.
 2. If some differ, the guide gets the numbers of the repaired library, whichever way they moved, and the comparisons of svf are computed again with the rivals' stored results.
 3. If one of the five rivals of svf's rule 1 is then no longer clearly behind, the guide says so.
+
+### svr was not read; svt takes its place (written 2026-12-29 14:28, before svt was sent and with svr unopened)
+
+A review of the repair found that it was too broad. In tables with few, coarse columns different people have equal rows, and keeping them in one part stopped the fold models far
+too early (38 trees before, 7 after, on made-up tables of 2000 rows). Commit 5005761 takes equal rows for copies only if no other row with the same columns has another target.
+On twelve kinds of made-up tables (fine or coarse columns, 400 or 2000 rows, plain, bootstrapped, or with repeated events) it was never worse than splitting by row; the rule was
+chosen on those alone. svr had finished by then. Its results describe code that will not be released, so they stay unopened, and svt repeats the run with 5005761.
+
+The three rules above hold for svt as they were written for svr.
