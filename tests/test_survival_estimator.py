@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-from repleafgbm import RepLeafDataset, RepLeafRegressor, RepLeafSurvival
+from repleafgbm import RepLeafDataset, RepLeafRegressor, RepLeafSurvival, survival
 from repleafgbm.core.metrics import make_metric
 from repleafgbm.core.survival import log_baseline_hazard
 from repleafgbm.survival import concordance_index, encode_survival_target
@@ -420,6 +420,27 @@ def test_folds_say_what_they_need(change, message):
         _folds(**change).fit(X, _structured(event, time))
 
 
+def test_copies_of_a_row_share_a_part(monkeypatch):
+    X, event, time = _table(120)
+    rows = np.random.default_rng(3).choice(120, 300)  # a bootstrap sample
+    held, part = [], survival._part
+
+    def spy(dataset, weight, which):
+        held.append(which)
+        return part(dataset, weight, which)
+
+    monkeypatch.setattr(survival, "_part", spy)
+    _folds().fit(X.iloc[rows], _structured(event[rows], time[rows]))
+    of_row = np.argmax(held[::2], axis=0)
+    for row in np.unique(rows):
+        assert len(set(of_row[rows == row])) == 1
+    assert (np.bincount(of_row[event[rows]], minlength=4) > 0).all()
+
+    few = np.r_[np.repeat(np.flatnonzero(event)[:3], 10), np.flatnonzero(~event)]
+    with pytest.raises(ValueError, match="only 3 different rows"):
+        _folds().fit(X.iloc[few], _structured(event[few], time[few]))
+
+
 def test_folds_take_no_eval_set_and_count_events_that_have_weight():
     X, event, time = _table(80)
     y = _structured(event, time)
@@ -430,6 +451,12 @@ def test_folds_take_no_eval_set_and_count_events_that_have_weight():
     with pytest.raises(ValueError, match="only 3"):
         _folds().fit(X, y, sample_weight=weight)
     assert np.isfinite(_folds(n_folds=3).fit(X, y, sample_weight=weight).predict(X)).all()
+
+
+def test_a_table_as_target_of_a_dataset_is_told_the_way_out():
+    X, event, time = _table(30)
+    with pytest.raises(ValueError, match="encode_survival_target"):
+        RepLeafDataset(X, pd.DataFrame({"event": event, "time": time}))
 
 
 def test_folds_take_every_form_of_the_data():

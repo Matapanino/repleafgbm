@@ -15,7 +15,7 @@ import numpy as np
 from sklearn.base import clone
 
 from repleafgbm.core.booster import Booster, BoosterParams
-from repleafgbm.core.linear_cox import LinearCox
+from repleafgbm.core.linear_cox import LinearCox, deal, row_identity
 from repleafgbm.core.metrics import BaseMetric
 from repleafgbm.core.serialization import (
     FOLDS_FORMAT_VERSION,
@@ -202,7 +202,8 @@ class RepLeafSurvival(BaseRepLeafModel):
     Four models are trained, each without another part, which tells it when to stop
     (``early_stopping_rounds`` is needed, ``eval_set`` is not). The prediction is the mean of
     their scores, each centred on the rows given to ``fit``; the baseline hazard takes every
-    row with the score of the model that did not learn from it.
+    row with the score of the model that did not learn from it. Copies of a row, as in a
+    bootstrap sample, stay together.
 
     With ``time_varying`` a row has two scores, and its hazard is that of the baseline times
     ``exp(F(x) + a(t) G(x))``, where ``a(t)`` rises from early to late events. Effects may then
@@ -213,7 +214,10 @@ class RepLeafSurvival(BaseRepLeafModel):
     only the order of the rows and is noisy when there are few events. A function of your own
     receives the signed times and the scores, but no weights, and is minimized unless it is
     wrapped by ``make_metric(f, minimize=False)``. See
-    :class:`~repleafgbm.sklearn.BaseRepLeafModel` for all hyperparameters.
+    :class:`~repleafgbm.sklearn.BaseRepLeafModel` for all hyperparameters. Those for linear
+    leaves have no effect here, because leaves are constant: ``encoder``, ``encoder_params``,
+    ``leaf_gate``, ``leaf_gate_margin``, ``leaf_reduction``, ``max_leaf_emb_dim`` and
+    ``leaf_fit_precision``. ``leaf_only_features`` are seen by the linear start alone.
 
     Attributes:
         event_times_: Distinct times at which training rows had the event.
@@ -388,17 +392,19 @@ class RepLeafSurvival(BaseRepLeafModel):
         dataset = self._prepare_target(self._build_dataset(X, y), is_train=True)
         weight = self._resolve_sample_weight(dataset, sample_weight)
         event = dataset.y > 0 if weight is None else (dataset.y > 0) & (weight > 0)
-        if event.sum() < n:
+        identity = row_identity(dataset._X_raw, dataset.y)
+        different = len(np.unique(identity[event]))
+        if different < n:
             raise ValueError(
-                f"each of the {n} parts needs an event, but only {event.sum()} rows have one "
-                "(and a positive weight); lower n_folds, or set n_folds=None"
+                f"each of the {n} parts needs an event, but only {different} different rows have "
+                "one (and a positive weight); lower n_folds, or set n_folds=None"
             )
         # Not the random numbers that the models draw from the same seed.
         seed = self.random_state
         rng = np.random.default_rng([seed, 4] if isinstance(seed, (int, np.integer)) else seed)
         fold = np.empty(dataset.n_rows, dtype=np.int64)
         for rows in (np.flatnonzero(event), np.flatnonzero(~event)):
-            fold[rng.permutation(rows)] = np.arange(len(rows)) % n
+            fold[rows] = deal(rows, identity[rows], n, rng)  # a copy must not stop its twin
 
         models, levels = [], []
         unseen = np.empty((dataset.n_rows, 2) if self.time_varying else dataset.n_rows)

@@ -20,8 +20,8 @@ event_time = rng.exponential(np.exp(-X[:, 0]))      # known in this example only
 left_at = rng.exponential(2.0, size=600)            # when the row left the study
 y = pd.DataFrame({"event": event_time <= left_at, "time": np.minimum(event_time, left_at)})
 
-model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50)
-model.fit(X[:400], y[:400], eval_set=[(X[400:500], y[400:500])])
+model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50, n_folds=4)
+model.fit(X[:500], y[:500])                         # all rows you have for training, no eval_set
 
 risk = model.predict(X[500:])                       # higher = event expected earlier
 model.score(X[500:], y[500:])                       # concordance index, 0.5 = chance
@@ -29,6 +29,40 @@ curves = model.predict_survival_function(X[500:], times=[0.5, 1.0, 2.0])
 
 signed = encode_survival_target(y["event"], y["time"])   # the same target as one column
 ```
+
+`n_folds=4` trains four models and predicts with their mean ([why](#fold-models)). This is more
+accurate than one split for early stopping. It is not the default, because it takes three to four
+times as long and needs `early_stopping_rounds`.
+
+## How accurate it is
+
+We compared the model above (with `n_estimators=2000`) with other libraries on ten public tables
+that were not used for development: 408 to 26,574 rows, 262 to 5,616 events. The rules were written
+down before the run.
+
+| Compared with | Integrated Brier score | better on | Concordance index | better on |
+|---|---|---|---|---|
+| CatBoost, Cox, best of 8 settings | 2.4% lower | 10 of 10 | 1.9 points higher | 10 of 10 |
+| XGBoost, Cox, best of 8 | 1.6% lower | 10 | 0.8 points higher | 9 |
+| XGBoost, AFT, best of 8 | 0.7% lower | 9 | 0.3 points higher | 8 |
+| scikit-survival, gradient boosting | 1.8% lower | 10 | 0.8 points higher | 10 |
+| scikit-survival, random forest, best of 3 | 3.9% lower | 10 | 1.0 points higher | 9 |
+
+These are means over the tables. How to read them:
+
+- The differences are small. Try the linear model alone too: it was behind by 0.5% in the median
+  and 1.3% on average.
+- The other libraries learned from three quarters of the training rows. They used the rest to stop,
+  to choose their settings and to correct their curves. With `n_folds` our model learned from all
+  rows. Without it only CatBoost and the forest were clearly behind.
+- When CatBoost and XGBoost got four fold models too, XGBoost's AFT was level with ours. XGBoost
+  with Cox's loss was behind by 0.4% to 0.8%, depending on how its curves are made, which is no
+  clear difference. CatBoost was behind by 1.3% to 1.5%.
+- Part of the lead probably comes from the [linear start](#the-linear-start), which other libraries
+  can be given by hand.
+- Wider grids for XGBoost and the forest, tried afterwards on the same tables, did not change the
+  picture. Still, these are ten tables and one learning rate per library: on your data another
+  library can win.
 
 ## The target
 
@@ -80,7 +114,7 @@ signed = encode_survival_target(y["event"], y["time"])   # the same target as on
 Before the first tree the model fits a linear Cox model with a ridge penalty, and the trees learn
 what it misses (`linear_start=True`, the default). On 30 public tables this lowered the integrated
 Brier score by 1.3% on average (median 0.8%), and by 2.3% on the 13 tables with the fewest events:
-under 500 in the table, so about 250 to train on.
+under 500 in the table, so fewer than 250 to train on.
 
 On those small tables the trees added nothing to the linear model on average. Without an `eval_set`
 nothing checks whether trees help, and all `n_estimators` are kept. With few events, either
@@ -112,26 +146,28 @@ How to read it:
 ## Fold models
 
 One split for early stopping costs twice: the held-out rows teach the model nothing, and chance
-decides which rows they are. With `n_folds` every row is used for both:
+decides which rows they are:
 
 ```python
-model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50, n_folds=4)
-model.fit(X[:500], y[:500])                         # all rows you have, no eval_set
+model = RepLeafSurvival(n_estimators=1000, early_stopping_rounds=50)
+model.fit(X[:400], y[:400], eval_set=[(X[400:500], y[400:500])])     # one split
 ```
 
-This divides the rows into four parts with equal numbers of events and trains four models. Each
-one leaves out another part and stops by it. `predict` is the mean of the four scores, each centred
-on the rows given to `fit`. The curves use one baseline from all rows, where every row has the score
+With `n_folds`, as in the [first example](#train-and-predict), every row is used for both. This
+divides the rows into four parts with equal numbers of events and trains four models. Each one
+leaves out another part and stops by it. `predict` is the mean of the four scores, each centred on
+the rows given to `fit`. The curves use one baseline from all rows, where every row has the score
 of the model that did not learn from it.
 
 What is known:
 
 - On 30 public tables four fold models predicted better than one split into training and held-out
-  rows: the integrated Brier score was lower on 29 of them, by 0.7% on average.
+  rows: the integrated Brier score was lower on 29 of them, by 0.7% on average. On the ten tables
+  [above](#how-accurate-it-is) it was lower on all ten, by 0.6% to 0.9%.
 - With fewer than about 500 events they were not shown to beat the linear model alone
   (`n_estimators=0`, trained on all rows).
 - Training takes three to four times as long as with one split.
-- Not known yet: whether more than four folds help.
+- Eight fold models were no better than four on the 30 tables, for twice the time.
 
 How to use it:
 
@@ -140,8 +176,9 @@ How to use it:
   model. `booster_` and `linear_start_` exist only in the single models.
 - `best_score_` is a little too good, because the same rows chose the number of trees. Keep a test
   set.
-- The parts are drawn by row, from `random_state`. Several rows of one person can end up in
-  different parts, and early stopping can then come too late; keep one row per person.
+- The parts are drawn from `random_state`. Copies of a row, as in a bootstrap sample, stay in one
+  part. Rows of one person that differ can end up in different parts, and early stopping can then
+  come too late; keep one row per person.
 - `n_folds` excludes `eval_set` and `refit_factor`, and needs at least as many events as folds.
 
 ## Effects that change over time
@@ -161,8 +198,10 @@ more. The linear start belongs to `F`.
 
 What is known:
 
-- On 30 public tables, together with `n_folds=4`, the curves were a little better than with one
-  score. With fewer than about 500 events this was not shown to beat the linear model alone
+- Together with `n_folds=4` the integrated Brier score was 0.4% lower than with one score on the 30
+  public tables of the development (lower on 26), and 0.2% lower on
+  [ten others](#how-accurate-it-is) (lower on seven).
+- With fewer than about 500 events it was not shown to beat the linear model alone
   (`n_estimators=0`).
 - Training takes about two to five times as long. The factor is largest on small tables.
 
@@ -177,8 +216,8 @@ How to use it:
   effects do not change.
 - `eval_metric` must be `"cox_deviance"`, the default.
 - There is no `log_baseline_cumulative_hazard_`, because no baseline could be added to `predict`.
-- Keep `l2_leaf` at 0.1 or more and `learning_rate` at 0.3 or less. For higher learning rates,
-  raise `l2_leaf` to 1 to keep small leaves from driving the second score to huge values.
+- Keep `learning_rate` at 0.3 or less. For higher learning rates keep `l2_leaf` at 1 or more, or
+  small leaves drive the second score to huge values.
 
 ## Settings
 

@@ -1,6 +1,6 @@
 [package]
 name = "repleafgbm-native"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 
 [lib]
@@ -8,7 +8,7 @@ name = "repleafgbm_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.23", features = ["extension-module"] }
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py310"] }
 numpy = "0.23"
 ndarray = "0.16"
 rayon = "1"
@@ -16,3 +16,4 @@ rayon = "1"
 [profile.release]
 lto = true
 codegen-units = 1
+strip = "none"  # stripping can leave a macOS file that the system refuses to load
