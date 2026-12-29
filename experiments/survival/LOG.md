@@ -402,3 +402,20 @@ CatBoost gets no wider grid: its choices are spread over all 8 settings, and it 
 4. Not better than `aft_folds`: the guide says that against AFT the averaging may be the whole reason. Worse than it: the guide says so.
 
 **Expected**: 1 for the Cox model and the forest, open for `aft_wide`; 4 applies. Time: about 1 hour.
+
+### svw: result, read once, 2026-12-29 13:48
+
+67 of 67 units, 335 records, none failed; `lib_folds` repeated svf exactly. `results_svw.jsonl`, `verdict_svw.txt`. A second computation without the project's
+code gave the same differences, wins and p values.
+
+| `lib_folds` against | dI | tables better | dC | tables better |
+|---|---|---|---|---|
+| `aft_wide` | -0.76 [-1.09, -0.40] | 9 | +0.34 | 8 |
+| `xgb_wide` | -1.52 [-2.32, -0.83] | 10 | +0.60 | 9 |
+| `forest_wide` | -5.16 [-8.39, -2.47] | 10 | +2.16 | 10 |
+| `aft_folds` | +0.03 [-0.45, +0.69], median -0.31 | 7 | -0.06 | 4 |
+
+- **1: the sentence of svf stays.** The wider grids changed next to nothing (AFT -0.72 before, Cox -1.64; the forest got worse with larger leaves).
+- **4: AFT with four fold models is level with ours**, so against AFT the averaging may be the whole reason. The guide says so. It takes eight times as long
+  as ours here (27 s against 3 s per fit, with 18 settings tried in each fold).
+- What is left of the lead: ahead of Cox models in CatBoost and XGBoost, also with fold models around them. Not ahead of a well-tuned AFT with fold models.

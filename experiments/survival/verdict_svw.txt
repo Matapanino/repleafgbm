@@ -1,0 +1,53 @@
+                  dI       lo       hi   median  better       pI  pIworse       dC      loC      hiC  betterC       pC  pCworse  beats  worse
+aft_wide    -0.75830 -1.08597 -0.39877 -0.94806       9  0.00293  0.99805  0.34350  0.12602  0.56194        8  0.00977  0.99316   True  False
+xgb_wide    -1.52005 -2.32078 -0.82606 -1.41995      10  0.00098  1.00000  0.60304  0.29241  0.91357        9  0.00293  0.99805   True  False
+forest_wide -5.15813 -8.39412 -2.47015 -3.63228      10  0.00098  1.00000  2.15967  1.16073  3.30050       10  0.00098  1.00000   True  False
+aft_folds    0.02541 -0.45448  0.69227 -0.31294       7  0.27832  0.75391 -0.05604 -0.25549  0.10405        4  0.65234  0.38477  False  False
+arm
+aft_folds      26.57
+aft_wide        7.36
+forest_wide    17.04
+lib_folds       3.23
+xgb_wide        3.43
+aft_wide 4 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_wide 18 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+aft_wide 5 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 4}
+aft_wide 48 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 1}
+aft_wide 1 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 2}
+aft_wide 19 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_wide 10 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+aft_wide 1 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 4}
+aft_wide 34 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 1}
+aft_wide 22 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_wide 5 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+aft_wide 34 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 1}
+xgb_wide 16 x {'objective': 'survival:cox', 'max_depth': 1, 'min_child_weight': 0.1}
+xgb_wide 7 x {'objective': 'survival:cox', 'max_depth': 1, 'min_child_weight': 1}
+xgb_wide 14 x {'objective': 'survival:cox', 'max_depth': 1, 'min_child_weight': 5}
+xgb_wide 26 x {'objective': 'survival:cox', 'max_depth': 1, 'min_child_weight': 20}
+xgb_wide 23 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 0.1}
+xgb_wide 10 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 1}
+xgb_wide 13 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 5}
+xgb_wide 17 x {'objective': 'survival:cox', 'max_depth': 2, 'min_child_weight': 20}
+xgb_wide 18 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 0.1}
+xgb_wide 21 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 1}
+xgb_wide 12 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 5}
+xgb_wide 24 x {'objective': 'survival:cox', 'max_depth': 3, 'min_child_weight': 20}
+forest_wide 128 x {'kind': 'forest', 'min_samples_leaf': 50}
+forest_wide 36 x {'kind': 'forest', 'min_samples_leaf': 100}
+forest_wide 37 x {'kind': 'forest', 'min_samples_leaf': 200}
+aft_folds 21 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_folds 45 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+aft_folds 19 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 4}
+aft_folds 231 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 1}
+aft_folds 2 x {'objective': 'survival:aft', 'max_depth': 1, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 2}
+aft_folds 83 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_folds 40 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+aft_folds 4 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 4}
+aft_folds 134 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 1}
+aft_folds 4 x {'objective': 'survival:aft', 'max_depth': 2, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 2}
+aft_folds 77 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 1}
+aft_folds 33 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 2}
+aft_folds 1 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'normal', 'aft_loss_distribution_scale': 4}
+aft_folds 108 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 1}
+aft_folds 2 x {'objective': 'survival:aft', 'max_depth': 3, 'min_child_weight': 5, 'aft_loss_distribution': 'logistic', 'aft_loss_distribution_scale': 2}
