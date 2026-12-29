@@ -14,8 +14,8 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   and survival curves. Boosting starts from a linear Cox model (`linear_start=False` turns this
   off). See [docs/survival.md](docs/survival.md) and [ADR 0018](docs/adr/0018-censored-times.md).
   With `n_folds=4` the error was a little lower than that of tuned CatBoost, XGBoost and
-  scikit-survival on ten public tables that were not used for development
-  ([numbers](docs/survival.md#how-accurate-it-is)).
+  scikit-survival, each with one split, on ten public tables that were not used for development
+  ([numbers and limits](docs/survival.md#how-accurate-it-is)).
 - `n_folds` for `RepLeafSurvival`: `fit` without an `eval_set` trains that many models, each of
   which leaves out another part of the rows for early stopping, and predicts with their mean.
   On 30 public tables this was better than one split, for three to four times the training time.

@@ -52,11 +52,13 @@ These are means over the tables. How to read them:
 
 - The differences are small. Try the linear model alone too (`n_estimators=0`): it was behind by
   only 0.5% in the median.
-- The lead comes from the linear start and from the fold models, not from better trees. Without
-  `n_folds` there was no clear difference to XGBoost's AFT or to the linear model alone.
-- CatBoost and XGBoost with Cox's loss stayed behind when they got four fold models too, by 1.5%
-  and 0.8%.
-- Ten tables, one learning rate per library, and small grids: on your data another library can win.
+- Much of the lead comes from the fold models. Without `n_folds` there was no clear difference to
+  XGBoost's AFT or to the linear model alone.
+- When the other libraries got four fold models too, XGBoost's AFT was level with ours (0.0%, 95%
+  interval -0.5 to 0.7). CatBoost and XGBoost with Cox's loss stayed behind, by 1.5% and 0.8%.
+- Wider grids for XGBoost and the forest, tried afterwards on the same tables, did not change the
+  picture. Still, these are ten tables and one learning rate per library: on your data another
+  library can win.
 
 ## The target
 

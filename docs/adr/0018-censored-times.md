@@ -102,8 +102,11 @@ in log percent with 95% intervals over the tables, negative is better for us:
 | the linear model alone, all rows | -1.35 (-3.21 to -0.29), median -0.50 | 9 |
 | this estimator with one split | -0.93 (-1.66 to -0.41) | 10 |
 
-With one split the estimator was level with XGBoost's AFT and with the linear model. The lead is
-that of the linear start and of the fold models. These tables are now used up.
+With one split the estimator was level with XGBoost's AFT and with the linear model. A second run
+on the same tables gave the rivals wider grids, because the largest AFT scale and forest leaf had
+been chosen most often. The differences stayed (AFT -0.76, Cox -1.52, forest -5.16). AFT with four
+fold models was level with ours: 0.03 (-0.45 to 0.69), better for us on seven tables. So against
+AFT the fold models may be the whole reason. These tables are now used up.
 
 ## Consequences
 
