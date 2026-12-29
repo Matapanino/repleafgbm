@@ -324,6 +324,14 @@ class RepLeafSurvival(BaseRepLeafModel):
         self.n_folds = n_folds
         self.time_varying = time_varying
 
+    @classmethod
+    def from_preset(cls, name: str, **params: Any) -> RepLeafSurvival:
+        """Not available: the presets hold options that this model does not have."""
+        raise NotImplementedError(
+            "RepLeafSurvival has no presets: they were made for RepLeafRegressor and "
+            "RepLeafClassifier and hold options that this model does not have"
+        )
+
     def fit(
         self,
         X: Any,
