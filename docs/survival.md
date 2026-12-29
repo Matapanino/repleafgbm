@@ -30,9 +30,9 @@ curves = model.predict_survival_function(X[500:], times=[0.5, 1.0, 2.0])
 signed = encode_survival_target(y["event"], y["time"])   # the same target as one column
 ```
 
-`n_folds=4` trains four models and predicts with their mean ([why](#fold-models)). It is the most
-accurate setting we know, but not the default, because it takes three to four times as long and
-needs `early_stopping_rounds`.
+`n_folds=4` trains four models and predicts with their mean ([why](#fold-models)). This is more
+accurate than one split for early stopping. It is not the default, because it takes three to four
+times as long and needs `early_stopping_rounds`.
 
 ## How accurate it is
 
@@ -50,12 +50,16 @@ down before the run.
 
 These are means over the tables. How to read them:
 
-- The differences are small. Try the linear model alone too (`n_estimators=0`): it was behind by
-  only 0.5% in the median.
-- Much of the lead comes from the fold models. Without `n_folds` there was no clear difference to
-  XGBoost's AFT or to the linear model alone.
-- When the other libraries got four fold models too, XGBoost's AFT was level with ours (0.0%, 95%
-  interval -0.5 to 0.7). CatBoost and XGBoost with Cox's loss stayed behind, by 1.5% and 0.8%.
+- The differences are small. Try the linear model alone too: it was behind by 0.5% in the median
+  and 1.3% on average.
+- The other libraries learned from three quarters of the training rows. They used the rest to stop,
+  to choose their settings and to correct their curves. With `n_folds` our model learned from all
+  rows. Without it only CatBoost and the forest were clearly behind.
+- When CatBoost and XGBoost got four fold models too, XGBoost's AFT was level with ours. XGBoost
+  with Cox's loss was behind by 0.4% to 0.8%, depending on how its curves are made, which is no
+  clear difference. CatBoost was behind by 1.3% to 1.5%.
+- Part of the lead probably comes from the [linear start](#the-linear-start), which other libraries
+  can be given by hand.
 - Wider grids for XGBoost and the forest, tried afterwards on the same tables, did not change the
   picture. Still, these are ten tables and one learning rate per library: on your data another
   library can win.
@@ -110,7 +114,7 @@ These are means over the tables. How to read them:
 Before the first tree the model fits a linear Cox model with a ridge penalty, and the trees learn
 what it misses (`linear_start=True`, the default). On 30 public tables this lowered the integrated
 Brier score by 1.3% on average (median 0.8%), and by 2.3% on the 13 tables with the fewest events:
-under 500 in the table, so about 250 to train on.
+under 500 in the table, so fewer than 250 to train on.
 
 On those small tables the trees added nothing to the linear model on average. Without an `eval_set`
 nothing checks whether trees help, and all `n_estimators` are kept. With few events, either
@@ -159,11 +163,11 @@ What is known:
 
 - On 30 public tables four fold models predicted better than one split into training and held-out
   rows: the integrated Brier score was lower on 29 of them, by 0.7% on average. On the ten tables
-  [above](#how-accurate-it-is) it was lower on all ten, by 0.9%.
+  [above](#how-accurate-it-is) it was lower on all ten, by 0.6% to 0.9%.
 - With fewer than about 500 events they were not shown to beat the linear model alone
   (`n_estimators=0`, trained on all rows).
 - Training takes three to four times as long as with one split.
-- Not known yet: whether more than four folds help.
+- Eight fold models were no better than four on the 30 tables, for twice the time.
 
 How to use it:
 
@@ -193,10 +197,9 @@ more. The linear start belongs to `F`.
 
 What is known:
 
-- The evidence is mixed. Together with `n_folds=4` the integrated Brier score was 0.4% lower than
-  with one score on the 30 public tables of the development, but 0.2% higher on
-  [ten others](#how-accurate-it-is), where it was lower on only three. Use it if you expect effects
-  that change, and compare both on held-out rows.
+- Together with `n_folds=4` the integrated Brier score was 0.4% lower than with one score on the 30
+  public tables of the development (lower on 26), and 0.2% lower on
+  [ten others](#how-accurate-it-is) (lower on seven).
 - With fewer than about 500 events it was not shown to beat the linear model alone
   (`n_estimators=0`).
 - Training takes about two to five times as long. The factor is largest on small tables.

@@ -31,11 +31,12 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   is. In a constant leaf the bound has its minimum at `log(O / E)`, observed over expected
   events, so a leaf never raises the loss ([math](../math.md)). On 30 public tables the usual
   Newton step was 0.14% worse in the integrated Brier score (95% interval 0.02 to 0.26).
-- **Defaults differ from the other estimators**: constant leaves, 8 of them, at least 10 rows
-  each, learning rate 0.05, 80% of the rows and columns per tree, `min_data_per_group=20`. These are
-  the settings of those runs. Linear leaves were 0.15% worse, 16 leaves 0.43% worse. 4 leaves
-  were 0.39% better, but this was measured without a linear start; see "Open". `RepLeafSurvival` has
-  a constructor of its own for this, without `objective`, `class_weight`, and `label_smoothing`.
+- **Defaults differ from the other estimators**: constant leaves, 8 of them, at least 10 rows each,
+  learning rate 0.05, 80% of the rows and columns per tree, `min_data_per_group=20`. These are the
+  settings of those runs. Linear leaves were 0.15% worse, 16 leaves 0.43% worse. 4 leaves were
+  0.39% better without a linear start, but with one they were as good as 8, not better.
+  `RepLeafSurvival` has a constructor of its own for this, without `objective`, `class_weight`, and
+  `label_smoothing`.
 - **All risk sums are kept in logarithms.** Scores can be any distance apart, and rows that
   remain after a high score has left are still compared with each other.
 - **Leaves with next to no Hessian.** Rows that leave early have a Hessian near 0. A linear leaf
@@ -49,7 +50,7 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
 - **Boosting starts from a linear Cox model** (`linear_start`, on by default). On 30 public tables
   (206 repeats of three folds) it lowered the integrated Brier score by 1.33% (95% interval 0.77 to
   2.01, median 0.77) and raised Harrell's C by 0.9 points against the same boosting without it, and
-  it beat the linear model alone. With fewer than 500 events in the table, about 250 for training
+  it beat the linear model alone. With fewer than 500 events in the table, under 250 for training
   (13 tables), the gains were 2.3% and 1.6 points, but there the trees added nothing to the linear
   model. On the other 17 tables the gain was 0.57%, which missed the bar set for that group. This
   was measured with a prototype that has the same loss, leaves and tree settings, always with early
@@ -75,10 +76,10 @@ neither better, so the library needs a loss, metrics, an estimator, and a rule f
   of Cox losses. A round keeps only the better of a tree for `F` and one for `G`; otherwise a `G`
   with nothing to learn stops the training of `F` early. On the 30 tables, four fold models with
   two scores each had a 0.40% lower integrated Brier score (95% interval 0.22 to 0.60) than four
-  with one. On ten other tables they were 0.22% worse (0.05 to 0.43; better on three), so the
-  option is for tables where such effects are expected. `predict` is the score of the row with a
-  constant effect whose curve has the same mean: the mean hazard ratio, tried first, ranked rows
-  worse than one score did where hazards cross.
+  with one. On ten other tables they were 0.22% better (0.05 to 0.43; better on seven). It stays
+  off because it takes two to five times as long. `predict` is the score of the row with a constant
+  effect whose curve has the same mean: the mean hazard ratio, tried first, ranked rows worse than
+  one score did where hazards cross.
 - **Curves** use Breslow's baseline with the same treatment of ties, estimated from the
   training rows with the scores the trees saw, and the rounds that prediction uses. Times after
   the end of the follow-up give NaN, not a flat line.
@@ -102,7 +103,14 @@ in log percent with 95% intervals over the tables, negative is better for us:
 | the linear model alone, all rows | -1.35 (-3.21 to -0.29), median -0.50 | 9 |
 | this estimator with one split | -0.93 (-1.66 to -0.41) | 10 |
 
-With one split the estimator was level with XGBoost's AFT and with the linear model. A second run
+The curves of every rival and of the estimator with one split were corrected on held-out rows; with
+fold models of our own there are none left for that. This helped AFT (by 1.4%) but not the others
+(0.1% to 0.4% worse). With every model's own curves the difference to XGBoost Cox with four fold
+models is -0.43 (-1.19 to 0.16; 7 tables), and its concordance is level as well, so there is no
+clear difference to it. CatBoost with four fold models: -1.26 (-2.29 to -0.35).
+
+With one split the estimator was level with XGBoost's AFT and with the linear model, and clearly
+ahead only of CatBoost and of the forest. A second run
 on the same tables gave the rivals wider grids, because the largest AFT scale and forest leaf had
 been chosen most often. The differences stayed (AFT -0.76, Cox -1.52, forest -5.16). AFT with four
 fold models was level with ours: 0.03 (-0.45 to 0.69), better for us on seven tables. So against
@@ -131,4 +139,4 @@ AFT the fold models may be the whole reason. These tables are now used up.
 - Without an `eval_set` and without `n_folds` all trees are kept, although small tables would be
   better off without them. `n_folds=4` is better, but as a default it would need early stopping and
   four times the work, so the guide recommends it instead.
-- The number of leaves together with a linear start has not been tested.
+- Only 8 leaves and 4 were compared with a linear start; 4 were as good, not better.
