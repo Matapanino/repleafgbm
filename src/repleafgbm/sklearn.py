@@ -11,7 +11,7 @@ import copy
 import inspect
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 from sklearn.base import BaseEstimator, clone
@@ -37,6 +37,20 @@ from repleafgbm.encoders import (
 )
 from repleafgbm.encoders.base import BaseEncoder
 from repleafgbm.utils.validation import as_sample_weight
+
+_Model = TypeVar("_Model", bound="BaseRepLeafModel")
+_STRONG = dict(
+    leaf_model="constant",
+    grow_policy="oblivious",
+    max_depth=6,
+    num_leaves=64,
+    min_samples_leaf=1,
+    subsample=0.8,
+    subsample_freq=1,
+    level_cat_subsets=True,
+    min_data_per_group=10,
+    split_pairs=1.0,
+)
 
 # scikit-learn renamed ``force_all_finite`` -> ``ensure_all_finite`` in 1.6 and
 # removed the old name in 1.8. Pick whichever the installed version accepts so
@@ -304,6 +318,18 @@ class BaseRepLeafModel(BaseEstimator):
         tags.input_tags.allow_nan = True
         tags.target_tags.required = True
         return tags
+
+    @classmethod
+    def from_preset(cls: type[_Model], name: str, **params: Any) -> _Model:
+        """Return an unfitted estimator with the named tree settings.
+
+        The "strong" preset supports single-target regression and classification
+        on CPU. Explicit parameters override the preset. Use get_params() to
+        inspect the resolved values, which may change between releases.
+        """
+        if name != "strong":
+            raise ValueError(f"Unknown preset {name!r}. Known presets: 'strong'")
+        return cls(**(_STRONG | params))
 
     def __init__(
         self,

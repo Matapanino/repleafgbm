@@ -24,6 +24,20 @@ in [docs/adr/0003-api-stability.md](docs/adr/0003-api-stability.md).
   better than one score, for two to five times the training time. Off by default; see
   [docs/survival.md](docs/survival.md#effects-that-change-over-time). Such models are saved in format v6.
 
+## [1.16.0] - 2026-12-29
+
+Adds a named setting, `from_preset("strong")`, that is about as accurate as CatBoost's
+defaults in less time, and makes the experimental growth options faster together with
+`repleafgbm-native` 0.6.0. Defaults are unchanged, and existing models predict as before.
+
+### Added
+
+- `RepLeafRegressor.from_preset("strong")` and `RepLeafClassifier.from_preset("strong")`
+  provide tree settings for single-target CPU fits. On 91 public tables the test loss was
+  6% lower on average than with the constructor's defaults, for 2.2 times the training time;
+  see [docs/design.md](docs/design.md#the-strong-preset). Explicit keywords override
+  the preset. Constructor defaults stay the same.
+
 ### Changed
 
 - The Rust backend grows whole trees for `grow_policy="symmetric"` and `"oblivious"` in one
