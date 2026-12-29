@@ -372,8 +372,7 @@ project's code gave the same differences, wins and p values.
 
 - The lead needs the fold models. `lib_one` is level with `aft_tuned` (dI +0.2, 5 of 10) and with `ridge_all` (-0.4, 4 of 10). There was no AFT arm with
   fold models, so against AFT the averaging may be the whole reason.
-- The second score did not help here: `lib_time` is behind `lib_folds` on 7 of 10 tables. On the 30 tables of the development it was ahead (-0.40, 26 of 30).
-  The guide has to say both.
+- ~~The second score did not help here.~~ **Wrong, the sign was misread; see the correction below.** `lib_time` is ahead of `lib_folds` on 7 of 10 tables.
 - The differences are small: 0.7% to 4% of the Brier score, 0.3 to 1.9 points of concordance. On `child` no model finds much (0.997 of the curve without features).
 - Ten tables, one learning rate for each library, rivals tuned over 8 settings (the forest 3) on one split.
 - The ten tables are used up. They cannot confirm anything again.
@@ -419,3 +418,17 @@ code gave the same differences, wins and p values.
 - **4: AFT with four fold models is level with ours**, so against AFT the averaging may be the whole reason. The guide says so. It takes eight times as long
   as ours here (27 s against 3 s per fit, with 18 settings tried in each fold).
 - What is left of the lead: ahead of Cox models in CatBoost and XGBoost, also with fold models around them. Not ahead of a well-tuned AFT with fold models.
+
+### Corrections, 2026-12-29 13:55, after an independent review of the guide against the raw records
+
+Each point was checked again with separate code.
+
+1. **`time_varying` was better here, not worse.** The table gives `lib_folds` minus `lib_time`: +0.22 means that `lib_folds` has the higher error. So the second
+   score is ahead by 0.22% [0.05, 0.43], on 7 of 10 tables (p 0.04, not judged), dC +0.13. Together with the development tables: 33 of 40. For about an hour the
+   guide on the branch said the opposite; it was never released.
+2. **The common repair of the curves did not favour the rivals, as was assumed before the run.** It helped AFT (-1.4%) and the forest with large leaves (-1.1%), and made
+   all others 0.1% to 0.4% worse. `lib_folds` and `lib_time` have none. With every model's own curves `lib_folds` against `xgb_folds` is -0.43 [-1.19, +0.16], 7 of 10, p 0.19,
+   and the concordance is level. By the rules as written rule 4 does not apply to XGBoost, but the guide now says that there is no clear difference. The five rivals of
+   rule 1 stay behind either way (own curves: -2.40, -1.49, -2.10, -1.77, -3.66).
+3. Without fold models (`lib_one`) only CatBoost (p 0.014) and the forest (0.003) are clearly behind; XGBoost Cox (0.065) and scikit-survival's boosting (0.053) are not.
+4. The rivals of rule 1 learned from three quarters of the known rows, `lib_folds` from all of them. The guide says so now.
